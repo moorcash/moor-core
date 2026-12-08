@@ -4,8 +4,8 @@
 
 MOOR is a multi-chain privacy protocol for onchain finance. It lets people hold, send, pay and swap digital assets
 without publishing their whole financial history. This repository, `moorcash/moor-core`, holds all of MOOR's
-production code: the web app, the backend, the smart contracts, the SDK, the wallet integrations and the
-cryptography interfaces.
+production code: the backend, the smart contracts, the SDK, the wallet integrations, the cryptography interfaces
+and, once its design is approved, the web app.
 
 > **Status: Phase A preview.** The app runs end to end on test data, but the cryptography behind it is a mock.
 > Nothing in this repository provides real privacy yet, and no contract here is independently reviewed or deployed. Do not use it
@@ -34,10 +34,10 @@ Solana follows in a later phase.
 
 | Product | What it does | Phase A state |
 |---|---|---|
-| Private Wallet | Private balances, deposit into and withdraw from the shielded pool, receive | Interactive UI on mock data |
-| Private Payments | Private send and payment requests | Interactive UI on mock data; fee collection not available |
-| Private Exchange | Swaps executed in batches through existing Uniswap liquidity | Interactive UI and batch states on mock data |
-| Private Trading | Positions and strategies such as limit and scheduled swaps | UI only; marked as not part of the MVP |
+| Private Wallet | Private balances, deposit into and withdraw from the shielded pool, receive | Domain types and mock adapters; UI pending design approval |
+| Private Payments | Private send and payment requests | Fee computed; collection not available; UI pending design approval |
+| Private Exchange | Swaps executed in batches through existing Uniswap liquidity | Domain types only; UI pending design approval |
+| Private Trading | Positions and strategies such as limit and scheduled swaps | Not part of the MVP |
 
 ## Repository layout
 
@@ -46,10 +46,9 @@ which use Solidity and Foundry.
 
 ```
 apps/
-  web/          MOOR web app (Vite, React, TypeScript, Tailwind CSS)
-  api/          Backend API (Node, Fastify, zod)
+  web/          Web app placeholder (Vite, React, TypeScript); UI pending design approval
+  api/          Backend API (Node, Fastify, zod, pino)
 packages/
-  ui/           Design system: tokens and shared components
   shared/       Domain types and zod schemas shared by web, api and sdk
   crypto/       Replaceable cryptography interfaces and the mock suite
   wallet/       Wallet adapters (EIP-1193 and mock) and client-side key management interfaces
@@ -61,7 +60,11 @@ docs/
 ```
 
 Dependency direction: apps depend on packages; `shared` depends on nothing internal; `crypto`, `wallet` and `sdk`
-depend on `shared`; `ui` holds presentation only. Details are in [docs/architecture.md](docs/architecture.md).
+depend on `shared`; the API never imports `crypto` or `wallet`. ESLint enforces these rules. Details are in
+[docs/architecture.md](docs/architecture.md).
+
+The public website, the web app interface and the design system are being designed separately. `apps/web` stays an
+unstyled placeholder until that design is approved.
 
 ## Getting started
 
@@ -84,11 +87,16 @@ cp .env.example .env     # placeholders only; no real keys are needed for Phase 
 ## Running locally
 
 ```bash
-pnpm dev                 # starts the web app and the API together
+pnpm dev                 # starts the API and the web placeholder together
 ```
 
-The web app runs against the local API, a mock wallet and the mock cryptography suite. The terminal output shows
-the local URLs. A persistent banner in the app marks it as a preview with test data.
+The API listens on <http://127.0.0.1:8787> (`/health`, `/ready`, `/metrics`, `/openapi.json`, and the `/v1/*`
+routes) and runs on in-memory test storage. The web placeholder runs on <http://localhost:5173> and only shows
+whether the API is reachable. Ports and origins come from `.env` (see `.env.example`). The `.env` copy also sets
+`MOOR_BUILD_TARGET=preview`: without it the API treats the build as production and refuses to start on its mock
+components.
+
+To run one side on its own: `pnpm --filter @moor/api dev` or `pnpm --filter @moor/web dev`.
 
 For contract work, run a local chain in a separate terminal:
 
@@ -103,11 +111,19 @@ The deployment script in `packages/contracts` refuses to run on any chain other 
 ```bash
 pnpm lint                # ESLint across the workspace
 pnpm typecheck           # TypeScript, strict mode
-pnpm test                # unit and integration tests (Vitest)
-pnpm test:e2e            # end-to-end tests in Chromium (Playwright)
+pnpm test                # unit and integration tests (Vitest), including SDK-against-API tests
+pnpm test:e2e            # end-to-end smoke test in Chromium (Playwright)
 pnpm contracts:test      # Foundry unit, fuzz and invariant tests
-pnpm check               # lint, typecheck, test and build in one go
+pnpm check               # format check, lint, typecheck, test and build in one go
 ```
+
+`pnpm test:e2e` builds and starts the API on <http://127.0.0.1:8787> and a preview of the web placeholder on
+<http://127.0.0.1:4173>, then checks that the page loads and reports the live API as reachable. Install the browser
+once with `pnpm --filter @moor/web exec playwright install chromium`. Locally, servers already running on those
+ports are reused.
+
+For the contracts, `pnpm --filter @moor/contracts run abi:check` fails if the typed ABIs in
+`packages/contracts/src/index.ts` are stale or a deployable contract gained an unreviewed state-changing function.
 
 CI runs the same checks on every push and pull request, plus CodeQL, a dependency review, a production
 dependency check and a secret scan.
@@ -115,7 +131,7 @@ dependency check and a secret scan.
 ## Building
 
 ```bash
-pnpm build               # builds every app and package
+pnpm build               # bundles the API (apps/api/dist) and the web placeholder (apps/web/dist)
 pnpm contracts:build     # compiles the contracts
 ```
 
@@ -125,13 +141,14 @@ Phase A builds the software around the protocol so that product, backend and inf
 the cryptographic decisions are still open. Those decisions are tracked in the documentation repository and are
 not made here.
 
-**Real in Phase A:** the web app and its flows, the design system, the API with validation, logging and error
-handling, the typed SDK, the wallet adapter architecture, the CI pipeline, and the prototype contracts with their
-tests.
+**Real in Phase A:** the API with validation, logging, request ids and structured errors, the domain types and
+schemas, the typed SDK, the wallet adapter architecture, the cryptography interfaces, the CI pipeline, and the
+prototype contracts with their tests. The web app interface waits for design approval.
 
 **Mock in Phase A:** every cryptographic operation (proving, verifying, hashing, notes, commitments, owner
-derivation, nullifiers, spend authorization), the shielded pool, chain data, balances and transaction history.
-Mock code is labelled `MOCK_NOT_PRIVATE` and refuses to run in a production build.
+derivation, nullifiers, spend authorization), the shielded pool, chain data, balances, transaction history and
+API storage. Mock code is labelled `MOCK_NOT_PRIVATE` and refuses to run in a production build unless
+`MOOR_ALLOW_MOCKS=true` is set on purpose.
 
 **Not built yet, by decision:**
 
@@ -157,7 +174,7 @@ Fee rates are fixed by the protocol:
 | Deposit | 0% |
 | Withdraw | 0% |
 
-The app always shows three separate charges, which are never merged:
+Every fee quote carries three separate charges, which are never merged:
 
 1. **Network gas**, charged by the blockchain and paid by the user. MOOR never pays, advances, sponsors or refunds
    gas.
@@ -171,9 +188,9 @@ The app always shows three separate charges, which are never merged:
   withdraw-only switch or backdoor.
 - **Keys stay with the user.** The backend never receives, stores or requests private keys, viewing keys or any
   secret that can detect a user's notes. The API rejects request bodies that look like they carry one.
-- **Replaceable cryptography.** Every cryptographic component sits behind an interface keyed by `crypto_version`,
-  so the mock suite can be swapped for the production suite without touching the apps.
-- **Honest UI.** The interface states what is a preview and what is not available, and never claims privacy that
+- **Replaceable cryptography.** Every cryptographic component sits behind an interface keyed by `crypto_version`
+  and circuit id, so the mock suite can be swapped for the production suite without touching the apps.
+- **Honest claims.** Code and docs state what is a preview and what is not available, and never claim privacy that
   does not exist yet.
 
 ## Where the decisions live

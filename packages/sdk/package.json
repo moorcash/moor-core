@@ -1,0 +1,27 @@
+{
+  "name": "@moor/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Typed client for the MOOR API.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@moor/shared": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@moor/config": "workspace:*",
+    "eslint": "^10.16.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

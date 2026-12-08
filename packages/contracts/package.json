@@ -1,0 +1,26 @@
+{
+  "name": "@moor/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "MOOR Solidity prototypes (Foundry) and their typed ABIs. Not independently reviewed, not for deployment.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "deps": "node scripts/install-deps.mjs",
+    "forge:fmt": "forge fmt --check",
+    "forge:build": "forge build",
+    "forge:test": "forge test -vv",
+    "abi:export": "forge build && node scripts/export-abis.mjs",
+    "abi:check": "forge build && node scripts/export-abis.mjs --check",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@moor/config": "workspace:*",
+    "prettier": "^3.10.2",
+    "typescript": "~6.0.3"
+  }
+}

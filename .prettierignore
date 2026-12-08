@@ -1,0 +1,12 @@
+pnpm-lock.yaml
+node_modules
+dist
+coverage
+.turbo
+playwright-report
+test-results
+packages/contracts/lib
+packages/contracts/out
+packages/contracts/cache
+# Prose is wrapped by hand and tables are kept compact.
+*.md
