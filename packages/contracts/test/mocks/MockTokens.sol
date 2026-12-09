@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// PROTOTYPE - not independently reviewed, not for deployment; depends on open decisions
+// Experimental. Use at your own risk.
 pragma solidity 0.8.28;
 
 /// @notice Test-only plain ERC-20 with open minting.

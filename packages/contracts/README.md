@@ -1,9 +1,9 @@
 # @moor/contracts
 
-Solidity prototypes for MOOR, built with Foundry.
+Solidity contracts for MOOR, built with Foundry.
 
-> PROTOTYPE - not independently reviewed, not for deployment; depends on open decisions. Nothing here provides privacy. The deploy
-> script refuses every chain except a local Anvil chain (chain id 31337).
+> Experimental. Use at your own risk. Nothing here provides privacy: public swaps and limit orders are public.
+> `script/Deploy.s.sol` refuses every chain except a local Anvil chain (chain id 31337).
 
 ## What is here
 
@@ -15,14 +15,19 @@ Solidity prototypes for MOOR, built with Foundry.
 | `src/interfaces/IVerifier.sol` | Verifier bound to one `(crypto_version, circuit_id)` pair; proof and public inputs are opaque. |
 | `src/interfaces/IShieldedPool.sol` | Interface only, with the versioned proof envelope header. No note logic. |
 | `src/FeeScheduleRegistry.sol`, `src/ProtocolFeeSchedule.sol` | Read-only protocol fee rates: Private Swap 0.20%, Private Send 0.10%, Receive, Deposit and Withdraw 0%. No collection. |
+| `src/MoorSwap.sol` | Public swap contract. Takes the swap from the caller, keeps the 0.05% MOOR fee from the input, calls one router on a list fixed at deployment (Uniswap SwapRouter02) and returns the output plus any unspent input to the caller in the same transaction. Fee recipient, fee rate and router list are fixed in the constructor. |
+| `src/MoorLimit.sol` | Public limit orders. A keeper fills an order once its price is met, and the keeper's gas is taken from the amount the user receives, up to a cap the user sets. No owner, admin, pause or upgrade path, and no user funds held beyond one transaction. |
 | `src/index.ts` | Typed ABIs for TypeScript (`@moor/contracts`), generated from the Foundry build. |
 | `test/mocks/MockVerifier_NOT_SECURE.sol` | Test-only verifier that checks nothing. Labelled `MOCK_NOT_PRIVATE`, refuses to deploy outside chain 31337, and never ships in `src/`. |
 | `script/Deploy.s.sol` | Local deploy of the fee registry, an allowlist and a verifier registry. |
+| `script/DeploySwap.s.sol` | Deploys `MoorSwap` with constructor arguments read from the environment; stops if the chain id differs from `MOOR_SWAP_CHAIN_ID`. |
+| `script/DeployLimit.s.sol` | Deploys `MoorLimit`. |
+| `scripts/limit-keeper.mjs` | Keeper that watches open limit orders and fills them through `MoorLimit`. |
 
 ## What is deliberately not here
 
 No shielded pool implementation, note format, commitment, nullifier set, owner construction, spend authorisation,
-Private Send, swap, batch execution, fee collection, production verifier or trusted setup. Curve, hash and proof
+Private Send, Private Swap, batch execution, private fee collection, production verifier or trusted setup. Curve, hash and proof
 system are not chosen (ADR-0005), and the Private Send fee has no admissible collection path yet (ADR-0011).
 
 No contract has an owner, admin, pause, freeze, seize, withdraw-only switch, upgrade path or token recovery function

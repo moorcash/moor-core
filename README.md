@@ -8,8 +8,8 @@ production code: the backend, the smart contracts, the SDK, the wallet integrati
 and, once its design is approved, the web app.
 
 > **Status: Phase A preview.** The app runs end to end on test data, but the cryptography behind it is a mock.
-> Nothing in this repository provides real privacy yet, and no contract here is independently reviewed or deployed. Do not use it
-> with real funds. See [What is real and what is not](#what-is-real-and-what-is-not).
+> Nothing in this repository provides real privacy yet, and its contracts are experimental. Use them at your own risk.
+> See [What is real and what is not](#what-is-real-and-what-is-not).
 
 ## Contents
 

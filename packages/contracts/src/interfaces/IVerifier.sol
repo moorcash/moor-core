@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// PROTOTYPE - not independently reviewed, not for deployment; depends on open decisions
+// Experimental. Use at your own risk.
 pragma solidity 0.8.28;
 
 /// @notice A proof verifier bound to exactly one (crypto_version, circuit_id) pair.

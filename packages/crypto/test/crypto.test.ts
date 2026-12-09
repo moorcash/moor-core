@@ -36,9 +36,9 @@ describe('crypto suite registry', () => {
   it('refuses a suite that claims privacy or an unknown review status', () => {
     const registry = new CryptoSuiteRegistry();
     const claimsPrivacy = { ...suite, version: cryptoVersion('claims-v1'), providesPrivacy: true };
-    const reviewed ={ ...suite, version: cryptoVersion('reviewed-v1'), label: 'REVIEWED' };
+    const unknownStatus = { ...suite, version: cryptoVersion('reviewed-v1'), label: 'REVIEWED' };
     expect(() => registry.register(claimsPrivacy as unknown as typeof suite)).toThrow(/claims/);
-    expect(() => registry.register(reviewed as unknown as typeof suite)).toThrow(/claims/);
+    expect(() => registry.register(unknownStatus as unknown as typeof suite)).toThrow(/claims/);
     expect(registry.versions()).toEqual([]);
   });
 

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "MOOR Solidity prototypes (Foundry) and their typed ABIs. Not independently reviewed, not for deployment.",
+  "description": "MOOR Solidity prototypes (Foundry) and their typed ABIs. Experimental. Use at your own risk.",
   "type": "module",
   "sideEffects": false,
   "exports": {

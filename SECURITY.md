@@ -2,8 +2,8 @@
 
 ## Status
 
-This repository is a Phase A preview. Its cryptography is a mock, it provides no privacy, and none of its contracts
-are independently reviewed or deployed to a public network. Do not use it with real funds.
+This repository is a Phase A preview. Its cryptography is a mock and it provides no privacy. Its contracts are
+experimental; use them at your own risk.
 
 ## Reporting a vulnerability
 

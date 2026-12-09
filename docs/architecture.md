@@ -283,7 +283,7 @@ avoid recording; nothing past preview may rely on it. Their shape may still chan
 
 ## Contracts
 
-`packages/contracts` contains prototypes only. None is independently reviewed or meant for deployment, and the deploy script
+`packages/contracts` contains experimental contracts; use them at your own risk. The local deploy script
 refuses any chain other than a local Anvil chain. No contract has an owner, admin role, freeze, seize, pause,
 withdraw-only switch or upgrade path (ADR-0002), and `NoPrivilegedPowers.t.sol` probes for them.
 

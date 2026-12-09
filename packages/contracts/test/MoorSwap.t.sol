@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// PROTOTYPE - not independently reviewed, not for deployment; depends on open decisions
+// Experimental. Use at your own risk.
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
@@ -621,7 +621,7 @@ contract MoorSwapTest is Test {
         _swap(address(tokenA), 10_000, address(tokenB), minOut, address(aggregator), data);
     }
 
-    // ---------------------------------------------------------------- review regressions
+    // ---------------------------------------------------------------- security review regressions
 
     function test_doubleEntryTokenCannotPayOutStrayBalance() public {
         // Input through one entry point and "output" through the other share a ledger. A no-op target must not
