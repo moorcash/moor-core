@@ -1,4 +1,4 @@
-import type { FastifyRequest, FastifyServerOptions } from 'fastify';
+import type { FastifyError, FastifyRequest, FastifyServerOptions } from 'fastify';
 
 import type { ApiConfig } from './config';
 
@@ -29,6 +29,12 @@ export function loggerOptions(
     level: config.LOG_LEVEL,
     redact: { paths: REDACT_PATHS, censor: '[redacted]' },
     serializers: {
+      // Name, message, code and stack only. Pino would copy every enumerable field, and a Postgres error's `detail`
+      // and `where` can quote row values such as an address or a token hash.
+      err: (error: FastifyError) =>
+        error instanceof Error
+          ? { type: error.name, message: error.message, code: error.code, stack: error.stack ?? '' }
+          : { type: typeof error, message: 'Non-error value thrown', stack: '' },
       // Client IP addresses and query strings are left out of logs: they are metadata MOOR does not need to keep.
       req: (request: FastifyRequest) => ({
         method: request.method,

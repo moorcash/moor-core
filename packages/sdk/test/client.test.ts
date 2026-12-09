@@ -5,6 +5,7 @@ import {
   MoorAbortError,
   MoorApiClient,
   MoorApiError,
+  MoorAuthError,
   MoorContractError,
   MoorNetworkError,
   MoorSdkError,
@@ -19,6 +20,7 @@ interface Recorded {
   url: string;
   body: unknown;
   headers: Record<string, string>;
+  credentials: RequestInit['credentials'];
 }
 
 /** Fake fetch that records each request and answers with the given status and JSON body. */
@@ -30,6 +32,7 @@ function fakeFetch(status: number, body: unknown, headers: Record<string, string
       url: input instanceof Request ? input.url : input.toString(),
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
       headers: (init?.headers ?? {}) as Record<string, string>,
+      credentials: init?.credentials,
     });
     return Promise.resolve(new Response(JSON.stringify(body), { status, headers }));
   };
@@ -215,6 +218,123 @@ describe('MoorApiClient routes', () => {
       authorization: () => 'MockSession alice',
     }).listAssets();
     expect(assets.requests[0]?.headers.authorization).toBeUndefined();
+  });
+});
+
+describe('MoorApiClient wallet sign-in', () => {
+  const MESSAGE = 'localhost:5173 wants you to sign in with your Ethereum account: ...';
+  const ADDRESS = '0x00000000000000000000000000000000000000Aa';
+  const session = {
+    address: ADDRESS.toLowerCase(),
+    chainId: 31337,
+    expiresAt: NOW,
+    mock: false,
+  };
+
+  it('signs the server message exactly as issued and sends only the signature', async () => {
+    const requests: Recorded[] = [];
+    const answers = [{ message: MESSAGE, expiresAt: NOW }, { session }];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      requests.push({
+        method: init?.method ?? 'GET',
+        url: input instanceof Request ? input.url : input.toString(),
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        credentials: init?.credentials,
+      });
+      return Promise.resolve(new Response(JSON.stringify(answers.shift()), { status: 200 }));
+    };
+    const signed: string[] = [];
+    const result = await client(fetch).signIn({
+      address: ADDRESS,
+      chainId: 31337,
+      signMessage: (message) => {
+        signed.push(message);
+        return Promise.resolve('0xabcd');
+      },
+    });
+
+    expect(result).toEqual({ session });
+    expect(signed).toEqual([MESSAGE]);
+    expect(requests.map((r) => [r.method, r.url, r.body])).toEqual([
+      ['POST', 'https://api.test/v1/auth/challenge', { address: ADDRESS, chainId: 31337 }],
+      ['POST', 'https://api.test/v1/auth/verify', { message: MESSAGE, signature: '0xabcd' }],
+    ]);
+    expect(requests.every((r) => r.credentials === 'include')).toBe(true);
+  });
+
+  it('wraps a wallet that refuses to sign', async () => {
+    const { fetch } = fakeFetch(200, { message: MESSAGE, expiresAt: NOW });
+    const error = await client(fetch)
+      .signIn({
+        address: ADDRESS,
+        chainId: 31337,
+        signMessage: () => Promise.reject(new Error('User rejected the request')),
+      })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MoorSdkError);
+    expect(error).not.toBeInstanceOf(MoorApiError);
+  });
+
+  it('reads, ends and revokes sessions', async () => {
+    const current = fakeFetch(200, { session });
+    await expect(client(current.fetch).getSession()).resolves.toEqual({ session });
+    expect(current.requests[0]).toMatchObject({
+      method: 'GET',
+      url: 'https://api.test/v1/auth/session',
+    });
+
+    const out = fakeFetch(200, { revoked: 1 });
+    await expect(client(out.fetch).logout()).resolves.toEqual({ revoked: 1 });
+    expect(out.requests[0]).toMatchObject({
+      method: 'POST',
+      url: 'https://api.test/v1/auth/logout',
+    });
+
+    const all = fakeFetch(200, { revoked: 3 });
+    await expect(client(all.fetch).revokeAllSessions()).resolves.toEqual({ revoked: 3 });
+    expect(all.requests[0]?.url).toBe('https://api.test/v1/auth/sessions/revoke-all');
+  });
+
+  it('lets a caller opt out of sending cookies', async () => {
+    const { fetch, requests } = fakeFetch(200, { status: 'ok', mock: true });
+    await new MoorApiClient({ baseUrl: 'https://api.test', fetch, credentials: 'omit' }).health();
+    expect(requests[0]?.credentials).toBe('omit');
+  });
+
+  it('raises MoorAuthError for 401 and 403, still a MoorApiError', async () => {
+    for (const [status, code] of [
+      [401, 'SIGN_IN_FAILED'],
+      [401, 'UNAUTHENTICATED'],
+      [403, 'CSRF_REJECTED'],
+    ] as const) {
+      const { fetch } = fakeFetch(status, { error: { code, message: 'No', requestId: 'r1' } });
+      const error = await client(fetch)
+        .getSession()
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MoorAuthError);
+      expect(error).toBeInstanceOf(MoorApiError);
+      expect(error).toMatchObject({ status, code });
+    }
+    const { fetch } = fakeFetch(400, {
+      error: { code: 'BAD_REQUEST', message: 'No', requestId: 'r1' },
+    });
+    const error = await client(fetch)
+      .getSession()
+      .catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(MoorAuthError);
+  });
+
+  it('refuses to send key material in a sign-in body', async () => {
+    const { fetch, requests } = fakeFetch(200, {});
+    await expect(
+      client(fetch).verifySignIn({
+        message: MESSAGE,
+        signature: '0xabcd',
+        privateKey: '0x01',
+      } as never),
+    ).rejects.toBeInstanceOf(MoorSdkError);
+    expect(requests).toEqual([]);
   });
 });
 

@@ -1,4 +1,4 @@
 {
   "extends": "@moor/config/tsconfig/node.json",
-  "include": ["src", "test", "*.ts"]
+  "include": ["src", "test", "scripts", "*.ts"]
 }

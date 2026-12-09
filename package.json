@@ -18,6 +18,12 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "db:start": "pnpm --filter @moor/api run db start",
+    "db:stop": "pnpm --filter @moor/api run db stop",
+    "db:status": "pnpm --filter @moor/api run db status",
+    "db:migrate": "pnpm --filter @moor/api run db migrate",
+    "db:seed": "pnpm --filter @moor/api run db seed",
+    "db:reset": "pnpm --filter @moor/api run db reset",
     "contracts:deps": "pnpm --filter @moor/contracts run deps",
     "contracts:build": "pnpm --filter @moor/contracts run forge:build",
     "contracts:test": "pnpm --filter @moor/contracts run forge:test"

@@ -1,6 +1,9 @@
 import { API_ROUTES, apiErrorEnvelopeSchema, assertNoSecrets } from '@moor/shared';
 import type {
   ApiRouteName,
+  AuthChallengeRequest,
+  AuthChallengeResponse,
+  AuthVerifyRequest,
   CreateTransactionRequest,
   HealthResponse,
   ListActivityQuery,
@@ -14,7 +17,9 @@ import type {
   ListTransactionsResponse,
   QuoteResponse,
   ReadinessResponse,
+  RevokeSessionsResponse,
   SendQuoteRequest,
+  SessionResponse,
   SwapQuoteRequest,
   TransactionResponse,
   TransitionRequest,
@@ -39,6 +44,14 @@ export class MoorApiError extends MoorSdkError {
   ) {
     super(message);
   }
+}
+
+/**
+ * The API refused the caller's identity: no session or an ended one (401), a failed sign-in (401 SIGN_IN_FAILED), or
+ * a request from an origin it does not trust (403 CSRF_REJECTED). Signing in again is the usual way out.
+ */
+export class MoorAuthError extends MoorApiError {
+  override name = 'MoorAuthError';
 }
 
 /** The request never got an HTTP answer: offline, DNS, CORS or a timeout. */
@@ -72,6 +85,9 @@ export class MoorContractError extends MoorSdkError {
   }
 }
 
+/** Same values as fetch's `credentials`; spelled out so the SDK also type-checks without the DOM library. */
+export type Credentials = 'include' | 'same-origin' | 'omit';
+
 export interface MoorApiClientOptions {
   baseUrl: string;
   fetch?: typeof globalThis.fetch;
@@ -82,7 +98,15 @@ export interface MoorApiClientOptions {
    * to those routes. A session identifies the caller; it never carries key material (ADR-0010).
    */
   authorization?: () => string | null | undefined | Promise<string | null | undefined>;
+  /**
+   * Whether the browser sends the session cookie. Defaults to "include", so a web app on the same site as the API
+   * stays signed in. The cookie is HttpOnly: the SDK never sees the token.
+   */
+  credentials?: Credentials;
 }
+
+/** Signs a message with the user's wallet (personal_sign). Only the signature leaves the wallet. */
+export type SignMessage = (message: string) => Promise<string>;
 
 export interface RequestOptions {
   signal?: AbortSignal;
@@ -105,17 +129,20 @@ export class MoorApiClient {
   readonly #fetch: typeof globalThis.fetch;
   readonly #timeoutMs: number;
   readonly #authorization: MoorApiClientOptions['authorization'];
+  readonly #credentials: Credentials;
 
   constructor({
     baseUrl,
     fetch,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     authorization,
+    credentials = 'include',
   }: MoorApiClientOptions) {
     this.#baseUrl = baseUrl.replace(/\/+$/, '');
     this.#fetch = fetch ?? globalThis.fetch.bind(globalThis);
     this.#timeoutMs = timeoutMs;
     this.#authorization = authorization;
+    this.#credentials = credentials;
   }
 
   health(options?: RequestOptions): Promise<HealthResponse> {
@@ -185,6 +212,52 @@ export class MoorApiClient {
     return this.#call('listActivity', { query }, options);
   }
 
+  /** Asks the API for an EIP-4361 sign-in message for this address and chain. */
+  requestChallenge(
+    body: AuthChallengeRequest,
+    options?: RequestOptions,
+  ): Promise<AuthChallengeResponse> {
+    return this.#call('authChallenge', { body }, options);
+  }
+
+  /** Sends the signed message. On success the API sets the session cookie and returns the session. */
+  verifySignIn(body: AuthVerifyRequest, options?: RequestOptions): Promise<SessionResponse> {
+    return this.#call('authVerify', { body }, options);
+  }
+
+  /**
+   * Requests a challenge, has the wallet sign it exactly as issued and opens a session. The wallet only signs a
+   * text message; no key ever leaves it.
+   */
+  async signIn(
+    { address, chainId, signMessage }: AuthChallengeRequest & { signMessage: SignMessage },
+    options?: RequestOptions,
+  ): Promise<SessionResponse> {
+    const { message } = await this.requestChallenge({ address, chainId }, options);
+    let signature: string;
+    try {
+      signature = await signMessage(message);
+    } catch (error) {
+      throw new MoorSdkError('The wallet did not sign the sign-in message', { cause: error });
+    }
+    return this.verifySignIn({ message, signature }, options);
+  }
+
+  /** The current session. Throws MoorAuthError when there is none. */
+  getSession(options?: RequestOptions): Promise<SessionResponse> {
+    return this.#call('getSession', {}, options);
+  }
+
+  /** Ends the current session and clears its cookie. */
+  logout(options?: RequestOptions): Promise<RevokeSessionsResponse> {
+    return this.#call('logout', {}, options);
+  }
+
+  /** Ends every session of the signed-in address, on every device. */
+  revokeAllSessions(options?: RequestOptions): Promise<RevokeSessionsResponse> {
+    return this.#call('revokeAllSessions', {}, options);
+  }
+
   async #call<N extends ApiRouteName>(
     name: N,
     input: Input,
@@ -203,7 +276,7 @@ export class MoorApiClient {
       }
     }
     const headers: Record<string, string> = { accept: 'application/json' };
-    const init: RequestInit = { method: route.method, headers };
+    const init: RequestInit = { method: route.method, headers, credentials: this.#credentials };
     if ('body' in route) {
       const body = this.#validate(name, route.body, input.body);
       assertNoSecrets(body);
@@ -294,12 +367,13 @@ function parseJson(text: string): unknown {
 }
 
 function toApiError(response: Response, payload: unknown): MoorApiError {
+  const Kind = response.status === 401 || response.status === 403 ? MoorAuthError : MoorApiError;
   const envelope = apiErrorEnvelopeSchema.safeParse(payload);
   if (envelope.success) {
     const { code, message, requestId, details = [] } = envelope.data.error;
-    return new MoorApiError(response.status, code, message, requestId, details);
+    return new Kind(response.status, code, message, requestId, details);
   }
-  return new MoorApiError(
+  return new Kind(
     response.status,
     'UNKNOWN',
     `Request failed with status ${response.status}`,

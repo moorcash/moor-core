@@ -87,16 +87,62 @@ cp .env.example .env     # placeholders only; no real keys are needed for Phase 
 ## Running locally
 
 ```bash
+pnpm db:start            # first run: creates a local Postgres in .local/postgres, then starts it
+pnpm db:migrate          # applies the schema migrations
+pnpm db:seed             # optional: a few mock transactions for the development subjects
 pnpm dev                 # starts the API and the web placeholder together
 ```
 
-The API listens on <http://127.0.0.1:8787> (`/health`, `/ready`, `/metrics`, `/openapi.json`, and the `/v1/*`
-routes) and runs on in-memory test storage. The web placeholder runs on <http://localhost:5173> and only shows
+The API listens on <http://localhost:8787> (`/health`, `/ready`, `/metrics`, `/openapi.json`, and the `/v1/*`
+routes). With the `.env` copy it stores quotes, transactions and activity in Postgres (`STORAGE_DRIVER=postgres`);
+set `STORAGE_DRIVER=memory` to run without a database on storage that forgets everything on restart. Both hold mock
+data only. The web placeholder runs on <http://localhost:5173> and only shows
 whether the API is reachable. Ports and origins come from `.env` (see `.env.example`). The `.env` copy also sets
-`MOOR_BUILD_TARGET=preview`: without it the API treats the build as production and refuses to start on its mock
-components.
+`MOOR_BUILD_TARGET=preview`: without it the API treats the build as production and refuses to start, both on its
+mock components and on the localhost, plain-http web origins (a production build needs public `https` values for
+`SIWE_DOMAIN`, `SIWE_URI` and `CORS_ORIGINS`).
 
 To run one side on its own: `pnpm --filter @moor/api dev` or `pnpm --filter @moor/web dev`.
+
+### Signing in
+
+Callers sign in with their wallet (EIP-4361, Sign-In with Ethereum): `POST /v1/auth/challenge` returns a message,
+the wallet signs it, and `POST /v1/auth/verify` sets an `HttpOnly` session cookie. The SDK wraps the flow in
+`client.signIn({ address, chainId, signMessage })`; `getSession`, `logout` and `revokeAllSessions` cover the rest.
+No key ever leaves the wallet. The cookie is `SameSite=Strict`, so the web app must reach the API on the same site:
+use `http://localhost:8787`, not `127.0.0.1`, while the web app runs on `localhost:5173`. Only externally owned
+accounts can sign in for now; smart-contract wallet signatures are refused. Details are in
+[docs/architecture.md](docs/architecture.md#wallet-sign-in-eip-4361).
+
+For quick local calls without a wallet, `AUTH_ALLOW_MOCK_SESSIONS=true` (set in `.env.example`, preview builds
+only) also accepts `Authorization: MockSession <name>`, for example `MockSession alice` for the seeded data.
+
+### Database
+
+`pnpm db:start` runs a real Postgres 18 server from the `embedded-postgres` package, so no Docker is needed. It keeps
+running in the background until `pnpm db:stop`. With Docker, `docker compose up -d` starts the same server from
+`docker-compose.yml` instead; both read the password from `.env`, and `DATABASE_URL` must use it too.
+
+```bash
+pnpm db:status           # is the embedded server running, and which migrations are pending
+pnpm db:migrate          # apply every pending migration (also `up` for one step, or `down` in a preview build)
+pnpm db:seed             # add the development mock data; skips records that exist (preview builds only)
+pnpm db:reset            # undo every migration, migrate again and seed (preview builds only)
+pnpm db:stop             # stop the embedded server
+```
+
+What the database holds, what it never holds and how long rows are kept is listed in
+[docs/architecture.md](docs/architecture.md#what-the-api-stores-and-what-it-never-stores). In short: the signed-in
+address, hashed session tokens, short-lived sign-in challenges and quotes, and the mock transaction history; never
+keys, seeds, notes, signatures, IP addresses or user agents. Challenges and sessions are deleted as soon as they stop
+working, and a wallet account with no session and no transaction goes with them. A wallet session links the public address to that mock
+history on the server, which is one reason the history is preview-only.
+
+The `db:*` scripts connect with `MIGRATION_DATABASE_URL` when it is set, else `DATABASE_URL`. Locally and in CI both
+are the server's superuser; a deployment should split them into a schema owner for migrations and a row-only role for
+the API (the grants are listed in docs/architecture.md). The API never changes the schema itself: it refuses to start
+while a migration is pending. Migrations live in
+`apps/api/src/storage/postgres/migrations` and are never edited once applied; a change is a new migration.
 
 For contract work, run a local chain in a separate terminal:
 
@@ -111,11 +157,21 @@ The deployment script in `packages/contracts` refuses to run on any chain other 
 ```bash
 pnpm lint                # ESLint across the workspace
 pnpm typecheck           # TypeScript, strict mode
-pnpm test                # unit and integration tests (Vitest), including SDK-against-API tests
+pnpm test                # unit and integration tests (Vitest), including Postgres and SDK-against-API tests
 pnpm test:e2e            # end-to-end smoke test in Chromium (Playwright)
 pnpm contracts:test      # Foundry unit, fuzz and invariant tests
 pnpm check               # format check, lint, typecheck, test and build in one go
 ```
+
+The Postgres tests run against a real server: an embedded one that the test run starts and deletes on its own, or
+the server named by `TEST_DATABASE_URL` (CI uses a Postgres service container). Every test file gets its own
+database, so runs never touch the development data.
+
+`apps/api/test/sdk.end-to-end.test.ts` starts the API on a loopback port with Postgres storage and wallet sign-in
+(mock sessions off), signs in with a throwaway viem account and calls every SDK method. It checks that each response
+body is exactly what the shared schemas allow, that every record is marked `mock: true` and nothing claims an
+onchain result, that another wallet cannot reach the user's records, and that `/openapi.json` documents every
+status the API answered with.
 
 `pnpm test:e2e` builds and starts the API on <http://127.0.0.1:8787> and a preview of the web placeholder on
 <http://127.0.0.1:4173>, then checks that the page loads and reports the live API as reachable. Install the browser
@@ -126,7 +182,10 @@ For the contracts, `pnpm --filter @moor/contracts run abi:check` fails if the ty
 `packages/contracts/src/index.ts` are stale or a deployable contract gained an unreviewed state-changing function.
 
 CI runs the same checks on every push and pull request, plus CodeQL, a dependency review, a production
-dependency check and a secret scan.
+dependency check and a secret scan. The test job gets a Postgres 18 service container (image pinned by digest, with a
+health check); it applies the migrations, seeds, resets and checks status with the `db:*` scripts before
+`pnpm test`, which then runs against that server through `TEST_DATABASE_URL`. The Playwright job runs the API on
+memory storage and needs no database.
 
 ## Building
 

@@ -26,6 +26,8 @@ export default defineConfig({
         CORS_ORIGINS: WEB_ORIGIN,
         LOG_LEVEL: 'warn',
         MOOR_BUILD_TARGET: 'preview',
+        // The smoke test needs no database, even when a local .env selects Postgres.
+        STORAGE_DRIVER: 'memory',
       },
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

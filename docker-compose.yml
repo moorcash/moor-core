@@ -1,0 +1,22 @@
+# Local Postgres for development, as an alternative to `pnpm db:start` (embedded Postgres, no Docker needed).
+# Reads POSTGRES_PASSWORD from .env; DATABASE_URL in .env must use the same password. Development only.
+services:
+  postgres:
+    image: postgres:18.7-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+    environment:
+      POSTGRES_USER: moor_dev
+      POSTGRES_DB: moor_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - moor_postgres:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U moor_dev -d moor_dev']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  moor_postgres:

@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildApp, createInMemoryRepositories, loadConfig } from '../src/index';
-import { buildTestApp } from './helpers';
+import { PRODUCTION_WEB, buildTestApp } from './helpers';
 import type { ErrorJson } from './helpers';
 
 describe('system routes', () => {
@@ -81,6 +81,8 @@ describe('system routes', () => {
         'referrer-policy': 'no-referrer',
       });
       expect(response.headers['permissions-policy']).toContain('camera=()');
+      // HSTS only in production, where the config insists on https; a preview runs on plain-http localhost.
+      expect(response.headers).not.toHaveProperty('strict-transport-security');
     }
   });
 
@@ -173,16 +175,22 @@ describe('unexpected errors', () => {
 
 describe('production build', () => {
   it('refuses to start on mock storage or mock auth unless mocks are explicitly allowed', async () => {
-    const config = loadConfig({ LOG_LEVEL: 'silent', MOOR_BUILD_TARGET: 'production' });
+    const config = loadConfig({
+      ...PRODUCTION_WEB,
+      LOG_LEVEL: 'silent',
+      MOOR_BUILD_TARGET: 'production',
+    });
     await expect(buildApp({ config })).rejects.toThrow(MockNotAllowedError);
 
     const allowed = await buildApp({ config: { ...config, MOOR_ALLOW_MOCKS: true } });
+    const health = await allowed.inject({ method: 'GET', url: '/health' });
+    expect(health.headers['strict-transport-security']).toBe('max-age=31536000; includeSubDomains');
     await allowed.close();
   });
 
   it('treats an unset build target as production, so mocks fail closed', async () => {
-    await expect(buildApp({ config: loadConfig({ LOG_LEVEL: 'silent' }) })).rejects.toThrow(
-      MockNotAllowedError,
-    );
+    await expect(
+      buildApp({ config: loadConfig({ ...PRODUCTION_WEB, LOG_LEVEL: 'silent' }) }),
+    ).rejects.toThrow(MockNotAllowedError);
   });
 });

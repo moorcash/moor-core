@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { amountSchema } from './amount';
-import { assetIdSchema, assetSchema } from './asset';
+import { assetIdSchema, assetSchema, evmAddressSchema } from './asset';
 import { chainIdSchema, chainSchema } from './chain';
 import { feeQuoteSchema } from './fees';
 import { relayerSchema } from './relayers';
@@ -23,6 +23,8 @@ export const API_ERROR_CODES = [
   'UNSUPPORTED_MEDIA_TYPE',
   'REQUEST_FAILED',
   'UNAUTHENTICATED',
+  'SIGN_IN_FAILED',
+  'CSRF_REJECTED',
   'NOT_FOUND',
   'KEY_MATERIAL_REJECTED',
   'INVALID_CURSOR',
@@ -40,6 +42,7 @@ export const API_ERROR_CODES = [
   'RELAYER_CHAIN_UNSUPPORTED',
   'RELAYER_FEE_UNPUBLISHED',
   'RATE_LIMITED',
+  'SERVICE_UNAVAILABLE',
   'INTERNAL',
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
@@ -230,6 +233,52 @@ export type ListActivityQuery = z.input<typeof listActivityQuerySchema>;
 export const listActivityResponseSchema = page(activityItemSchema);
 export type ListActivityResponse = z.infer<typeof listActivityResponseSchema>;
 
+// ---------- Wallet sign-in (EIP-4361) ----------
+
+export const authChallengeRequestSchema = z.strictObject({
+  /** Any case; the server checks the EIP-55 checksum when the case is mixed. */
+  address: evmAddressSchema,
+  /** The numeric EIP-155 chain id the wallet is connected to. */
+  chainId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+});
+export type AuthChallengeRequest = z.infer<typeof authChallengeRequestSchema>;
+
+/** The complete EIP-4361 message, composed by the server. The wallet signs it exactly as given. */
+export const authChallengeResponseSchema = z.object({
+  message: z.string().min(1).max(2048),
+  expiresAt: z.iso.datetime(),
+});
+export type AuthChallengeResponse = z.infer<typeof authChallengeResponseSchema>;
+
+/** A personal_sign signature over the challenge message. Only the signature travels; never a key. */
+export const authVerifyRequestSchema = z.strictObject({
+  message: z.string().min(1).max(2048),
+  signature: z.string().regex(/^0x[0-9a-fA-F]{2,4096}$/, 'Expected a 0x-prefixed hex signature'),
+});
+export type AuthVerifyRequest = z.infer<typeof authVerifyRequestSchema>;
+
+export const sessionViewSchema = z.object({
+  /** Lowercase wallet address the session was signed in with; null for mock sessions. */
+  address: z
+    .string()
+    .regex(/^0x[0-9a-f]{40}$/)
+    .nullable(),
+  chainId: z.number().int().positive().nullable(),
+  /** Absolute expiry. The session also ends after a period without requests. */
+  expiresAt: z.iso.datetime().nullable(),
+  mock: z.boolean(),
+});
+export type SessionView = z.infer<typeof sessionViewSchema>;
+
+export const sessionResponseSchema = z.object({ session: sessionViewSchema });
+export type SessionResponse = z.infer<typeof sessionResponseSchema>;
+
+export const revokeSessionsResponseSchema = z.object({
+  /** How many sessions this call ended. */
+  revoked: z.number().int().min(0),
+});
+export type RevokeSessionsResponse = z.infer<typeof revokeSessionsResponseSchema>;
+
 // ---------- Route table ----------
 
 interface RouteContract {
@@ -306,6 +355,36 @@ export const API_ROUTES = {
     path: '/v1/activity',
     query: listActivityQuerySchema,
     response: listActivityResponseSchema,
+    session: true,
+  },
+  authChallenge: {
+    method: 'POST',
+    path: '/v1/auth/challenge',
+    body: authChallengeRequestSchema,
+    response: authChallengeResponseSchema,
+  },
+  authVerify: {
+    method: 'POST',
+    path: '/v1/auth/verify',
+    body: authVerifyRequestSchema,
+    response: sessionResponseSchema,
+  },
+  getSession: {
+    method: 'GET',
+    path: '/v1/auth/session',
+    response: sessionResponseSchema,
+    session: true,
+  },
+  logout: {
+    method: 'POST',
+    path: '/v1/auth/logout',
+    response: revokeSessionsResponseSchema,
+    session: true,
+  },
+  revokeAllSessions: {
+    method: 'POST',
+    path: '/v1/auth/sessions/revoke-all',
+    response: revokeSessionsResponseSchema,
     session: true,
   },
 } as const satisfies Record<string, RouteContract>;

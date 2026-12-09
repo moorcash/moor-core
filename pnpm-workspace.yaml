@@ -4,6 +4,12 @@ packages:
 # Dependency install scripts stay off unless listed here. esbuild ships its binary as an optional dependency,
 # so its postinstall check is not needed.
 allowBuilds:
+  # embedded-postgres (dev and test only) restores the symlinks inside its Postgres binary package after install.
+  '@embedded-postgres/darwin-arm64': true
+  '@embedded-postgres/darwin-x64': true
+  '@embedded-postgres/linux-arm64': true
+  '@embedded-postgres/linux-x64': true
+  '@embedded-postgres/windows-x64': true
   esbuild: false
 # pnpm holds back releases younger than its minimum release age. These exact versions were released inside that
 # window when the workspace was created; each entry is pinned to one version so later releases still wait.

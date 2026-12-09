@@ -3,6 +3,7 @@ import type { MockPolicy } from '@moor/shared';
 import type { FastifyInstance, FastifyRequest, onRequestAsyncHookHandler } from 'fastify';
 
 import { AppError } from './errors';
+import { isProbe } from './rate-limit';
 
 /**
  * Who is calling. A session identifies a caller only; it never carries or unlocks key material (ADR-0010).
@@ -12,13 +13,20 @@ export interface Session {
   subject: string;
   /** True for sessions issued by the mock provider. */
   mock: boolean;
+  /** Set for wallet sign-in sessions (EIP-4361): the stored session and the public address it proved control of. */
+  wallet?: {
+    sessionId: string;
+    /** Lowercase address. */
+    address: string;
+    chainId: number;
+    expiresAt: string;
+  };
 }
 
 /**
- * Authentication boundary. The planned production provider is a wallet-signature session: the client signs a
- * server-issued challenge with its public wallet account and receives a short-lived session token. That design
- * (challenge format, replay protection, token storage, and whether a public account may be linked to private
- * activity at all) is not decided, so only this interface and a mock exist.
+ * Authentication boundary. The default provider is the wallet sign-in session cookie (modules/auth); the mock
+ * provider can be added beside it in preview builds. Whether a public account may be linked to private activity
+ * at all is still an open product question: the session only proves control of a public address.
  */
 export interface AuthProvider {
   /** Returns the session for a request, or null when the request carries no valid credentials. */
@@ -52,9 +60,23 @@ export function createMockAuthProvider(policy: MockPolicy): AuthProvider {
   };
 }
 
+/** Asks each provider in turn and takes the first session found. */
+export function firstOf(providers: readonly AuthProvider[]): AuthProvider {
+  return {
+    async authenticate(request) {
+      for (const provider of providers) {
+        const session = await provider.authenticate(request);
+        if (session) return session;
+      }
+      return null;
+    },
+  };
+}
+
 export function registerAuth(app: FastifyInstance, provider: AuthProvider): void {
   app.decorateRequest('session', null);
   app.addHook('onRequest', async (request) => {
+    if (isProbe(request)) return;
     request.session = await provider.authenticate(request);
   });
 }

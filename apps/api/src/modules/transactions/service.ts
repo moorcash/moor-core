@@ -11,7 +11,6 @@ import type {
 import type { Clock } from '../../clock';
 import { AppError, badRequest, conflict, notFound } from '../../errors';
 import type { Page } from '../../pagination';
-import type { ActivityService } from '../activity/service';
 import type { AssetService } from '../assets/service';
 import type { QuoteService } from '../quotes/service';
 import type { TransactionFilter, TransactionRepository } from './repository';
@@ -38,7 +37,6 @@ export class TransactionService {
     private readonly transactions: TransactionRepository,
     private readonly assets: AssetService,
     private readonly quotes: QuoteService,
-    private readonly activity: ActivityService,
     private readonly clock: Clock,
   ) {}
 
@@ -67,7 +65,6 @@ export class TransactionService {
       mock: true,
     };
     await this.transactions.create(owner, transaction);
-    await this.activity.record(owner, transaction);
     return transaction;
   }
 
@@ -113,7 +110,6 @@ export class TransactionService {
         'The transaction changed while this request ran. Fetch it and try again.',
       );
     }
-    await this.activity.record(owner, next);
     return next;
   }
 

@@ -23,6 +23,9 @@ broadcast/
 # forge-std is installed by `pnpm contracts:deps` (pinned tag), locally and in CI.
 packages/contracts/lib/
 
+# Local database files (embedded Postgres for development and tests)
+.local/
+
 # Environment: only the example file is tracked
 .env
 .env.*

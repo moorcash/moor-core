@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "MOOR HTTP API (Fastify). Phase A: in-memory repositories and mock data only.",
+  "description": "MOOR HTTP API (Fastify). Phase A: mock data only, stored in memory or in Postgres.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -14,20 +14,27 @@
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db": "tsx --env-file-if-exists=../../.env scripts/db.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
     "@fastify/swagger": "^9.9.6",
     "@moor/shared": "workspace:*",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
+    "kysely": "^0.29.9",
+    "pg": "^8.23.1",
+    "viem": "^2.58.10",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@moor/config": "workspace:*",
     "@moor/sdk": "workspace:*",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "embedded-postgres": "18.7.0-beta.19",
     "eslint": "^10.16.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",

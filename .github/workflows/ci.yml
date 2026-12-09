@@ -21,6 +21,25 @@ jobs:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Throwaway database for the Postgres tests; the credentials exist only inside this job.
+    services:
+      postgres:
+        image: postgres:18.7-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+        env:
+          POSTGRES_USER: moor_ci
+          POSTGRES_PASSWORD: moor_ci
+          POSTGRES_DB: moor_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U moor_ci -d moor_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Tests create and drop their own databases on this server instead of starting an embedded one.
+      TEST_DATABASE_URL: postgres://moor_ci:moor_ci@localhost:5432/moor_ci
+      DATABASE_URL: postgres://moor_ci:moor_ci@localhost:5432/moor_ci
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -32,6 +51,8 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
+      # The migration CLI against a real server: apply, seed, then undo everything and apply again.
+      - run: pnpm db:migrate && pnpm db:seed && pnpm db:reset && pnpm db:status
       - run: pnpm test
       - run: pnpm build
 

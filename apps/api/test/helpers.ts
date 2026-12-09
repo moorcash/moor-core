@@ -25,7 +25,12 @@ export async function buildTestApp(
 ): Promise<FastifyInstance> {
   const { env, ...options } = overrides;
   const app = await buildApp({
-    config: loadConfig({ LOG_LEVEL: 'silent', MOOR_BUILD_TARGET: 'preview', ...env }),
+    config: loadConfig({
+      LOG_LEVEL: 'silent',
+      MOOR_BUILD_TARGET: 'preview',
+      AUTH_ALLOW_MOCK_SESSIONS: 'true',
+      ...env,
+    }),
     clock: testClock(),
     ...options,
   });
@@ -37,6 +42,13 @@ export const ANVIL = 'eip155:31337';
 export const ETH = 'eip155:31337/native';
 export const MUSD = 'eip155:31337/erc20:0x1000000000000000000000000000000000000001';
 export const MBTC = 'eip155:31337/erc20:0x1000000000000000000000000000000000000002';
+
+/** The public https web app a production build must be configured with. */
+export const PRODUCTION_WEB = {
+  SIWE_DOMAIN: 'app.example',
+  SIWE_URI: 'https://app.example',
+  CORS_ORIGINS: 'https://app.example',
+};
 
 export const asAlice = { authorization: 'MockSession alice' };
 export const asBob = { authorization: 'MockSession bob' };

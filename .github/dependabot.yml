@@ -19,3 +19,8 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  # Keeps the digest-pinned Postgres image in docker-compose.yml current; CI pins the same image by hand.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly

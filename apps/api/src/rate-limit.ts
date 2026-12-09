@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest, onRequestAsyncHookHandler } from 'fastify';
 
 import { errorBody } from './errors';
 
@@ -76,18 +76,34 @@ export class InMemoryRateLimiter implements RateLimiter {
   }
 }
 
-/** Probes are exempt so an orchestrator's health checks never get throttled. */
-const EXEMPT_PATHS = new Set(['/health', '/ready', '/metrics']);
+const PROBE_PATHS = new Set(['/health', '/ready', '/metrics']);
+
+/**
+ * Orchestrator probes. They are neither rate-limited nor authenticated: a probe must never be throttled, and since it
+ * is never throttled it must not reach the database on a caller's say-so (a session cookie) either.
+ */
+export function isProbe(request: FastifyRequest): boolean {
+  return PROBE_PATHS.has(request.url.split('?', 1)[0] ?? '');
+}
 
 export function registerRateLimit(
   app: FastifyInstance,
   limiter: RateLimiter,
   keyFor: (request: FastifyRequest) => string = (request) => request.ip,
 ): void {
+  const limit = rateLimitHook(limiter, keyFor);
   app.addHook('onRequest', async (request, reply) => {
-    if (EXEMPT_PATHS.has(request.url.split('?', 1)[0] ?? '')) {
-      return;
-    }
+    if (isProbe(request)) return;
+    await limit.call(app, request, reply);
+  });
+}
+
+/** Answers 429 once the client has spent its allowance. Also used on its own for stricter per-route limits. */
+export function rateLimitHook(
+  limiter: RateLimiter,
+  keyFor: (request: FastifyRequest) => string = (request) => request.ip,
+): onRequestAsyncHookHandler {
+  return async (request, reply) => {
     const decision = await limiter.consume(keyFor(request));
     void reply.header('ratelimit-limit', decision.limit);
     void reply.header('ratelimit-remaining', decision.remaining);
@@ -98,5 +114,5 @@ export function registerRateLimit(
         .header('retry-after', Math.ceil(decision.resetInMs / 1000))
         .send(errorBody('RATE_LIMITED', 'Too many requests. Try again shortly.', request));
     }
-  });
+  };
 }
