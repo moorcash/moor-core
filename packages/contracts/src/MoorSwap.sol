@@ -5,7 +5,7 @@ pragma solidity 0.8.28;
 import {IERC20Minimal} from "./interfaces/IERC20Minimal.sol";
 import {SafeTransfer} from "./libraries/SafeTransfer.sol";
 
-/// @title Public swap router
+/// @title MoorSwap: public swap contract
 /// @notice Takes a public swap from the caller, keeps the MOOR fee, hands the rest to one aggregator on a list fixed at
 ///         deployment, and sends everything the aggregator returns to the caller in the same transaction. The caller
 ///         sees one contract to call; the aggregator still shows up in the internal calls and logs of the transaction.
@@ -18,7 +18,7 @@ import {SafeTransfer} from "./libraries/SafeTransfer.sol";
 ///      The aggregator calldata must name this router as the recipient of the output; output sent elsewhere is not
 ///      measured and the swap reverts with `NoOutput` or `InsufficientOutput`. A fee-on-transfer output token
 ///      delivers less than `amountOut` to the caller: `minAmountOut` bounds what the router received.
-contract MoorRouter {
+contract MoorSwap {
     using SafeTransfer for address;
 
     address public constant NATIVE = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;

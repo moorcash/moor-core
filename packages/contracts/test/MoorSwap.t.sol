@@ -3,7 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {MoorRouter} from "../src/MoorRouter.sol";
+import {MoorSwap} from "../src/MoorSwap.sol";
 import {FeeOnTransferToken, MockERC20} from "./mocks/MockTokens.sol";
 import {
     DoubleEntryToken,
@@ -12,13 +12,13 @@ import {
     ReentrantAggregator,
     ThiefAggregator,
     UsdtLikeToken
-} from "./mocks/RouterMocks.sol";
+} from "./mocks/SwapMocks.sol";
 
-contract MoorRouterTest is Test {
+contract MoorSwapTest is Test {
     address internal constant FEE_RECIPIENT = 0xAC5555B2d2A5774DE73595Aefac02DB2F0A0d74d;
     uint256 internal constant FEE_BPS = 5;
 
-    MoorRouter internal router;
+    MoorSwap internal router;
     MockAggregator internal aggregator;
     ReentrantAggregator internal reentrant;
     ThiefAggregator internal thief;
@@ -39,7 +39,7 @@ contract MoorRouterTest is Test {
         targets[0] = address(aggregator);
         targets[1] = address(reentrant);
         targets[2] = address(thief);
-        router = new MoorRouter(FEE_RECIPIENT, FEE_BPS, targets);
+        router = new MoorSwap(FEE_RECIPIENT, FEE_BPS, targets);
 
         tokenB.mint(address(aggregator), type(uint128).max);
         vm.deal(address(aggregator), type(uint128).max);
@@ -159,7 +159,7 @@ contract MoorRouterTest is Test {
         bytes memory data = _swapData(address(tokenA), 9995, address(tokenB), 77, 0);
 
         vm.expectEmit(address(router));
-        emit MoorRouter.Swapped(user, address(tokenA), amountIn, address(tokenB), 77, address(aggregator), 5);
+        emit MoorSwap.Swapped(user, address(tokenA), amountIn, address(tokenB), 77, address(aggregator), 5);
         _swap(address(tokenA), amountIn, address(tokenB), 77, address(aggregator), data);
     }
 
@@ -204,7 +204,7 @@ contract MoorRouterTest is Test {
     function test_zeroFeeRouterSendsNothingToRecipient() public {
         address[] memory targets = new address[](1);
         targets[0] = address(aggregator);
-        router = new MoorRouter(FEE_RECIPIENT, 0, targets);
+        router = new MoorSwap(FEE_RECIPIENT, 0, targets);
         _fund(address(tokenA), 1e18);
         _swap(
             address(tokenA),
@@ -222,14 +222,14 @@ contract MoorRouterTest is Test {
     function test_revertsBelowMinOut() public {
         _fund(address(tokenA), 10_000);
         bytes memory data = _swapData(address(tokenA), 9995, address(tokenB), 99, 0);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.InsufficientOutput.selector, 99, 100));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.InsufficientOutput.selector, 99, 100));
         _swap(address(tokenA), 10_000, address(tokenB), 100, address(aggregator), data);
     }
 
     function test_revertsWhenOutputGoesElsewhere() public {
         _fund(address(tokenA), 10_000);
         bytes memory data = abi.encodeCall(MockAggregator.swap, (address(tokenA), 9995, address(tokenB), 100, user, 0));
-        vm.expectRevert(MoorRouter.NoOutput.selector);
+        vm.expectRevert(MoorSwap.NoOutput.selector);
         _swap(address(tokenA), 10_000, address(tokenB), 0, address(aggregator), data);
     }
 
@@ -238,7 +238,7 @@ contract MoorRouterTest is Test {
         vm.expectRevert(bytes("MockAggregator: no route"));
         _swap(address(tokenA), 10_000, address(tokenB), 1, address(aggregator), abi.encodeCall(MockAggregator.fail, ()));
 
-        vm.expectRevert(MoorRouter.SwapCallFailed.selector);
+        vm.expectRevert(MoorSwap.SwapCallFailed.selector);
         _swap(
             address(tokenA),
             10_000,
@@ -253,10 +253,10 @@ contract MoorRouterTest is Test {
 
     function test_rejectsNonAllowlistedTarget() public {
         _fund(address(tokenA), 10_000);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.TargetNotAllowed.selector, address(unlisted)));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.TargetNotAllowed.selector, address(unlisted)));
         _swap(address(tokenA), 10_000, address(tokenB), 1, address(unlisted), "");
 
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.TargetNotAllowed.selector, address(router)));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.TargetNotAllowed.selector, address(router)));
         _swap(address(tokenA), 10_000, address(tokenB), 1, address(router), "");
     }
 
@@ -265,36 +265,36 @@ contract MoorRouterTest is Test {
         address[] memory targets = new address[](2);
         targets[0] = address(aggregator);
         targets[1] = address(tokenA);
-        router = new MoorRouter(FEE_RECIPIENT, FEE_BPS, targets);
+        router = new MoorSwap(FEE_RECIPIENT, FEE_BPS, targets);
         _fund(address(tokenA), 10_000);
         bytes memory steal = abi.encodeCall(MockERC20.transfer, (user, 1));
 
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.TargetNotAllowed.selector, address(tokenA)));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.TargetNotAllowed.selector, address(tokenA)));
         _swap(address(tokenA), 10_000, address(tokenB), 1, address(tokenA), steal);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.TargetNotAllowed.selector, address(tokenA)));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.TargetNotAllowed.selector, address(tokenA)));
         _swap(address(tokenB), 10_000, address(tokenA), 1, address(tokenA), steal);
     }
 
     function test_rejectsSameTokenZeroAmountAndZeroAddress() public {
-        vm.expectRevert(MoorRouter.SameToken.selector);
+        vm.expectRevert(MoorSwap.SameToken.selector);
         _swap(address(tokenA), 1, address(tokenA), 1, address(aggregator), "");
-        vm.expectRevert(MoorRouter.ZeroAmount.selector);
+        vm.expectRevert(MoorSwap.ZeroAmount.selector);
         _swap(address(tokenA), 0, address(tokenB), 1, address(aggregator), "");
-        vm.expectRevert(MoorRouter.ZeroAddress.selector);
+        vm.expectRevert(MoorSwap.ZeroAddress.selector);
         _swap(address(0), 1, address(tokenB), 1, address(aggregator), "");
-        vm.expectRevert(MoorRouter.ZeroAddress.selector);
+        vm.expectRevert(MoorSwap.ZeroAddress.selector);
         _swap(address(tokenA), 1, address(0), 1, address(aggregator), "");
     }
 
     function test_rejectsNativeValueMismatch() public {
         vm.deal(user, 2 ether);
         vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.NativeValueMismatch.selector, 1 ether, 0.5 ether));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.NativeValueMismatch.selector, 1 ether, 0.5 ether));
         router.swap{value: 0.5 ether}(NATIVE, 1 ether, address(tokenB), 1, address(aggregator), "");
 
         _fund(address(tokenA), 10_000);
         vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.NativeValueMismatch.selector, 0, 1));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.NativeValueMismatch.selector, 0, 1));
         router.swap{value: 1}(address(tokenA), 10_000, address(tokenB), 1, address(aggregator), "");
     }
 
@@ -303,7 +303,7 @@ contract MoorRouterTest is Test {
         vm.prank(user);
         (bool ok, bytes memory ret) = address(router).call{value: 1 ether}("");
         assertFalse(ok);
-        assertEq(ret, abi.encodeWithSelector(MoorRouter.UnexpectedNative.selector));
+        assertEq(ret, abi.encodeWithSelector(MoorSwap.UnexpectedNative.selector));
         _assertRouterEmpty(NATIVE);
     }
 
@@ -322,7 +322,7 @@ contract MoorRouterTest is Test {
         _fund(address(tokenA), 10_000);
         bytes memory data =
             abi.encodeCall(ReentrantAggregator.attack, (router, address(tokenA), 10_000, address(tokenB)));
-        vm.expectRevert(MoorRouter.Reentrancy.selector);
+        vm.expectRevert(MoorSwap.Reentrancy.selector);
         _swap(address(tokenA), 10_000, address(tokenB), 0, address(reentrant), data);
     }
 
@@ -476,7 +476,7 @@ contract MoorRouterTest is Test {
         fot.approve(address(router), amountIn);
 
         vm.expectEmit(address(router));
-        emit MoorRouter.Swapped(user, address(fot), received, address(tokenB), 9, address(aggregator), fee);
+        emit MoorSwap.Swapped(user, address(fot), received, address(tokenB), 9, address(aggregator), fee);
         _swap(
             address(fot),
             amountIn,
@@ -497,26 +497,26 @@ contract MoorRouterTest is Test {
         address[] memory targets = new address[](1);
         targets[0] = address(aggregator);
 
-        vm.expectRevert(MoorRouter.ZeroAddress.selector);
-        new MoorRouter(address(0), FEE_BPS, targets);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.FeeTooHigh.selector, 11));
-        new MoorRouter(FEE_RECIPIENT, 11, targets);
-        vm.expectRevert(MoorRouter.NoTargets.selector);
-        new MoorRouter(FEE_RECIPIENT, FEE_BPS, new address[](0));
+        vm.expectRevert(MoorSwap.ZeroAddress.selector);
+        new MoorSwap(address(0), FEE_BPS, targets);
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.FeeTooHigh.selector, 11));
+        new MoorSwap(FEE_RECIPIENT, 11, targets);
+        vm.expectRevert(MoorSwap.NoTargets.selector);
+        new MoorSwap(FEE_RECIPIENT, FEE_BPS, new address[](0));
 
         address[] memory bad = new address[](1);
         bad[0] = makeAddr("eoa");
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.InvalidTarget.selector, bad[0]));
-        new MoorRouter(FEE_RECIPIENT, FEE_BPS, bad);
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.InvalidTarget.selector, bad[0]));
+        new MoorSwap(FEE_RECIPIENT, FEE_BPS, bad);
         bad[0] = NATIVE;
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.InvalidTarget.selector, NATIVE));
-        new MoorRouter(FEE_RECIPIENT, FEE_BPS, bad);
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.InvalidTarget.selector, NATIVE));
+        new MoorSwap(FEE_RECIPIENT, FEE_BPS, bad);
 
         address[] memory dup = new address[](2);
         dup[0] = address(aggregator);
         dup[1] = address(aggregator);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.DuplicateTarget.selector, address(aggregator)));
-        new MoorRouter(FEE_RECIPIENT, FEE_BPS, dup);
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.DuplicateTarget.selector, address(aggregator)));
+        new MoorSwap(FEE_RECIPIENT, FEE_BPS, dup);
     }
 
     function test_targetListIsFixed() public view {
@@ -617,7 +617,7 @@ contract MoorRouterTest is Test {
         minOut = bound(minOut, out + 1, type(uint256).max);
         _fund(address(tokenA), 10_000);
         bytes memory data = _swapData(address(tokenA), 9995, address(tokenB), out, 0);
-        vm.expectRevert(abi.encodeWithSelector(MoorRouter.InsufficientOutput.selector, out, minOut));
+        vm.expectRevert(abi.encodeWithSelector(MoorSwap.InsufficientOutput.selector, out, minOut));
         _swap(address(tokenA), 10_000, address(tokenB), minOut, address(aggregator), data);
     }
 
@@ -634,7 +634,7 @@ contract MoorRouterTest is Test {
         token.approve(address(router), 10_000);
 
         bytes memory noop = _swapData(address(tokenA), 0, address(tokenB), 0, 0);
-        vm.expectRevert(MoorRouter.NoOutput.selector);
+        vm.expectRevert(MoorSwap.NoOutput.selector);
         _swap(second, 10_000, address(token), 1, address(aggregator), noop);
         assertEq(token.balanceOf(address(router)), 50_000);
     }

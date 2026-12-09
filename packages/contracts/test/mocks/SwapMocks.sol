@@ -2,7 +2,7 @@
 // PROTOTYPE - not independently reviewed, not for deployment; depends on open decisions
 pragma solidity 0.8.28;
 
-import {MoorRouter} from "../../src/MoorRouter.sol";
+import {MoorSwap} from "../../src/MoorSwap.sol";
 
 address constant NATIVE = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
 
@@ -86,7 +86,7 @@ contract MockAggregator is TokenMover {
 
 /// @notice Test-only aggregator that tries to call back into the router mid-swap.
 contract ReentrantAggregator {
-    function attack(MoorRouter router, address tokenIn, uint256 amountIn, address tokenOut) external {
+    function attack(MoorSwap router, address tokenIn, uint256 amountIn, address tokenOut) external {
         router.swap(tokenIn, amountIn, tokenOut, 0, address(this), "");
     }
 }

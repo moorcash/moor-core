@@ -3,18 +3,18 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {DeployRouter} from "../script/DeployRouter.s.sol";
-import {MoorRouter} from "../src/MoorRouter.sol";
-import {MockAggregator} from "./mocks/RouterMocks.sol";
+import {DeploySwap} from "../script/DeploySwap.s.sol";
+import {MoorSwap} from "../src/MoorSwap.sol";
+import {MockAggregator} from "./mocks/SwapMocks.sol";
 
-contract DeployRouterTest is Test {
+contract DeploySwapTest is Test {
     address internal constant FEE_RECIPIENT = 0xAC5555B2d2A5774DE73595Aefac02DB2F0A0d74d;
 
     function _setEnv(uint256 chainId, string memory targets) internal {
-        vm.setEnv("MOOR_ROUTER_CHAIN_ID", vm.toString(chainId));
-        vm.setEnv("MOOR_ROUTER_FEE_RECIPIENT", vm.toString(FEE_RECIPIENT));
-        vm.setEnv("MOOR_ROUTER_FEE_BPS", "5");
-        vm.setEnv("MOOR_ROUTER_TARGETS", targets);
+        vm.setEnv("MOOR_SWAP_CHAIN_ID", vm.toString(chainId));
+        vm.setEnv("MOOR_SWAP_FEE_RECIPIENT", vm.toString(FEE_RECIPIENT));
+        vm.setEnv("MOOR_SWAP_FEE_BPS", "5");
+        vm.setEnv("MOOR_SWAP_TARGETS", targets);
     }
 
     // One test on purpose: environment variables are process-wide, so parallel tests would race on them.
@@ -23,7 +23,7 @@ contract DeployRouterTest is Test {
         address b = address(new MockAggregator());
         _setEnv(block.chainid, string.concat(vm.toString(a), ",", vm.toString(b)));
 
-        MoorRouter router = new DeployRouter().run();
+        MoorSwap router = new DeploySwap().run();
         assertEq(router.feeRecipient(), FEE_RECIPIENT);
         assertEq(router.feeBps(), 5);
         address[] memory targets = router.allowedTargets();
@@ -32,8 +32,8 @@ contract DeployRouterTest is Test {
         assertEq(targets[1], b);
 
         _setEnv(block.chainid + 1, vm.toString(a));
-        DeployRouter script = new DeployRouter();
-        vm.expectRevert(abi.encodeWithSelector(DeployRouter.WrongChain.selector, block.chainid + 1, block.chainid));
+        DeploySwap script = new DeploySwap();
+        vm.expectRevert(abi.encodeWithSelector(DeploySwap.WrongChain.selector, block.chainid + 1, block.chainid));
         script.run();
     }
 }
