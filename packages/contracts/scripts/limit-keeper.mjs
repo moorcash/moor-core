@@ -31,7 +31,8 @@ const ROUTER_ADDRESS_THIS = '0x0000000000000000000000000000000000000002';
 const FEE_TIERS = [100, 500, 3000, 10000];
 const LIVE = 1n;
 
-// Uniswap's published deployments. Check them against docs.uniswap.org before relying on a default.
+// Uniswap's published deployments (docs.uniswap.org). Checked on chain on 2026-12-10: each quoter has code and each
+// router's WETH9() returns the wrapped native token listed here.
 const CHAINS = {
   1: {
     router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
@@ -52,6 +53,21 @@ const CHAINS = {
     router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
     quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e',
     weth: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+  },
+  56: {
+    router: '0xB971eF87ede563556b2ED4b1C0b0019111Dd85d2',
+    quoter: '0x78D78E420Da98ad378D7799bE8f4AF69033EB077',
+    weth: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',
+  },
+  4663: {
+    router: '0xCaf681a66D020601342297493863E78C959E5cb2',
+    quoter: '0x33e885eD0Ec9bF04EcfB19341582aADCb4c8A9E7',
+    weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EaCAD73',
+  },
+  43114: {
+    router: '0xbb00FF08d01D300023C629E8fFfFcb65A5a578cE',
+    quoter: '0xbe0F5544EC67e9B3b2D979aaA43f18Fd87E6257F',
+    weth: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7',
   },
 };
 
