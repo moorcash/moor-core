@@ -17,11 +17,13 @@ Solidity contracts for MOOR, built with Foundry.
 | `src/FeeScheduleRegistry.sol`, `src/ProtocolFeeSchedule.sol` | Read-only protocol fee rates: Private Swap 0.20%, Private Send 0.10%, Receive, Deposit and Withdraw 0%. No collection. |
 | `src/MoorSwap.sol` | Public swap contract. Takes the swap from the caller, keeps the 0.05% MOOR fee from the input, calls one router on a list fixed at deployment (Uniswap SwapRouter02) and returns the output plus any unspent input to the caller in the same transaction. Fee recipient, fee rate and router list are fixed in the constructor. |
 | `src/MoorLimit.sol` | Public limit orders. A keeper fills an order once its price is met, and the keeper's gas is taken from the amount the user receives, up to a cap the user sets. No owner, admin, pause or upgrade path, and no user funds held beyond one transaction. |
+| `src/RelayerRegistry.sol` | Relayer listing and staking, deployed once on Robinhood Chain for relayers on every chain. A relayer registers the URL clients send proofs to and stakes the token fixed at deployment; it is active while its stake is at least the fixed minimum. Clients read the registry; vaults never do. No slashing, no owner, admin, pause or upgrade path, and unstaking waits a delay fixed at deployment. |
 | `src/index.ts` | Typed ABIs for TypeScript (`@moor/contracts`), generated from the Foundry build. |
 | `test/mocks/MockVerifier_NOT_SECURE.sol` | Test-only verifier that checks nothing. Labelled `MOCK_NOT_PRIVATE`, refuses to deploy outside chain 31337, and never ships in `src/`. |
 | `script/Deploy.s.sol` | Local deploy of the fee registry, an allowlist and a verifier registry. |
 | `script/DeploySwap.s.sol` | Deploys `MoorSwap` with constructor arguments read from the environment; stops if the chain id differs from `MOOR_SWAP_CHAIN_ID`. |
 | `script/DeployLimit.s.sol` | Deploys `MoorLimit`. |
+| `script/DeployRegistry.s.sol` | Deploys `RelayerRegistry`; stops if the chain id differs from `MOOR_REGISTRY_CHAIN_ID`. Reads `MOOR_REGISTRY_STAKE_TOKEN`, `MOOR_REGISTRY_MIN_STAKE` and optional `MOOR_REGISTRY_UNSTAKE_DELAY` (seconds, default 604800). |
 | `scripts/limit-keeper.mjs` | Keeper that watches open limit orders and fills them through `MoorLimit`. |
 
 ## What is deliberately not here
@@ -33,7 +35,8 @@ system are not chosen (ADR-0005), and the Private Send fee has no admissible col
 No contract has an owner, admin, pause, freeze, seize, withdraw-only switch, upgrade path or token recovery function
 (ADR-0002, master spec Part II section 5). `test/NoPrivilegedPowers.t.sol` probes for those selectors and fuzzes
 arbitrary calls against the ledger, registry and allowlist. `scripts/export-abis.mjs` also fails if a deployable
-contract gains a state-changing function that is not on its reviewed list (today only `VerifierRegistry.register`).
+contract gains a state-changing function that is not on its reviewed list (today `VerifierRegistry.register` and the
+relayer's own calls on `RelayerRegistry`).
 
 ## Open decisions these prototypes depend on
 

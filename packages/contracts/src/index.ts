@@ -306,6 +306,252 @@ export const backingLedgerAbi = [
   { type: 'error', name: 'ZeroAmount', inputs: [] },
 ] as const;
 
+export const relayerRegistryAbi = [
+  {
+    type: 'constructor',
+    inputs: [
+      { name: 'stakeToken_', type: 'address', internalType: 'address' },
+      { name: 'minStake_', type: 'uint256', internalType: 'uint256' },
+      { name: 'unstakeDelay_', type: 'uint64', internalType: 'uint64' },
+    ],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'MAX_UNSTAKE_DELAY',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint64', internalType: 'uint64' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MAX_URL_LENGTH',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MIN_URL_LENGTH',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'activeRelayers',
+    inputs: [
+      { name: 'offset', type: 'uint256', internalType: 'uint256' },
+      { name: 'limit', type: 'uint256', internalType: 'uint256' },
+    ],
+    outputs: [{ name: 'active', type: 'address[]', internalType: 'address[]' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'cancelUnstake',
+    inputs: [],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'isActive',
+    inputs: [{ name: 'relayer', type: 'address', internalType: 'address' }],
+    outputs: [{ name: '', type: 'bool', internalType: 'bool' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'minStake',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'register',
+    inputs: [
+      { name: 'url', type: 'string', internalType: 'string' },
+      { name: 'amount', type: 'uint256', internalType: 'uint256' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'relayerAt',
+    inputs: [{ name: 'index', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'relayerCount',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'relayerInfo',
+    inputs: [{ name: 'relayer', type: 'address', internalType: 'address' }],
+    outputs: [
+      {
+        name: '',
+        type: 'tuple',
+        internalType: 'struct RelayerRegistry.Relayer',
+        components: [
+          { name: 'url', type: 'string', internalType: 'string' },
+          { name: 'staked', type: 'uint256', internalType: 'uint256' },
+          { name: 'pending', type: 'uint256', internalType: 'uint256' },
+          { name: 'unlockAt', type: 'uint64', internalType: 'uint64' },
+          { name: 'registered', type: 'bool', internalType: 'bool' },
+        ],
+      },
+    ],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'requestUnstake',
+    inputs: [{ name: 'amount', type: 'uint256', internalType: 'uint256' }],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'setUrl',
+    inputs: [{ name: 'url', type: 'string', internalType: 'string' }],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'stake',
+    inputs: [{ name: 'amount', type: 'uint256', internalType: 'uint256' }],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'stakeToken',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IERC20Minimal' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'unstakeDelay',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint64', internalType: 'uint64' }],
+    stateMutability: 'view',
+  },
+  { type: 'function', name: 'withdraw', inputs: [], outputs: [], stateMutability: 'nonpayable' },
+  {
+    type: 'event',
+    name: 'Registered',
+    inputs: [
+      { name: 'relayer', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'url', type: 'string', indexed: false, internalType: 'string' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Staked',
+    inputs: [
+      { name: 'relayer', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'staked', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'UnstakeCancelled',
+    inputs: [
+      { name: 'relayer', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'staked', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'UnstakeRequested',
+    inputs: [
+      { name: 'relayer', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'pending', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'unlockAt', type: 'uint64', indexed: false, internalType: 'uint64' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'UrlUpdated',
+    inputs: [
+      { name: 'relayer', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'url', type: 'string', indexed: false, internalType: 'string' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Withdrawn',
+    inputs: [
+      { name: 'relayer', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'error',
+    name: 'AlreadyRegistered',
+    inputs: [{ name: 'relayer', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'InsufficientStake',
+    inputs: [
+      { name: 'requested', type: 'uint256', internalType: 'uint256' },
+      { name: 'staked', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'InvalidToken',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'InvalidUnstakeDelay',
+    inputs: [{ name: 'delay', type: 'uint64', internalType: 'uint64' }],
+  },
+  { type: 'error', name: 'InvalidUrl', inputs: [] },
+  {
+    type: 'error',
+    name: 'NotRegistered',
+    inputs: [{ name: 'relayer', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'NothingPending', inputs: [] },
+  { type: 'error', name: 'NothingReceived', inputs: [] },
+  { type: 'error', name: 'Reentrancy', inputs: [] },
+  {
+    type: 'error',
+    name: 'StillLocked',
+    inputs: [{ name: 'unlockAt', type: 'uint64', internalType: 'uint64' }],
+  },
+  {
+    type: 'error',
+    name: 'TokenCallFailed',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'ZeroAmount', inputs: [] },
+  { type: 'error', name: 'ZeroMinStake', inputs: [] },
+] as const;
+
 export const iVerifierAbi = [
   {
     type: 'function',

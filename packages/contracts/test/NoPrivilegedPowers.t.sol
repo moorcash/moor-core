@@ -5,6 +5,7 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {AssetAllowlist} from "../src/AssetAllowlist.sol";
 import {FeeScheduleRegistry} from "../src/FeeScheduleRegistry.sol";
+import {RelayerRegistry} from "../src/RelayerRegistry.sol";
 import {VerifierRegistry} from "../src/VerifierRegistry.sol";
 import {BareLedger} from "./mocks/LedgerHarnesses.sol";
 import {MockERC20} from "./mocks/MockTokens.sol";
@@ -22,6 +23,7 @@ contract NoPrivilegedPowersTest is Test {
     AssetAllowlist internal allowlist;
     VerifierRegistry internal registry;
     FeeScheduleRegistry internal fees;
+    RelayerRegistry internal relayers;
     address internal registrar = makeAddr("registrar");
 
     function setUp() public {
@@ -41,12 +43,13 @@ contract NoPrivilegedPowersTest is Test {
         initial[0] = VerifierRegistry.Entry(V1, TRANSFER, new MockVerifier_NOT_SECURE(V1, TRANSFER, true));
         registry = new VerifierRegistry(registrar, initial);
         fees = new FeeScheduleRegistry();
+        relayers = new RelayerRegistry(address(token), 1, 7 days);
     }
 
     function _adminCalls() internal view returns (bytes[] memory calls) {
         address t = address(token);
         address me = address(this);
-        calls = new bytes[](26);
+        calls = new bytes[](29);
         calls[0] = abi.encodeWithSignature("owner()");
         calls[1] = abi.encodeWithSignature("admin()");
         calls[2] = abi.encodeWithSignature("transferOwnership(address)", me);
@@ -73,15 +76,18 @@ contract NoPrivilegedPowersTest is Test {
         calls[23] = abi.encodeWithSignature("setVerifier(bytes32,bytes32,address)", V1, TRANSFER, me);
         calls[24] = abi.encodeWithSignature("setRegistrar(address)", me);
         calls[25] = abi.encodeWithSignature("selfDestruct()");
+        calls[26] = abi.encodeWithSignature("slash(address,uint256)", me, 1);
+        calls[27] = abi.encodeWithSignature("setMinStake(uint256)", 1);
+        calls[28] = abi.encodeWithSignature("setUnstakeDelay(uint64)", uint64(1));
     }
 
-    function _targets() internal view returns (address[4] memory) {
-        return [address(ledger), address(allowlist), address(registry), address(fees)];
+    function _targets() internal view returns (address[5] memory) {
+        return [address(ledger), address(allowlist), address(registry), address(fees), address(relayers)];
     }
 
     function test_noContractExposesAdminFunctions() public {
         bytes[] memory calls = _adminCalls();
-        address[4] memory targets = _targets();
+        address[5] memory targets = _targets();
         for (uint256 i; i < targets.length; ++i) {
             for (uint256 j; j < calls.length; ++j) {
                 (bool ok,) = targets[i].call(calls[j]);
@@ -94,7 +100,7 @@ contract NoPrivilegedPowersTest is Test {
     }
 
     function test_noContractAcceptsEther() public {
-        address[4] memory targets = _targets();
+        address[5] memory targets = _targets();
         for (uint256 i; i < targets.length; ++i) {
             (bool ok,) = targets[i].call{value: 1}("");
             assertFalse(ok);

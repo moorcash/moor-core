@@ -15,6 +15,10 @@ const contracts = [
   { name: 'AssetAllowlist', mutating: [] },
   { name: 'VerifierRegistry', mutating: ['register'] },
   { name: 'BackingLedger', mutating: [] },
+  {
+    name: 'RelayerRegistry',
+    mutating: ['register', 'stake', 'setUrl', 'requestUnstake', 'cancelUnstake', 'withdraw'],
+  },
   { name: 'IVerifier', interface: true },
   { name: 'IShieldedPool', interface: true },
 ];
