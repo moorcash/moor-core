@@ -51,7 +51,8 @@ async function listening(): Promise<boolean> {
 
 async function main() {
   const proving = unsafeProvingArtifacts();
-  if (await listening()) throw new Error(`something already answers on ${rpc}; stop it or pass another port`);
+  if (await listening())
+    throw new Error(`something already answers on ${rpc}; stop it or pass another port`);
   forgeBuild();
 
   const anvil = spawn('anvil', ['--hardfork', 'prague', '--port', String(port), '--silent'], {
@@ -76,7 +77,8 @@ async function main() {
       try {
         process.kill(parent, 0);
       } catch {
-        if (process.env.MOOR_REMOVE_ON_EXIT) rmSync(process.env.MOOR_REMOVE_ON_EXIT, { force: true });
+        if (process.env.MOOR_REMOVE_ON_EXIT)
+          rmSync(process.env.MOOR_REMOVE_ON_EXIT, { force: true });
         process.exit(0);
       }
     }, 1000).unref();
@@ -87,7 +89,8 @@ async function main() {
   });
 
   for (let attempt = 0; !(await listening()); attempt++) {
-    if (attempt > 100) throw new Error('anvil did not start; is Foundry installed (anvil on PATH)?');
+    if (attempt > 100)
+      throw new Error('anvil did not start; is Foundry installed (anvil on PATH)?');
     await new Promise((r) => setTimeout(r, 100));
   }
 
@@ -131,8 +134,16 @@ async function main() {
     });
   }
 
-  console.log(
-    JSON.stringify({ rpc, chainId: foundry.id, pool, usdc, wasm: proving.wasm, zkey: proving.zkey }),
+  // The app's dev-chain runner reads this one JSON line from stdout to write its env file.
+  process.stdout.write(
+    `${JSON.stringify({
+      rpc,
+      chainId: foundry.id,
+      pool,
+      usdc,
+      wasm: proving.wasm,
+      zkey: proving.zkey,
+    })}\n`,
   );
 }
 
