@@ -36,6 +36,27 @@ export {
 export type { PaymentAddress, ShieldedKeys, ViewingKeys } from './keys';
 export { encodeProof, releaseProver, snarkjsProver } from './proof';
 export type { Groth16Proof, ProofResult, Prover, ProvingArtifacts } from './proof';
+export {
+  NATIVE_FEE_KEY,
+  RELAY_API_VERSION,
+  RelayClient,
+  RelayError,
+  endpoint,
+  poolReader,
+  rankRelayers,
+  relayBody,
+} from './relayer';
+export type {
+  PoolReader,
+  RankedRelayer,
+  RelayClientOptions,
+  RelayErrorCode,
+  RelayProgress,
+  RelayRequest,
+  RelayResult,
+  RelayStatus,
+  RelayerListing,
+} from './relayer';
 export { readPoolContext, rpcEventSource } from './rpc';
 export {
   DEFAULT_CONFIRMATIONS,

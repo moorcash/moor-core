@@ -17,7 +17,7 @@ Experimental. Nothing here has had the independent cryptographic review that mus
 | `JoinSplitVerifier_UNSAFE_TEST_KEYS` and any Pool deployed on it           | Test only: local Anvil and Base Sepolia. Must never hold value.                                                                                                            |
 | `test/vectors.ts` signer                                                   | A throwaway key (the keccak hash of a public label) for known-answer vectors.                                                                                              |
 | `MemoryStore`                                                              | Real interface, in-memory only. The IndexedDB adapter is not written yet.                                                                                                  |
-| Relayer submission                                                         | Not built. `TransactionSubmitter` is the hook; the builder already pays a relayer fee from the fee lane when given `relay` terms.                                          |
+| Relayer submission                                                         | `RelayClient` (src/relayer.ts): one relayer at a time, cheapest first, failover. Tested against moor-relayer on a local chain only.                                        |
 
 ## Files
 
@@ -34,6 +34,7 @@ Experimental. Nothing here has had the independent cryptographic review that mus
 | `src/tx.ts`         | `TransactionBuilder`: note selection, fees, fee lane, ExtData, ciphertexts, witness, proof, `Pool.transact` calldata                 |
 | `src/proof.ts`      | `Prover` interface, the snarkjs prover, EIP-2537 proof encoding                                                                      |
 | `src/submit.ts`     | Self-submission from the user's wallet (approval for token deposits, receipt check)                                                  |
+| `src/relayer.ts`    | `RelayClient`: picks the cheapest relayer quoting the native coin, proves with its fee, posts, polls, fails over                     |
 
 It reuses `@moor/circuits` for every hash, key derivation, note commitment, nullifier, rho, ExtData and witness, and
 `@moor/contracts` for the Pool ABI, so the client computes exactly what the circuit and the contract check.
@@ -98,6 +99,45 @@ await submitter.submit(
 deposit needs, the ExtData, nullifiers, commitments, the notes spent and the fees, so an app can show the user what
 they sign before anything is sent.
 
+### Through a relayer
+
+A private send or a withdrawal can go through a relayer instead, so the user's 0x address is not the sender. The
+relayer HTTP API is `docs/api.md` in the moor-relayer repository; `RelayClient` speaks it. Give it the active relayers
+the app reads from RelayerRegistry, each with the fee document it serves at `{url}/fees`:
+
+```ts
+import { RelayClient, poolReader } from '@moor/shielded';
+
+const relay = new RelayClient({
+  relayers, // [{ address, url, feeByChain: { '84532': { '0xeeee...eeee': 200000000000000n } } }, ...]
+  chainId,
+  pool: poolReader(publicClient, poolAddress), // the app's own RPC: dry run first, then Pool.isSpent checks
+  maxRelayerFee, // Pool.maxRelayerFee(); relayers quoting more are skipped
+  onProgress: (event) => console.log(event.type), // preparing, sending, submitted, confirmed, failover
+});
+const { txHash, relayer } = await relay.submit({
+  prepare: (terms) =>
+    builder.send({ to: 'moort1...', token: usdc, amount: 250_000_000n, relay: terms }),
+  release: (tx) => builder.release(tx),
+});
+```
+
+It sends to one relayer at a time, cheapest first among those that quote the chain's native coin (the relayer fee is
+always native, ADR-0022 D8). Before the first relayer sees the transaction it runs it with `eth_call` on the app's
+RPC; a revert there is final. After that, no relayer answer ends the attempt: it moves to the next relayer when the
+POST is not answered within `ackTimeoutMs` (8 s by default), on any error, when the job fails, or when the transaction
+does not show up on chain within `confirmTimeoutMs`. A relayer's `confirmed` counts only once `Pool.isSpent` shows the
+transaction's nullifiers spent on the app's own RPC, so a relayer cannot fake success to hold a transaction back.
+
+The fee is bound in the proof, so `prepare` runs again when the next relayer's fee differs; with the same fee the same
+proof is resent. Every new version must spend at least one note of each version a relayer was given, so at most one
+lands; if proving again picks other notes, `submit` stops with `conflict` instead of risking a double payment. After a
+failure the client checks the pool for each earlier version: one that landed through a relayer that accepted it is
+the result, and one that landed through a relayer that never answered gives `unknown_outcome` (rescan, do not retry).
+Relayer URLs must be https; `allowHttp: true` permits http to localhost and 127.0.0.1 for local testing. Deposits are
+refused: they move the user's own funds and are sent from the user's wallet. Requests go out with `credentials: 'omit'` and no referrer;
+the relayer still sees the user's IP address, which only Tor or a VPN hides.
+
 ## What the package implements, and where it comes from
 
 **Key root (ADR-0012 D5, proposal T2, ADR-0024 C4).** EIP-712, domain `{ name: "MOOR", version: "1", chainId }`, type
@@ -161,6 +201,11 @@ pnpm --filter @moor/shielded test:e2e   # local Anvil + real proofs, about 40 s
 pnpm --filter @moor/shielded bench:browser [runs]   # browser proving benchmark (Playwright Chromium)
 ```
 
+Relayer client tests run against mock relayers on local HTTP servers: ranking, the POST body, polling, resend at the
+same fee, re-proving after a timeout at a different fee, failover after an on-chain failure, stopping on an error about
+the transaction, the earlier-job check, and that no two relayers are ever contacted at once. The relayed end-to-end
+test (deposit, relayed send, two failovers, fee and sender checks) lives in moor-relayer, since it runs that service.
+
 Unit tests: key-root and key known-answer vectors from a deterministic signature, signature malleability and
 recovery checks, address round trips and rejections (every single-character change, uppercase, wrong chain or prefix,
 bad version, `pk_d`, `owner_d`, length), F4Jumble vectors, encryption round trip, tamper and probing-attack
@@ -188,7 +233,6 @@ is a full `groth16.fullProve`: witness generation, zkey load (57 MB, fetched fro
 ## Not done yet
 
 - IndexedDB store for the browser (the `ShieldedStore` interface is page-by-page so it maps onto one transaction).
-- Relayer submission (`TransactionSubmitter`), and its quote of the relayer fee.
 - Merging when a payment needs more than two notes; the builder says so instead.
 - Rebuilding sent history from the outgoing ciphertexts (`decryptOutgoing` exists; the scanner does not call it).
 - Proving in a Web Worker so the page stays responsive.

@@ -1,3 +1,7 @@
+// Pulls in the snarkjs declarations for projects that compile this package from source (moor-relayer does). An
+// import cannot do it: the file only declares an ambient module and has nothing to load at run time.
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
+/// <reference path="./snarkjs.d.ts" />
 import type { CircuitInput } from '@moor/circuits';
 import * as snarkjs from 'snarkjs';
 import type { Groth16Proof } from 'snarkjs';
