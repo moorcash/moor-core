@@ -18,6 +18,7 @@ What is here:
 | `src/`                                     | TypeScript reference: field, permutation, sponge, tree, Jubjub, keys, notes, ExtData hash, join-split witness builder |
 | `scripts/`                                 | Constants generator (Grain LFSR), reference fixture extractor, circom runner, build                                 |
 | `scripts/contracts/`                       | Generators for `@moor/contracts`: Solidity Poseidon2 and tree constants, the Groth16 verifier, UNSAFE proof fixtures  |
+| `scripts/ceremony/`                        | Trusted setup ceremony: phase 1, phase 2 per circuit, beacons, transcript, verify-all, dry run (see below)            |
 | `test/`                                    | KATs, circuit-vs-TypeScript equality, accept/reject cases checked against the R1CS, constraint counts, Groth16        |
 
 ## Build and test
@@ -29,6 +30,8 @@ pnpm --filter @moor/circuits generate-constants   # regenerate both constants fi
 pnpm --filter @moor/circuits sol:poseidon   # Solidity Poseidon2, tree zero hashes and vectors into packages/contracts
 pnpm --filter @moor/circuits sol:fixtures   # UNSAFE: test verifier and real proofs for the contract tests
 pnpm --filter @moor/circuits sol:verifier --vk <verification_key.json> --name <ContractName>
+pnpm --filter @moor/circuits ceremony <command>   # trusted setup steps; see "Trusted setup ceremony"
+pnpm --filter @moor/circuits ceremony:dry-run   # UNSAFE local rehearsal of the whole ceremony
 ```
 
 The `sol:*` scripts write into `packages/contracts` (see its README): the contracts take every constant they share with
@@ -209,7 +212,196 @@ The tests assert these numbers, so a change shows up as a failing test.
 each run one Groth16 setup, prove and verify with an **UNSAFE** powers of tau (`test/unsafe-ptau.ts`): one local
 contribution with fixed, published entropy and no phase-2 contribution. Anyone can forge proofs against those
 keys. They live in `build/unsafe-test-keys/` (git-ignored, with all of `build/`) and must never leave a test.
-Production keys need a real multi-party ceremony; none exists yet.
+Production keys need a real multi-party ceremony; none exists yet. The tooling for it is in the next section.
+
+## Trusted setup ceremony
+
+`scripts/ceremony/` runs the Groth16 setup for production keys: a phase 1 (Powers of Tau) shared by every circuit,
+then one phase 2 per circuit, with a transcript that anyone can re-check. It is generic: a circuit is named by its
+source path. **The real ceremony runs only once the circuits are frozen** (after review, and after P2's Private
+Swap changes, if any reach `JoinSplit`). Any change to a circuit's R1CS throws its phase 2 away; phase 1 carries
+over. Protocol background: `docs/cryptography/trusted-setup.md` in the protocol repository, ADR-0018 R9 and
+ADR-0024 C3 (at least 2^16).
+
+```sh
+pnpm --filter @moor/circuits ceremony           # lists the commands
+pnpm --filter @moor/circuits ceremony:dry-run   # the whole ceremony on this machine, UNSAFE, into build/ceremony/dry-run
+```
+
+### Phase 1: there is no public BLS12-381 Powers of Tau that snarkjs can use as it is
+
+Checked on 2026-12-10, building on `trusted-setup.md` section 1:
+
+- Every published `.ptau` file, including the table in the snarkjs 0.7.6 README (`powersOfTau28_hez_final_*`,
+  from the Perpetual Powers of Tau), is on **BN254**. They cannot be used with `--prime bls12381`.
+- An existing **BLS12-381 Powers of Tau** (2^21, 87 contributions and a Bitcoin-block beacon) has every
+  element Groth16 needs. It is published only as its own transcript (107.5 GB on archive.org) and parameter
+  files, in a format snarkjs cannot read directly: the compressed-point flags differ, so a converter must re-encode
+  every point, and the snarkjs hash chain then cannot match its attestations. Using it needs that converter,
+  an independent point-by-point and subgroup check, and owner approval for the download
+  (`trusted-setup.md` 1.5 and section 8). None of this exists yet.
+- Another phase 1 is BLS12-381 at 2^27 in the same family of formats, about 36 GB per response, with no
+  public download location found.
+- A third BLS12-381 ceremony is but has no `alpha` and `beta` powers and only 65 G2 powers, so it
+  cannot serve Groth16 at all.
+- Projects that built on that file used their own tools and formats; none published a snarkjs
+  `.ptau`.
+
+So the scripts support both paths. `p1-new` runs **MOOR's own phase 1** as a multi-party ceremony with snarkjs
+(`trusted-setup.md` 4.2). `p1-import` takes a public `.ptau` pinned by its published BLAKE2b-512, runs
+`powersoftau verify` on it and uses it as is; it is there for a converted file or any future public
+BLS12-381 file. The team chose `p1-new` on 2026-12-10 (decision 1 below).
+
+Size: `JoinSplit(32)` has 33,930 constraints and 15 public inputs, so its key needs 2^16. The dry run uses 2^16;
+`trusted-setup.md` recommends 2^18 for a real phase 1, which leaves room for a larger circuit without a new phase 1.
+snarkjs refuses a circuit too large for the phase-1 file at `p2-new`.
+
+### Roles and steps
+
+- **Coordinator** (MOOR): starts each phase, checks each returned file with snarkjs before accepting it, keeps the
+  queue, announces and applies the beacons, publishes everything. A coordinator cannot learn the toxic waste, but
+  it can censor or reorder contributors; that is why every step is public and checkable.
+- **Contributors**: each takes the newest file, runs one contribution on their own machine (offline or freshly
+  booted if they can), publishes the printed contribution hash through their own channel (a signed message or post),
+  sends the file back and deletes the machine state. Contribute to every circuit of the version in one session: a
+  circuit with fewer contributions is the weakest link.
+- **Verifiers** (anyone): download the published directory and run `verify-all`.
+
+```sh
+D=build/ceremony/v1          # one directory per crypto_version
+C=joinsplit_32
+
+# Phase 1 (once), or p1-import with a pinned public file instead
+pnpm --filter @moor/circuits ceremony p1-new --dir $D --label "MOOR v1" --power 18
+#   for each contributor, on their machine:
+pnpm --filter @moor/circuits ceremony contribute --in pot_000N.ptau --out mine.ptau --name "Jane Doe"
+#   coordinator, with the returned file and receipt:
+pnpm --filter @moor/circuits ceremony p1-accept --dir $D --file mine.ptau --receipt mine.ptau.receipt.json \
+  --contributor-id github:janedoe --attestation https://...
+#   after the last contribution is accepted and its hash published: announce a drand round in the future
+pnpm --filter @moor/circuits ceremony beacon-announce --dir $D --source drand-quicknet --round <R> --iterations-exp 30
+#   once drand has emitted round R (https://api.drand.sh/<quicknet chain hash>/public/<R>):
+pnpm --filter @moor/circuits ceremony p1-beacon --dir $D --randomness <hex> --signature <hex>
+pnpm --filter @moor/circuits ceremony p1-prepare --dir $D
+
+# Phase 2 (per circuit), same pattern
+pnpm --filter @moor/circuits ceremony p2-new --dir $D --circuit circuits/main/$C.circom
+pnpm --filter @moor/circuits ceremony contribute --in ${C}_000N.zkey --out mine.zkey --name "Jane Doe"
+pnpm --filter @moor/circuits ceremony p2-accept --dir $D --circuit $C --file mine.zkey --receipt mine.zkey.receipt.json \
+  --contributor-id github:janedoe
+pnpm --filter @moor/circuits ceremony beacon-announce --dir $D --circuit $C --source drand-quicknet --round <R> --iterations-exp 30
+pnpm --filter @moor/circuits ceremony p2-beacon --dir $D --circuit $C --randomness <hex> --signature <hex>
+pnpm --filter @moor/circuits ceremony p2-finalize --dir $D --circuit $C
+pnpm --filter @moor/circuits ceremony verifier --dir $D --circuit $C --name JoinSplitVerifierV1
+pnpm --filter @moor/circuits ceremony check-verifier --dir $D --circuit $C --input <witness input.json>
+
+# Anyone
+pnpm --filter @moor/circuits ceremony verify-all --dir $D --recompile
+```
+
+What each step enforces:
+
+- `contribute` takes 64 bytes from the operating system's CSPRNG as entropy (snarkjs hashes in 64 more of its own).
+  The entropy is never printed, logged or written. The receipt holds only public values: the name, the
+  contribution hash, the output file's hash and a timestamp.
+- `p1-accept` and `p2-accept` run `powersoftau verify` or `zkey verify` (against the circuit's initial key) on the
+  returned file, and accept it only if its contribution list is exactly the recorded list plus one new entry, and if
+  it matches the receipt. A file built on an older state is refused.
+- `beacon-announce` closes the phase to contributions and only takes a drand `quicknet` round that is emitted after
+  the last accepted contribution and at least `--min-lead-minutes` (default 60) in the future. `p*-beacon` refuses
+  to run before that round's time and checks that the randomness is SHA-256 of the round signature. The round's
+  BLS signature itself must be checked with drand's own client; these scripts do not.
+- `p1-prepare` and `p2-finalize` re-verify the whole chain (for phase 2 from the r1cs, `zkey verify`) and record the
+  full snarkjs output.
+- `verifier` renders the Solidity verifier with the same generator as `sol:verifier`. A dry run must use a name
+  with `UNSAFE` and its contract stays in the ceremony directory; a real ceremony must use a name without `UNSAFE`
+  and writes into `packages/contracts/src/verifiers/`. The renderer currently targets `IJoinSplitVerifier` (15
+  public inputs); a second circuit needs its own interface there.
+- `check-verifier` proves a witness with the final key, checks it with snarkjs, then builds a throwaway Foundry
+  project with the generated verifier and runs a forge test: the proof passes, and changing any one public input
+  makes it fail.
+
+### Transcript format
+
+`transcript.json` (`moor-trusted-setup/v1`), next to every file it names:
+
+- `label`, `dryRun`, `curve`, `toolchain` (snarkjs, circom, node versions), `createdAt`;
+- `phase1`: `power`, `origin` (`moor` or `import`), `steps`, the beacon announcement, and `final` (the prepared
+  file);
+- `phase2.<circuit>`: `source`, `sourceCommit`, `sourceDirty`, the `r1cs` and `wasm` files, `constraints`,
+  `publicInputs`, `steps`, beacon, `final`, `verificationKey`, `verifier` (contract name, provenance string,
+  SHA-256), and `verifyLog` (the full `zkey verify` output).
+
+Each step is `init`, `import`, `contribution`, `beacon` or `prepare`, with its file (`path`, `bytes`,
+`blake2b512`, `sha256`) and the coordinator's timestamp `at`. A contribution adds `contributionHash` (BLAKE2b-512,
+as snarkjs prints it), `contributor` (`id` given by the coordinator, `name` written in the file, optional
+`attestation` URL) and the contributor's own `contributedAt`. A beacon adds the drand round, chain hash, emission
+time, announcement time, iteration exponent, randomness and signature.
+
+`verify-all` checks every file against its hashes, recomputes the deterministic starting files (`pot_0000.ptau`,
+`<circuit>_0000.zkey`), runs `powersoftau verify` on the prepared file and `zkey verify` from the r1cs on each final
+key, checks that both list exactly the recorded contributions, names and beacon, checks the beacon timing rules
+(and refuses the fixed test beacon unless the transcript is marked as a dry run),
+re-exports the verification key and re-renders the verifier, and with `--recompile` rebuilds the r1cs and wasm from
+the recorded source with the pinned circom. Timestamps are the coordinator's claims; the independent evidence is
+each contributor's own published hash.
+
+### Security assumptions
+
+- **1-of-N per phase.** The keys are sound if at least one contributor in phase 1 and at least one in that
+  circuit's phase 2 generated their entropy honestly and destroyed it. Anyone who learns all of phase 1's secrets
+  and a circuit's phase-2 secret can forge proofs for that circuit, and forged notes look like real ones.
+- The beacon only removes the last contributor's ability to bias the result; it adds no secrecy. It assumes fewer
+  than drand's threshold of League of Entropy nodes collude.
+- snarkjs 0.7.6 checks pairings, not that points lie in the prime-order subgroups (`trusted-setup.md` 1.5).
+  An independent subgroup check of the final files is not part of these scripts yet (open point below).
+- A passing `verify-all` shows the transcript is consistent. It says nothing about whether the circuit is sound.
+
+### What is published
+
+The whole ceremony directory: `transcript.json`, every intermediate `.ptau` and `.zkey`, the r1cs and wasm, the
+final key, `verification_key.json` and the verifier source, on content-addressed storage and in a public repository.
+Each contributor publishes their own contribution hash. The deployed verifier's bytecode must embed exactly the
+published verification key (spec section 12 and `trusted-setup.md` 3.3).
+
+### Switching from the UNSAFE test keys
+
+1. Run the ceremony; `verifier --name JoinSplitVerifierV1` writes the production contract into
+   `packages/contracts/src/verifiers/` with `UNSAFE_TEST_KEYS = false`.
+2. Deploy that contract and pass its address as `MOOR_POOL_VERIFIER` to `script/DeployPool.s.sol`; the script
+   already refuses an UNSAFE verifier on any chain other than Anvil and Base Sepolia. A deployed pool's verifier
+   cannot change, so the switch is a new pool (spec section 12).
+3. The app and SDK prove with the ceremony's `<circuit>_final.zkey` and `<circuit>.wasm`; ship them with their
+   SHA-256 from the transcript and check both before proving (`@moor/shielded` takes the artifacts as input).
+4. The forge tests and `sol:fixtures` keep the UNSAFE test verifier and keys; nothing changes there.
+
+### Dry run (2026-12-10, this machine)
+
+`ceremony:dry-run` on `JoinSplit(32)`: MOOR phase 1 at 2^16 with three test contributors (`dry-run-alice`, `-bob`,
+`-carol`), a forked contribution refused, the fixed **test** beacon (`--iterations-exp 10`), prepare; phase 2 with
+the same three contributors and the test beacon; finalize; `JoinSplitVerifier_UNSAFE_DRY_RUN`; a proof of the
+relayed-withdrawal fixture, accepted by snarkjs and by the generated verifier in forge, rejected with any public
+input changed; `verify-all --recompile`. Result: every step passed, forge 2/2 tests, `verify-all` 9/9 checks, recompiled r1cs identical (sha256 `2d24efc7c944798a...`). Times on this machine (one run, load not controlled): phase-1 contribution plus accept about 50 s each, `prepare phase2` at 2^16 about 14 min, `zkey new` about 55 s, phase-2 contribution plus accept 12 to 20 s each, finalize about 50 s, `verify-all --recompile` about 2.5 min, 23 min in all, 590 MB on disk.
+
+Everything goes to `build/ceremony/dry-run/` (git-ignored). Those keys are UNSAFE: one machine saw every
+contribution.
+
+### Ceremony decisions for the team
+
+1. **Phase-1 source.** (a) MOOR's own phase 1 with `p1-new`: works today, but trust rests only on MOOR's
+   contributors. (b) An existing BLS12-381 Powers of Tau through a converter and `p1-import`: much stronger trust (87
+   contributions), but needs the 107.5 GB download, a new converter, an independent subgroup checker and review of
+   both (`trusted-setup.md` 1.5, 4.1). (c) Extend an existing BLS12-381 chain with MOOR contributions.
+   **Answered 2026-12-10: (a), MOOR's own multi-party phase 1.** Safe if at least one contributor is honest, so the
+   contributor floor (decision 3) and publicly known outside contributors matter more.
+2. **Phase-1 size**: 2^16 (the minimum, ADR-0024 C3) or 2^18 (`trusted-setup.md` recommendation; about 4x the
+   per-contributor download and compute of 2^16).
+3. **Contributor floor**: `trusted-setup.md` suggests at least 20 per circuit, at least 5 of them publicly known
+   people outside MOOR.
+4. **Beacon**: drand `quicknet` (implemented) versus a Bitcoin or Ethereum block hash (not implemented; needs a
+   large iteration count against miner grinding), and the iteration exponent (30 suggested, untimed).
+5. **Coordination**: a plain queue with these scripts (implemented) versus a hosted coordinator; the known snarkjs
+   coordinator is archived and its BLS12-381 support is unverified.
 
 ## Open points
 
@@ -221,6 +413,8 @@ Production keys need a real multi-party ceremony; none exists yet.
   `[1, r_J)` off circuit, so this is not a deviation; worth a look in the P3 review.
 - No independent review of the circom templates yet; the tests compare against the TypeScript reference and the
   reference KAT only.
+- The ceremony scripts have no independent subgroup check of the phase-1 and phase-2 points; snarkjs does not
+  do one. It is needed before a real ceremony, together with a review of `scripts/ceremony/`.
 - Not yet run: Picus or zkFuzz on the new gadgets (proposal Step 1 item 4), a browser prover, cross-checks of the
   join-split against a second implementation (only the off-circuit domain, asset id and key derivation are checked
   against the Python reference of `hash-and-tree.md` 5.7).
