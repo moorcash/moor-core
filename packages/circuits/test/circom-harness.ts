@@ -5,33 +5,38 @@ import * as snarkjs from 'snarkjs';
 
 import { BLS12_381_R } from '../src/index';
 import { BUILD_DIR, compileCircuit } from '../scripts/circom';
-import type { CompiledCircuit } from '../scripts/circom';
+import type { CompiledCircuit, Optimization } from '../scripts/circom';
 
-export type CircuitInput = Record<string, bigint | bigint[]>;
+export type CircuitInput = Record<string, bigint | bigint[] | bigint[][]>;
 
 /** Compiles a throwaway main component (e.g. `Poseidon2Permutation()`) that includes the given library file. */
 export async function compileMain(
   name: string,
   include: string,
   main: string,
+  optimization: Optimization = 'O2',
 ): Promise<CompiledCircuit> {
   const dir = join(BUILD_DIR, 'test', name);
   mkdirSync(join(BUILD_DIR, 'test'), { recursive: true });
   const source = join(BUILD_DIR, 'test', `${name}.circom`);
   writeFileSync(source, `pragma circom 2.2.3;\ninclude "${include}";\ncomponent main ${main};\n`);
-  return compileCircuit(source, dir);
+  return compileCircuit(source, dir, optimization);
 }
 
-function toStrings(input: CircuitInput): Record<string, string | string[]> {
-  return Object.fromEntries(
-    Object.entries(input).map(([k, v]) => [k, Array.isArray(v) ? v.map(String) : String(v)]),
-  );
+type Strings = string | Strings[];
+
+function toStrings(value: bigint | readonly unknown[]): Strings {
+  return Array.isArray(value) ? value.map((v) => toStrings(v as bigint)) : String(value);
+}
+
+function inputStrings(input: CircuitInput): Record<string, Strings> {
+  return Object.fromEntries(Object.entries(input).map(([k, v]) => [k, toStrings(v)]));
 }
 
 /** Full witness from the circuit's own wasm witness generator (throws when an `===` assert fails). */
 export async function witness(circuit: CompiledCircuit, input: CircuitInput): Promise<bigint[]> {
   const wtns = { type: 'mem' as const };
-  await snarkjs.wtns.calculate(toStrings(input), circuit.wasm, wtns);
+  await snarkjs.wtns.calculate(inputStrings(input), circuit.wasm, wtns);
   return snarkjs.wtns.exportJson(wtns);
 }
 
@@ -75,6 +80,38 @@ export async function satisfiesR1cs(
   w: readonly bigint[],
 ): Promise<boolean> {
   return (await failingConstraints(circuit, w)).length === 0;
+}
+
+/** Every signal of the .sym file that is in the witness, by full name. */
+function symbolIndices(circuit: CompiledCircuit): Map<string, number> {
+  const indices = new Map<string, number>();
+  for (const line of readFileSync(circuit.sym, 'utf8').split('\n')) {
+    const [, index, , name] = line.trim().split(',');
+    if (name !== undefined && Number(index) >= 0) indices.set(name, Number(index));
+  }
+  return indices;
+}
+
+/**
+ * Copies a witness of `from` into the layout of `to` by signal name. `from` must keep every signal `to` keeps
+ * (compile it with --O0). Lets a test compute a witness with a copy of a circuit that lacks some checks and then
+ * evaluate it against the real circuit's R1CS.
+ */
+export function transplantWitness(
+  from: CompiledCircuit,
+  w: readonly bigint[],
+  to: CompiledCircuit,
+): bigint[] {
+  const source = symbolIndices(from);
+  const target = symbolIndices(to);
+  const out = new Array<bigint>(Math.max(...target.values()) + 1);
+  out[0] = 1n;
+  for (const [name, index] of target) {
+    const i = source.get(name);
+    if (i === undefined) throw new Error(`${name} is not in the witness of ${from.name}`);
+    out[index] = w[i]!;
+  }
+  return out;
 }
 
 /**

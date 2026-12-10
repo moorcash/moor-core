@@ -43,11 +43,18 @@ export interface CompiledCircuit {
   wasm: string;
 }
 
+export type Optimization = 'O0' | 'O1' | 'O2';
+
 /**
  * Compiles `source` into `outDir` with the flags every MOOR circuit uses: the BLS12-381 scalar field and --O2, the
- * optimisation level the recorded constraint counts were measured with.
+ * optimisation level the recorded constraint counts were measured with. Tests may ask for --O0, which keeps every
+ * signal in the witness, to read signal values by name.
  */
-export async function compileCircuit(source: string, outDir: string): Promise<CompiledCircuit> {
+export async function compileCircuit(
+  source: string,
+  outDir: string,
+  optimization: Optimization = 'O2',
+): Promise<CompiledCircuit> {
   // circom2 hangs when its output files already exist, so every compile starts from an empty directory.
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
@@ -69,7 +76,7 @@ export async function compileCircuit(source: string, outDir: string): Promise<Co
       '--sym',
       '--prime',
       'bls12381',
-      '--O2',
+      `--${optimization}`,
       '-l',
       sandboxPath(CIRCUITS_DIR),
       '-o',

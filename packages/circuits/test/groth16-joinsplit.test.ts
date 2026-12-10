@@ -1,0 +1,60 @@
+/**
+ * UNSAFE, TEST ONLY. One Groth16 setup, prove and verify of the two-lane join-split with the UNSAFE test powers of
+ * tau (test/unsafe-ptau.ts) and no phase-2 contribution: anyone can forge proofs against these keys. It shows the
+ * circuit proves with snarkjs on BLS12-381 and that the proof binds the public inputs, ext_data_hash included.
+ */
+import { join } from 'node:path';
+
+import * as snarkjs from 'snarkjs';
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { PUBLIC_INPUTS } from '../src/index';
+import { BUILD_DIR, CIRCUITS_DIR, compileCircuit } from '../scripts/circom';
+import { releaseCurve } from './circom-harness';
+import { scenarios } from './joinsplit-fixtures';
+import { UNSAFE_DIR, unsafeTestPtau } from './unsafe-ptau';
+
+// 2^16 = 65,536 >= 33,802 constraints + 14 public inputs + 1; 2^15 is too small.
+const POWER = 16;
+
+afterAll(releaseCurve);
+
+function toStrings(value: unknown): unknown {
+  return Array.isArray(value) ? value.map(toStrings) : String(value);
+}
+
+describe('Groth16 on JoinSplit(32) with UNSAFE test keys', () => {
+  it('proves a relayed token withdrawal with a refund and rejects swapped public inputs', async () => {
+    const circuit = await compileCircuit(
+      join(CIRCUITS_DIR, 'main', 'joinsplit_32.circom'),
+      join(BUILD_DIR, 'test', 'groth16_joinsplit_32'),
+    );
+    const ptau = await unsafeTestPtau(POWER);
+    const zkey = join(UNSAFE_DIR, 'joinsplit_32_unsafe_test.zkey');
+    await snarkjs.zKey.newZKey(circuit.r1cs, ptau, zkey);
+    const vkey = await snarkjs.zKey.exportVerificationKey(zkey);
+
+    const tx = scenarios.relayedWithdrawalWithRefund();
+    const input = Object.fromEntries(
+      Object.entries(tx.input).map(([k, v]) => [k, toStrings(v)]),
+    ) as Record<string, string>;
+    const { proof, publicSignals } = await snarkjs.groth16.fullProve(input, circuit.wasm, zkey);
+
+    expect(proof.curve).toBe('bls12381');
+    expect(publicSignals).toEqual(tx.publicSignals.map(String));
+    expect(await snarkjs.groth16.verify(vkey, publicSignals, proof)).toBe(true);
+
+    for (const name of [
+      'extDataHash',
+      'relayerFee',
+      'refund',
+      'publicAmount',
+      'feeAsset',
+    ] as const) {
+      const tampered = [...publicSignals];
+      const i = PUBLIC_INPUTS.indexOf(name);
+      tampered[i] = (BigInt(tampered[i]!) + 1n).toString();
+      expect(await snarkjs.groth16.verify(vkey, tampered, proof), name).toBe(false);
+    }
+  }, 3_600_000);
+});

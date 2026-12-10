@@ -4,45 +4,20 @@
  * entropy and the zkey has no phase-2 contribution, so anyone can forge proofs against these keys. Nothing produced
  * here may be used outside this test; production keys need a real multi-party ceremony.
  */
-import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as snarkjs from 'snarkjs';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { IncrementalMerkleTree } from '../src/index';
-import { BUILD_DIR } from '../scripts/circom';
 import { compileMain, releaseCurve } from './circom-harness';
 import { fieldElements } from './inputs';
+import { UNSAFE_DIR, unsafeTestPtau } from './unsafe-ptau';
 
 // 2^13 = 8,192 >= 7,744 constraints + 1 public input + 1.
 const POWER = 13;
-const UNSAFE_DIR = join(BUILD_DIR, 'unsafe-test-keys');
-const UNSAFE_ENTROPY = 'UNSAFE fixed test entropy: anyone can recompute this toxic waste';
 
 afterAll(releaseCurve);
-
-async function unsafeTestPtau(): Promise<string> {
-  mkdirSync(UNSAFE_DIR, { recursive: true });
-  const final = join(UNSAFE_DIR, `unsafe_test_${POWER}_final.ptau`);
-  if (existsSync(final)) return final;
-  const curve = await snarkjs.curves.getCurveFromName('bls12381');
-  const start = join(UNSAFE_DIR, `unsafe_test_${POWER}_0.ptau`);
-  const contributed = join(UNSAFE_DIR, `unsafe_test_${POWER}_1.ptau`);
-  await snarkjs.powersOfTau.newAccumulator(curve, POWER, start);
-  await snarkjs.powersOfTau.contribute(
-    start,
-    contributed,
-    'UNSAFE test contribution',
-    UNSAFE_ENTROPY,
-  );
-  // Written under a temporary name and renamed, so an interrupted run never leaves a truncated file that the
-  // existsSync check above would accept.
-  const partial = `${final}.partial`;
-  await snarkjs.powersOfTau.preparePhase2(contributed, partial);
-  renameSync(partial, final);
-  return final;
-}
 
 describe('Groth16 on MerkleInclusion(32) with UNSAFE test keys', () => {
   it('proves a valid membership and rejects a tampered public root', async () => {
@@ -51,7 +26,7 @@ describe('Groth16 on MerkleInclusion(32) with UNSAFE test keys', () => {
       'merkle.circom',
       '{public [root]} = MerkleInclusion(32)',
     );
-    const ptau = await unsafeTestPtau();
+    const ptau = await unsafeTestPtau(POWER);
     const zkey = join(UNSAFE_DIR, 'merkle_inclusion_32_unsafe_test.zkey');
     await snarkjs.zKey.newZKey(circuit.r1cs, ptau, zkey);
     const vkey = await snarkjs.zKey.exportVerificationKey(zkey);

@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+
+import { invert, mod, sqrt } from '../src/field';
+import {
+  BLS12_381_R,
+  CHAIN_FAMILY_EVM,
+  JUBJUB_D,
+  JUBJUB_IDENTITY,
+  JUBJUB_ORDER,
+  MAX_VALUE,
+  SPEND_AUTH_GENERATOR,
+  assetIdOf,
+  deriveSpendAuthGenerator,
+  deriveAccountKey,
+  deriveSpendingKey,
+  diversifierToField,
+  domainValue,
+  encodeExtData,
+  extDataHash,
+  isOnJubjub,
+  jubjubAdd,
+  jubjubMul,
+  noteCommitment,
+  noteRcm,
+  nullifier,
+  outputRho,
+  publicAmountField,
+  signedPublicAmount,
+  spendValidatingKey,
+} from '../src/index';
+import { deriveSpendingKeyHt56 } from '../src/note';
+import { fieldElements } from './inputs';
+import { ext } from './joinsplit-fixtures';
+
+function hexBytes(hex: string): Uint8Array {
+  return Uint8Array.from(Buffer.from(hex, 'hex'));
+}
+
+/**
+ * Off-circuit values from the Python reference of hash-and-tree.md 5.7 (the design repository's
+ * bench/hash-vectors/vectors.json, written by moor_hash.py with hashlib): a second implementation of SHA-256 domain
+ * and asset ids and of the BLAKE2b key derivation.
+ */
+const PYTHON_VECTORS = {
+  chainId: 0x1237n,
+  poolId: '00000000000000000000000000000000000000000000000000000000000d0d0d',
+  token: '0000000000000000000000001111111111111111111111111111111111111111',
+  seed: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
+  D: 0x008763b4ffab9c6f111a1164de9baca3351df924005322d92395665e2757c7c1n,
+  assetId: 0x00479fcd951bc3b839a45bd673a6625c27378539f10b940be430df90a671499fn,
+  ask: 0x0a0e06fc347789741c6d82a7541e2a97b5ed699a3ee02f8e8d4ec5860baf57cen,
+  nk: 0x0420e693f58194d3c0475a2958cd074a6b32228f15797fc2fbc5677b076be9dcn,
+};
+
+describe('field helpers', () => {
+  it('inverts and takes square roots', () => {
+    for (const x of fieldElements('field-helpers', 8)) {
+      if (x === 0n) continue;
+      expect(mod(x * invert(x))).toBe(1n);
+      const root = sqrt(mod(x * x))!;
+      expect(mod(root * root)).toBe(mod(x * x));
+    }
+    expect(() => invert(BLS12_381_R)).toThrow(RangeError);
+  });
+});
+
+describe('Jubjub', () => {
+  it('has the Jubjub parameters: 10241 d + 10240 = 0', () => {
+    expect(mod(10241n * JUBJUB_D + 10240n)).toBe(0n);
+  });
+
+  it('re-derives the spend authorization generator from its definition', () => {
+    expect(deriveSpendAuthGenerator()).toEqual(SPEND_AUTH_GENERATOR);
+  });
+
+  it('uses a generator of the prime-order subgroup', () => {
+    expect(isOnJubjub(SPEND_AUTH_GENERATOR)).toBe(true);
+    expect(SPEND_AUTH_GENERATOR).not.toEqual(JUBJUB_IDENTITY);
+    expect(jubjubMul(JUBJUB_ORDER, SPEND_AUTH_GENERATOR)).toEqual(JUBJUB_IDENTITY);
+  });
+
+  it('adds completely, the identity and inverse points included', () => {
+    const p = jubjubMul(12345n, SPEND_AUTH_GENERATOR);
+    expect(jubjubAdd(p, JUBJUB_IDENTITY)).toEqual(p);
+    expect(jubjubAdd(p, { u: mod(-p.u), v: p.v })).toEqual(JUBJUB_IDENTITY);
+    expect(jubjubAdd(p, p)).toEqual(jubjubMul(2n, p));
+  });
+
+  it('takes ask only in [1, r_J)', () => {
+    expect(() => spendValidatingKey(0n)).toThrow(RangeError);
+    expect(() => spendValidatingKey(JUBJUB_ORDER)).toThrow(RangeError);
+    expect(isOnJubjub(spendValidatingKey(JUBJUB_ORDER - 1n))).toBe(true);
+  });
+});
+
+describe('domain, asset id and key derivation', () => {
+  it('match the Python reference', () => {
+    const chainId = PYTHON_VECTORS.chainId;
+    expect(domainValue(CHAIN_FAMILY_EVM, chainId, hexBytes(PYTHON_VECTORS.poolId))).toBe(
+      PYTHON_VECTORS.D,
+    );
+    expect(assetIdOf(CHAIN_FAMILY_EVM, chainId, hexBytes(PYTHON_VECTORS.token))).toBe(
+      PYTHON_VECTORS.assetId,
+    );
+    expect(deriveSpendingKeyHt56(hexBytes(PYTHON_VECTORS.seed), CHAIN_FAMILY_EVM, chainId)).toEqual(
+      {
+        ask: PYTHON_VECTORS.ask,
+        nk: PYTHON_VECTORS.nk,
+      },
+    );
+  });
+
+  it('derive different account keys per chain and per account', () => {
+    const m = new Uint8Array(64).fill(3);
+    const sk = deriveAccountKey(m, CHAIN_FAMILY_EVM, 1n, 0);
+    expect(sk).toHaveLength(32);
+    expect(sk).not.toEqual(deriveAccountKey(m, CHAIN_FAMILY_EVM, 2n, 0));
+    expect(sk).not.toEqual(deriveAccountKey(m, CHAIN_FAMILY_EVM, 1n, 1));
+    expect(() => deriveAccountKey(new Uint8Array(32), CHAIN_FAMILY_EVM, 1n, 0)).toThrow(RangeError);
+  });
+
+  it('derive ask in [1, r_J) and nk below r from sk, unlike the superseded ht 5.6 form', () => {
+    const key = deriveSpendingKey(new Uint8Array(32).fill(9));
+    expect(key.ask).toBeGreaterThan(0n);
+    expect(key.ask).toBeLessThan(JUBJUB_ORDER);
+    expect(key.nk).toBeLessThan(BLS12_381_R);
+    expect(key).not.toEqual(deriveSpendingKey(new Uint8Array(32).fill(10)));
+  });
+
+  it('reads an 11-byte diversifier little-endian', () => {
+    expect(diversifierToField(Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))).toBe(
+      (2n << 80n) + 1n,
+    );
+    expect(() => diversifierToField(new Uint8Array(10))).toThrow(RangeError);
+  });
+});
+
+describe('notes', () => {
+  const [domain, assetId, owner, rho] = fieldElements('notes', 4) as [
+    bigint,
+    bigint,
+    bigint,
+    bigint,
+  ];
+  const rseed = new Uint8Array(32).fill(7);
+
+  it('derive rcm from rseed and rho, so a different rho gives a different rcm', () => {
+    expect(noteRcm(rseed, rho)).not.toBe(noteRcm(rseed, rho + 1n));
+    expect(noteRcm(rseed, rho)).toBeLessThan(BLS12_381_R);
+  });
+
+  it('reject values outside u128 and positions outside 2^32', () => {
+    const note = { value: MAX_VALUE, assetId, owner, rho, rseed };
+    expect(() => noteCommitment(domain, note)).not.toThrow();
+    expect(() => noteCommitment(domain, { ...note, value: MAX_VALUE + 1n })).toThrow(RangeError);
+    expect(() => nullifier(domain, 1n, rho, 1n << 32n)).toThrow(RangeError);
+  });
+
+  it('give distinct rho to the three outputs of one transaction', () => {
+    const nfs = fieldElements('rho', 3) as [bigint, bigint, bigint];
+    expect(new Set([0, 1, 2].map((j) => outputRho(nfs, j))).size).toBe(3);
+  });
+});
+
+describe('ExtData', () => {
+  it('encodes eleven 32-byte words with int256 two-complement for a withdrawal', () => {
+    const encoded = encodeExtData(ext({ extAmount: -1n }));
+    expect(encoded).toHaveLength(11 * 32);
+    expect(encoded.subarray(64, 96).every((b) => b === 0xff)).toBe(true);
+  });
+
+  it('changes its hash when any bound field changes', () => {
+    const base = ext({ relayerFee: 5n, refund: 1n, moorFee: 2n, extAmount: -10n });
+    const variants = [
+      { recipient: 1n },
+      { relayerFee: 6n },
+      { refund: 2n },
+      { moorFee: 3n },
+      { deadline: base.deadline + 1n },
+      { token: 1n },
+      { extAmount: -11n },
+      { ciphertextHashes: [1n, 2n, 3n] as const },
+    ];
+    for (const change of variants) {
+      expect(extDataHash({ ...base, ...change })).not.toBe(extDataHash(base));
+    }
+    expect(extDataHash(base)).toBeLessThan(BLS12_381_R);
+  });
+
+  it('rejects an address wider than 160 bits', () => {
+    expect(() => encodeExtData(ext({ recipient: 1n << 160n }))).toThrow(RangeError);
+  });
+
+  it('computes the signed public amount and its field encoding', () => {
+    expect(signedPublicAmount({ extAmount: 1_000n, moorFee: 0n })).toBe(1_000n);
+    expect(signedPublicAmount({ extAmount: -500n, moorFee: 1n })).toBe(-501n);
+    expect(publicAmountField(-501n)).toBe(BLS12_381_R - 501n);
+    expect(() => signedPublicAmount({ extAmount: -(1n << 128n), moorFee: 0n })).toThrow(RangeError);
+  });
+});

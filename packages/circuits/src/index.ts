@@ -11,3 +11,55 @@ export {
   zeroHashes,
 } from './merkle';
 export type { MerklePath } from './merkle';
+export {
+  JUBJUB_D,
+  JUBJUB_IDENTITY,
+  JUBJUB_ORDER,
+  SPEND_AUTH_GENERATOR,
+  SPEND_AUTH_GENERATOR_LABEL,
+  deriveSpendAuthGenerator,
+  isOnJubjub,
+  jubjubAdd,
+  jubjubEquals,
+  jubjubMul,
+  spendValidatingKey,
+} from './jubjub';
+export type { JubjubPoint } from './jubjub';
+export {
+  CHAIN_FAMILY_EVM,
+  CHAIN_FAMILY_SOLANA,
+  DIVERSIFIER_BYTES,
+  DUMMY_POSITION_OFFSET,
+  MAX_VALUE,
+  NOTE_COMMITMENT_TAG,
+  NULLIFIER_TAG,
+  OWNER_D_TAG,
+  OWNER_KEY_TAG,
+  RHO_TAG,
+  VALUE_BITS,
+  assetIdOf,
+  deriveAccountKey,
+  deriveSpendingKey,
+  diversifiedOwner,
+  diversifierToField,
+  domainValue,
+  dummyNullifier,
+  nativeAssetId,
+  noteCommitment,
+  noteRcm,
+  nullifier,
+  outputRho,
+  ownerKey,
+  spendNullifier,
+} from './note';
+export type { Note, SpendingKey } from './note';
+export { encodeExtData, extDataHash, publicAmountField, signedPublicAmount } from './ext-data';
+export type { ExtData } from './ext-data';
+export { FEE_SLOT, PUBLIC_INPUTS, buildJoinSplit, dummyNote, publicSignalsOf } from './joinsplit';
+export type {
+  CircuitInput,
+  JoinSplitRequest,
+  JoinSplitWitness,
+  OutputSpec,
+  SpendInput,
+} from './joinsplit';
