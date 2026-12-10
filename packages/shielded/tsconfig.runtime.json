@@ -1,0 +1,5 @@
+// The runtime path must work in a browser: src is checked here without Node's types, so a Node-only API fails.
+{
+  "extends": "@moor/config/tsconfig/library.json",
+  "include": ["src"]
+}

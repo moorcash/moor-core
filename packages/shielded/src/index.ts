@@ -1,0 +1,57 @@
+export {
+  ADDRESS_PAYLOAD_BYTES,
+  ADDRESS_VERSION,
+  InvalidAddressError,
+  addressLength,
+  decodeAddress,
+  encodeAddress,
+} from './address';
+export { MAINNET_PREFIX, TESTNET_PREFIX, addressPrefix, evmChain } from './chain';
+export type { ChainRef } from './chain';
+export {
+  CIPHERTEXT_BYTES,
+  MEMO_BYTES,
+  NOTE_PLAINTEXT_VERSION,
+  ciphertextHash,
+  decryptNote,
+  decryptOutgoing,
+  encryptNote,
+  ephemeralSecret,
+} from './encryption';
+export type { DecryptedNote, DecryptedOutgoing, EncryptNoteParams } from './encryption';
+export { f4jumble, f4jumbleInverse } from './f4jumble';
+export { DIVERSIFIED_BASE_DST, GROUP_ORDER, diversifiedBase } from './group';
+export {
+  KEY_ROOT_NOTICE,
+  KEY_ROOT_PERSONALIZATION,
+  KEY_ROOT_PURPOSE,
+  deriveShieldedKeys,
+  isOwnAddress,
+  keyRootFromSignature,
+  keyRootTypedData,
+  newPaymentAddress,
+  parseKeyRootSignature,
+  verifyKeyRootSignatures,
+} from './keys';
+export type { PaymentAddress, ShieldedKeys, ViewingKeys } from './keys';
+export { encodeProof, releaseProver, snarkjsProver } from './proof';
+export type { Groth16Proof, ProofResult, Prover, ProvingArtifacts } from './proof';
+export { readPoolContext, rpcEventSource } from './rpc';
+export {
+  DEFAULT_CONFIRMATIONS,
+  OUTPUTS_PER_TRANSACTION,
+  ScanIntegrityError,
+  Scanner,
+} from './scanner';
+export type { PoolEvent, PoolEventSource, ScannerOptions, SyncResult } from './scanner';
+export { MemoryStore } from './store';
+export type { OwnedNote, ScanState, ScanUpdate, ShieldedStore } from './store';
+export { TransactionRevertedError, walletSubmitter } from './submit';
+export { InsufficientFundsError, TransactionBuilder, tokenAssetId } from './tx';
+export type {
+  FeeLaneTerms,
+  PoolContext,
+  PreparedTransaction,
+  TransactionBuilderOptions,
+  TransactionSubmitter,
+} from './tx';

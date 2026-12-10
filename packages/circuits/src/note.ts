@@ -103,14 +103,17 @@ export interface SpendingKey {
   nk: bigint;
 }
 
-/** PRF(label, x) = BLAKE2b-512("MOOR_v1_KDF_____", label || 0x00 || x), read little-endian (key-hierarchy.md 3.1). */
+/** PRF(label, x) = BLAKE2b-512("MOOR_v1_KDF_____", label || 0x00 || x) (key-hierarchy.md 3.1), the 64 raw bytes. */
+export function prf(label: string, x: Uint8Array): Uint8Array {
+  return blake2b(concat(encoder.encode(label), Uint8Array.of(0), x), {
+    dkLen: 64,
+    personalization: encoder.encode('MOOR_v1_KDF_____'),
+  });
+}
+
+/** PRF read little-endian, the form every scalar reduction below starts from. */
 function kdf(label: string, x: Uint8Array): bigint {
-  return bytesToBigIntLE(
-    blake2b(concat(encoder.encode(label), Uint8Array.of(0), x), {
-      dkLen: 64,
-      personalization: encoder.encode('MOOR_v1_KDF_____'),
-    }),
-  );
+  return bytesToBigIntLE(prf(label, x));
 }
 
 /** The scalar reductions of hash-and-tree.md 5.6: ask in [1, r_J), nk mod r; 512 bits keep the bias negligible. */
@@ -191,18 +194,26 @@ export interface Note {
   rseed: Uint8Array;
 }
 
+/** Domain bytes of PRF^expand over (rseed, rho), rcm 0x05, and esk 0x04 for note encryption. */
+export const RCM_EXPAND_DOMAIN = 5;
+export const ESK_EXPAND_DOMAIN = 4;
+
 /**
  * rcm = BLAKE2b-512("MOOR_v1_ExpandSd", rseed || 0x05 || rho (32 B LE)) read little-endian, mod r: a
  * PRF^expand form with rho in the input (the standard), so the recipient can re-derive rcm and reject a note whose
  * commitment does not open.
  */
 export function noteRcm(rseed: Uint8Array, rho: bigint): bigint {
+  return bytesToBigIntLE(prfExpandRho(rseed, RCM_EXPAND_DOMAIN, rho)) % BLS12_381_R;
+}
+
+/** PRF^expand(rseed, domain || rho (32 B LE)) = BLAKE2b-512("MOOR_v1_ExpandSd", rseed || domain || rho), raw bytes. */
+export function prfExpandRho(rseed: Uint8Array, domain: number, rho: bigint): Uint8Array {
   if (rseed.length !== 32) throw new RangeError('rseed must be 32 bytes');
-  const digest = blake2b(
-    concat(rseed, Uint8Array.of(5), bigIntToBytesLE(assertFieldElement(rho, 'rho'), 32)),
+  return blake2b(
+    concat(rseed, Uint8Array.of(domain), bigIntToBytesLE(assertFieldElement(rho, 'rho'), 32)),
     { dkLen: 64, personalization: encoder.encode('MOOR_v1_ExpandSd') },
   );
-  return bytesToBigIntLE(digest) % BLS12_381_R;
 }
 
 function assertValue(value: bigint): bigint {

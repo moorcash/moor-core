@@ -23,6 +23,7 @@ the design is approved.
 | `packages/shared` | Domain types, zod schemas, fee schedule, mock policy | nothing internal |
 | `packages/crypto` | Cryptography interfaces, suite registry, `MOCK_NOT_PRIVATE` suite | `shared` |
 | `packages/circuits` | Circom circuits (Poseidon2, Merkle membership) and their TypeScript reference; keys are test-only | nothing internal |
+| `packages/shielded` | Shielded-pool client: keys from a wallet signature, MOOR addresses, note encryption, scanning, join-split transactions; UNSAFE test keys only | `circuits`, `contracts` |
 | `packages/wallet` | Wallet adapters (EIP-1193, mock) and client-only key management interfaces | `shared` |
 | `packages/sdk` | Typed, validated client for the API | `shared` |
 | `packages/contracts` | Foundry project: prototype contracts, tests, local-only deploy script | nothing internal |

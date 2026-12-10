@@ -52,6 +52,7 @@ packages/
   shared/       Domain types and zod schemas shared by web, api and sdk
   crypto/       Replaceable cryptography interfaces and the mock suite
   circuits/     Circom circuits (Groth16, BLS12-381) and the TypeScript Poseidon2 hash and Merkle tree
+  shielded/     Shielded-pool client: keys, MOOR addresses, note encryption, scanning, transactions (UNSAFE test keys)
   wallet/       Wallet adapters (EIP-1193 and mock) and client-side key management interfaces
   sdk/          Typed client for the API
   contracts/    Foundry project: prototype contracts, tests and local deployment scripts

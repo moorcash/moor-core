@@ -63,7 +63,7 @@ export function deriveSpendAuthGenerator(): JubjubPoint {
   const label = new TextEncoder().encode(SPEND_AUTH_GENERATOR_LABEL);
   for (let counter = 0; counter < 256; counter++) {
     const digest = sha256(new Uint8Array([...label, counter]));
-    const v = mod(BigInt(`0x${Buffer.from(digest).toString('hex')}`));
+    const v = mod(digest.reduce((acc, byte) => (acc << 8n) | BigInt(byte), 0n));
     const v2 = mod(v * v);
     const uSquared = mod((v2 - 1n) * invert(JUBJUB_D * v2 + 1n));
     const root = sqrt(uSquared);
