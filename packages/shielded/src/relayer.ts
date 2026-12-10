@@ -11,12 +11,15 @@ export const NATIVE_FEE_KEY = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 export const RELAY_API_VERSION = 'v1';
 
 /**
- * One active relayer as the app resolves it from RelayerRegistry: its address, the URL it registered, and its fee
- * document (`GET {url}/fees`), chain id -> lowercase token address -> fee in base units.
+ * One active relayer as the app resolves it from RelayerRegistry: its address, the URL it registered, its staked MOOR
+ * (`relayerInfo(address).staked`, in base units), and its fee document (`GET {url}/fees`), chain id -> lowercase token
+ * address -> fee in base units.
  */
 export interface RelayerListing {
   address: Address;
   url: string;
+  /** Weight of this relayer in the random pick within the price band (ADR-0029). Active relayers have at least minStake. */
+  stake: bigint;
   feeByChain: Readonly<Record<string, Readonly<Record<string, bigint>>>>;
 }
 
@@ -44,19 +47,24 @@ export function rankRelayers(
     .sort((a, b) => (a.fee === b.fee ? 0 : a.fee < b.fee ? -1 : 1));
 }
 
-/** A uniform integer in [0, size). */
-export type RandomIndex = (size: number) => number;
+/** A uniform integer in [0, bound), for any bound of at least 1. */
+export type RandomBelow = (bound: bigint) => bigint;
 
-/** `RandomIndex` from crypto.getRandomValues, with rejection sampling so that every index is equally likely. */
-export const secureRandomIndex: RandomIndex = (size) => {
-  if (!Number.isSafeInteger(size) || size < 1 || size > 2 ** 32) {
-    throw new RangeError(`cannot draw an index below ${size}`);
-  }
-  const limit = 2 ** 32 - (2 ** 32 % size);
-  const word = new Uint32Array(1);
+/**
+ * `RandomBelow` from crypto.getRandomValues: draws as many random bits as the bound has and rejects values at or above
+ * it, so every result is equally likely (each draw is accepted with probability above 1/2).
+ */
+export const secureRandomBelow: RandomBelow = (bound) => {
+  if (bound < 1n) throw new RangeError(`cannot draw a number below ${bound}`);
+  const bits = (bound - 1n).toString(2).length;
+  const bytes = new Uint8Array(Math.ceil(bits / 8));
+  const topMask = 0xff >> (bytes.length * 8 - bits);
   for (;;) {
-    globalThis.crypto.getRandomValues(word);
-    if (word[0]! < limit) return word[0]! % size;
+    globalThis.crypto.getRandomValues(bytes);
+    bytes[0]! &= topMask;
+    let value = 0n;
+    for (const byte of bytes) value = (value << 8n) | BigInt(byte);
+    if (value < bound) return value;
   }
 };
 
@@ -68,32 +76,58 @@ export function bandCeiling(cheapest: bigint): bigint {
   return (cheapest * 12n) / 10n;
 }
 
+function draw(randomBelow: RandomBelow, bound: bigint): bigint {
+  const value = randomBelow(bound);
+  if (typeof value !== 'bigint' || value < 0n || value >= bound) {
+    throw new RangeError(`randomBelow(${bound}) returned ${String(value)}`);
+  }
+  return value;
+}
+
 /**
- * The order in which to try relayers (ADR-0028): first a uniformly random one among those quoting at most 1.2 times
- * the cheapest fee, then the rest of that band in random order, then those above it from the lowest fee up (equal fees
- * keep the input order). A fresh draw per transaction, so no wallet is pinned to one relayer; this reduces how many
- * transactions any one relayer sees (not measured).
+ * Removes and returns one relayer from `pool`, with probability proportional to its stake. A relayer with no stake has
+ * weight 0 and is drawn only once every relayer left has no stake; those are then drawn uniformly.
+ */
+function takeByStake(pool: RankedRelayer[], randomBelow: RandomBelow): RankedRelayer {
+  if (pool.length === 1) return pool.pop()!;
+  const total = pool.reduce((sum, r) => sum + r.relayer.stake, 0n);
+  let index: number;
+  if (total === 0n) {
+    index = Number(draw(randomBelow, BigInt(pool.length)));
+  } else {
+    let point = draw(randomBelow, total);
+    index = pool.findIndex((r) => {
+      if (point < r.relayer.stake) return true;
+      point -= r.relayer.stake;
+      return false;
+    });
+  }
+  return pool.splice(index, 1)[0]!;
+}
+
+/**
+ * The order in which to try relayers (ADR-0028, ADR-0029). The band is every relayer quoting at most 1.2 times the
+ * cheapest fee. The first relayer is drawn from the band with probability proportional to its staked MOOR, then the
+ * rest of the band is drawn the same way without replacement, then those above the band follow from the lowest fee up
+ * (equal fees keep the input order). A relayer outside the band is never first, whatever its stake. A fresh draw per
+ * transaction, so no wallet is pinned to one relayer. Weighting by stake sends more transactions to relayers that stake
+ * more, so a large staker sees a larger share of them (not measured).
  */
 export function orderRelayers(
   ranked: readonly RankedRelayer[],
-  randomIndex: RandomIndex = secureRandomIndex,
+  randomBelow: RandomBelow = secureRandomBelow,
 ): RankedRelayer[] {
   if (ranked.length === 0) return [];
+  for (const r of ranked) {
+    if (r.relayer.stake < 0n) throw new RangeError(`negative stake for ${r.relayer.address}`);
+  }
   const sorted = [...ranked].sort((a, b) => (a.fee === b.fee ? 0 : a.fee < b.fee ? -1 : 1));
   const ceiling = bandCeiling(sorted[0]!.fee);
   const band = sorted.filter((r) => r.fee <= ceiling);
   const rest = sorted.filter((r) => r.fee > ceiling);
-  // Fisher-Yates: each position is drawn uniformly from what is left.
-  for (let i = 0; i < band.length - 1; i++) {
-    const remaining = band.length - i;
-    const pick = randomIndex(remaining);
-    if (!Number.isInteger(pick) || pick < 0 || pick >= remaining) {
-      throw new RangeError(`randomIndex(${remaining}) returned ${pick}`);
-    }
-    const j = i + pick;
-    [band[i], band[j]] = [band[j]!, band[i]!];
-  }
-  return [...band, ...rest];
+  const drawn: RankedRelayer[] = [];
+  while (band.length > 0) drawn.push(takeByStake(band, randomBelow));
+  return [...drawn, ...rest];
 }
 
 /** What the app shows the user before a failover relayer may charge more than the fee they accepted. */
@@ -192,8 +226,8 @@ export interface RelayClientOptions {
    * the client stops with `fee_increase_declined`. An equal or lower fee never asks.
    */
   confirmFeeIncrease?: (increase: FeeIncrease) => Promise<boolean>;
-  /** Source of randomness for picking relayers; default `secureRandomIndex`. Tests inject a fixed one. */
-  randomIndex?: RandomIndex;
+  /** Source of randomness for picking relayers; default `secureRandomBelow`. Tests inject a fixed one. */
+  randomBelow?: RandomBelow;
   onProgress?: (event: RelayProgress) => void;
   fetch?: typeof fetch;
 }
@@ -221,8 +255,8 @@ interface Attempt {
 }
 
 /**
- * Sends a private send or withdrawal through one relayer at a time, picked at random within the price band and then
- * from the lowest fee up (`orderRelayers`). A failover relayer that charges more than the fee the user accepted is used
+ * Sends a private send or withdrawal through one relayer at a time, picked at random within the price band, weighted
+ * by stake, and then from the lowest fee up (`orderRelayers`). A failover relayer that charges more than the fee the user accepted is used
  * only after `confirmFeeIncrease` says yes. A relayer that does not accept the
  * transaction within `ackTimeoutMs`, answers with any error, or does not get it on chain within `confirmTimeoutMs`,
  * is dropped for the next one: a relayer cannot end the attempt, only the client's own checks can. Success is read
@@ -240,11 +274,11 @@ export class RelayClient {
     this.fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
 
-  /** The relayers this client would try, in order. Each call is a new random draw within the price band. */
+  /** The relayers this client would try, in order. Each call is a new stake-weighted draw within the price band. */
   candidates(): RankedRelayer[] {
     const ordered = orderRelayers(
       rankRelayers(this.options.relayers, this.options.chainId, this.options.maxRelayerFee),
-      this.options.randomIndex,
+      this.options.randomBelow,
     );
     return ordered.slice(0, this.options.maxAttempts ?? ordered.length);
   }

@@ -103,13 +103,14 @@ they sign before anything is sent.
 
 A private send or a withdrawal can go through a relayer instead, so the user's 0x address is not the sender. The
 relayer HTTP API is `docs/api.md` in the moor-relayer repository; `RelayClient` speaks it. Give it the active relayers
-the app reads from RelayerRegistry, each with the fee document it serves at `{url}/fees`:
+the app reads from RelayerRegistry, each with its staked MOOR (`relayerInfo(address).staked`) and the fee document it
+serves at `{url}/fees`:
 
 ```ts
 import { RelayClient, poolReader } from '@moor/shielded';
 
 const relay = new RelayClient({
-  relayers, // [{ address, url, feeByChain: { '84532': { '0xeeee...eeee': 200000000000000n } } }, ...]
+  relayers, // [{ address, url, stake, feeByChain: { '84532': { '0xeeee...eeee': 200000000000000n } } }, ...]
   chainId,
   pool: poolReader(publicClient, poolAddress), // the app's own RPC: dry run first, then Pool.isSpent checks
   maxRelayerFee, // Pool.maxRelayerFee(); relayers quoting more are skipped
@@ -124,11 +125,17 @@ const { txHash, relayer } = await relay.submit({
 ```
 
 It sends to one relayer at a time, among those that quote the chain's native coin (the relayer fee is always native,
-ADR-0022 D8). The order is drawn per transaction (ADR-0028, `orderRelayers`): the band is every relayer whose fee is at
-most `floor(cheapest * 12 / 10)` wei, which for whole-wei fees is exactly "at most 1.2 times the cheapest, 1.2 included";
-the first relayer is picked uniformly at random from the band with `crypto.getRandomValues` (`secureRandomIndex`;
-`randomIndex` replaces it in tests), failover goes through the rest of the band in random order, then through the
-relayers above the band from the lowest fee up. This reduces how many transactions any one relayer sees; the effect has not been measured.
+ADR-0022 D8). The order is drawn per transaction (ADR-0028, ADR-0029, `orderRelayers`): the band is every relayer whose
+fee is at most `floor(cheapest * 12 / 10)` wei, which for whole-wei fees is exactly "at most 1.2 times the cheapest, 1.2
+included". The first relayer is drawn from the band with probability proportional to its stake: a uniform integer below
+the band's total stake, from `crypto.getRandomValues` with rejection sampling (`secureRandomBelow`; `randomBelow`
+replaces it in tests), lands on the relayer whose share of the total holds it. All arithmetic is exact bigint. Failover
+goes through the rest of the band drawn the same way without replacement, then through the relayers above the band from
+the lowest fee up; a relayer outside the band is never first, whatever its stake. A relayer with no stake has weight 0:
+it is tried only after every staked relayer in the band, and if no relayer in the band has stake the band is drawn
+uniformly instead. A fresh draw per transaction keeps any wallet from being pinned to one relayer, but weighting by
+stake sends more transactions to relayers that stake more, so a large staker sees a larger share of them; neither
+effect has been measured.
 
 The fee of the first relayer tried is the accepted fee. An app that shows that fee before the user accepts it draws
 the order with `candidates()` and passes it to `submit(request, order)`, so the relayer it showed is the one tried

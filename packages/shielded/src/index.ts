@@ -47,12 +47,12 @@ export {
   poolReader,
   rankRelayers,
   relayBody,
-  secureRandomIndex,
+  secureRandomBelow,
 } from './relayer';
 export type {
   FeeIncrease,
   PoolReader,
-  RandomIndex,
+  RandomBelow,
   RankedRelayer,
   RelayClientOptions,
   RelayErrorCode,
