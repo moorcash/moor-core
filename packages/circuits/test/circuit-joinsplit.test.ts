@@ -27,6 +27,7 @@ import {
 import {
   DOMAIN,
   ETHER,
+  FEE_LANE_MOOR_FEE,
   NATIVE,
   TOKEN,
   alice,
@@ -63,7 +64,7 @@ const CHECKS: Record<string, string[]> = {
     '    publicAmountNegative * (publicAmountNegative - 1) === 0;',
     '    inValue[0] + inValue[1] + publicAmount === outValue[0] + outValue[1];',
     '    publicAmount * (publicAsset - assetId) === 0;',
-    '    inValue[FEE] === outValue[FEE] + relayerFee + refund;',
+    '    inValue[FEE] === outValue[FEE] + relayerFee + refund + feeLaneMoorFee;',
   ],
 };
 
@@ -124,7 +125,7 @@ describe('circom JoinSplit(32), two lanes', () => {
       const tx = build();
       const w = await witness(circuit, tx.input);
       expect(await satisfiesR1cs(circuit, w)).toBe(true);
-      // No outputs in main, so the public inputs are w[1..14] in declaration order.
+      // No outputs in main, so the public inputs are w[1..15] in declaration order.
       expect(w.slice(1, 1 + PUBLIC_INPUTS.length)).toEqual(tx.publicSignals);
     });
   });
@@ -133,8 +134,8 @@ describe('circom JoinSplit(32), two lanes', () => {
     const info = await snarkjs.r1cs.info(circuit.r1cs);
     expect(info.nPubInputs).toBe(PUBLIC_INPUTS.length);
     expect(info.nOutputs).toBe(0);
-    // spend key 1,002 + owner key 480 + 3 x 9,315 per input + 3 x 1,328 per output + 391 lane checks.
-    expect(await constraintCount(circuit)).toBe(33_802);
+    // spend key 1,002 + owner key 480 + 3 x 9,315 per input + 3 x 1,328 per output + 519 lane checks.
+    expect(await constraintCount(circuit)).toBe(33_930);
   });
 
   it('puts every public input in at least one constraint', async () => {
@@ -154,7 +155,8 @@ describe('circom JoinSplit(32), two lanes', () => {
   it('binds ext_data_hash: the same witness with another hash breaks exactly one constraint', async () => {
     const tx = scenarios.relayedSend();
     const w = await witness(circuit, tx.input);
-    w[witnessIndex(circuit, 'main.extDataHash')] = tx.publicSignals[12]! + 1n;
+    w[witnessIndex(circuit, 'main.extDataHash')] =
+      tx.publicSignals[PUBLIC_INPUTS.indexOf('extDataHash')]! + 1n;
     expect(await failingConstraints(circuit, w)).toHaveLength(1);
   });
 
@@ -285,8 +287,40 @@ describe('circom JoinSplit(32), two lanes', () => {
       ).input,
     'a negative relayer fee (r - 1) that mints in the fee lane': () => {
       const tx = scenarios.relayedSend();
-      const input = withOutputValues(tx, [tx.outputs[0].value, tx.outputs[1].value, ETHER + 1n]);
+      const input = withOutputValues(tx, [
+        tx.outputs[0].value,
+        tx.outputs[1].value,
+        ETHER + 1n - FEE_LANE_MOOR_FEE,
+      ]);
       input.relayerFee = R - 1n;
+      return input;
+    },
+    'a fee-lane output that keeps the fee-lane MOOR fee (fee omitted from the notes)': () => {
+      const tx = scenarios.relayedSend();
+      return withOutputValues(tx, [
+        tx.outputs[0].value,
+        tx.outputs[1].value,
+        tx.outputs[2].value + FEE_LANE_MOOR_FEE,
+      ]);
+    },
+    'a fee-lane MOOR fee input of zero while the notes pay one': () => {
+      const input = clone(scenarios.relayedSend().input);
+      input.feeLaneMoorFee = 0n;
+      return input;
+    },
+    'a fee-lane MOOR fee one above what the notes pay': () => {
+      const input = clone(scenarios.relayedWithdrawalWithRefund().input);
+      input.feeLaneMoorFee = FEE_LANE_MOOR_FEE + 1n;
+      return input;
+    },
+    'a negative fee-lane MOOR fee (r - 1) that mints in the fee lane': () => {
+      const tx = scenarios.relayedSend();
+      const input = withOutputValues(tx, [
+        tx.outputs[0].value,
+        tx.outputs[1].value,
+        ETHER - 3n * 10n ** 15n + 1n,
+      ]);
+      input.feeLaneMoorFee = R - 1n;
       return input;
     },
     'a dummy with a non-zero value outside the tree': () =>
@@ -379,6 +413,7 @@ function depositRequest() {
     publicAsset: TOKEN,
     relayerFee: 0n,
     refund: 0n,
+    feeLaneMoorFee: 0n,
     extDataHash: 1n,
   };
 }

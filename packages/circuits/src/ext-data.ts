@@ -18,8 +18,13 @@ export interface ExtData {
   relayerFee: bigint;
   /** Native coin forwarded to a withdrawal recipient for gas, paid from the fee lane (ADR-0016 decision 4, D8). */
   refund: bigint;
-  /** The 0.10% MOOR fee, in the main lane's asset (ADR-0017, ADR-0019 R1). */
+  /** The 0.10% MOOR fee, in the main lane's asset (ADR-0017, ADR-0019 R1); zero unless withdrawing. */
   moorFee: bigint;
+  /**
+   * The 0.10% MOOR fee on the native coin the fee lane pays out (relayer fee and refund), from the fee lane. Zero when
+   * the main lane is a native-coin withdrawal, whose `moorFee` already counts the relayer fee and refund.
+   */
+  feeLaneMoorFee: bigint;
   deadline: bigint;
   /**
    * The vault the public amount moves. Must be zero when the public amount is 0 (a send inside the pool), so a
@@ -54,6 +59,7 @@ export function encodeExtData(ext: ExtData): Uint8Array {
     uintWord(ext.relayerFee, WORD_BOUND, 'relayerFee'),
     uintWord(ext.refund, WORD_BOUND, 'refund'),
     uintWord(ext.moorFee, WORD_BOUND, 'moorFee'),
+    uintWord(ext.feeLaneMoorFee, WORD_BOUND, 'feeLaneMoorFee'),
     uintWord(ext.deadline, WORD_BOUND, 'deadline'),
     uintWord(ext.token, ADDRESS_BOUND, 'token'),
     ...ext.ciphertextHashes.map((h, i) => uintWord(h, WORD_BOUND, `ciphertextHashes[${i}]`)),
@@ -70,13 +76,8 @@ export function extDataHash(ext: ExtData): bigint {
 
 /**
  * The main lane's signed public amount: extAmount - moorFee. A deposit gives +amount; a withdrawal gives
- * -(amount to the recipient + MOOR fee), both taken from the notes. The relayer fee and refund are not in it: they
- * leave through the fee lane in native coin (ADR-0022 D8).
- *
- * The MOOR fee is 0.10% of the amount entered E (ADR-0019 R1). For a token main lane E = |extAmount| + moorFee. For
- * a native-coin main lane the relayer fee and refund also come out of E (ADR-0018 R13), so
- * E = |extAmount| + moorFee + relayerFee + refund and the fee base is that E, not |extAmount| + moorFee. The contract
- * applies this; the exact formula and rounding are contract design.
+ * -(amount to the recipient + MOOR fee), both taken from the notes. The relayer fee, the refund and the fee lane's
+ * MOOR fee are not in it: they leave through the fee lane in native coin (ADR-0022 D8).
  */
 export function signedPublicAmount(ext: Pick<ExtData, 'extAmount' | 'moorFee'>): bigint {
   const amount = ext.extAmount - ext.moorFee;
@@ -89,4 +90,39 @@ export function signedPublicAmount(ext: Pick<ExtData, 'extAmount' | 'moorFee'>):
 /** The field encoding the circuit uses: x for x >= 0, r - |x| for x < 0. */
 export function publicAmountField(amount: bigint): bigint {
   return mod(amount);
+}
+
+const MOOR_FEE_BPS = 10n;
+const BPS = 10_000n;
+
+/** The MOOR fee on an amount entered E: 0.10% of E to the nearest base unit, an exact half rounded up (ADR-0025). */
+export function moorFeeOf(entered: bigint): bigint {
+  if (entered < 0n) throw new RangeError('the amount entered cannot be negative');
+  return (entered * MOOR_FEE_BPS + BPS / 2n) / BPS;
+}
+
+/**
+ * The smallest fee f with f = moorFeeOf(paidOut + f): the fee is taken on the amount entered, which includes the fee
+ * itself (ADR-0019 R1). For a few amounts the next fee up is consistent too; the contract accepts either and the
+ * proof binds the one chosen.
+ */
+export function moorFeeOnTop(paidOut: bigint): bigint {
+  let fee = 0n;
+  for (;;) {
+    const next = moorFeeOf(paidOut + fee);
+    if (next === fee) return fee;
+    fee = next;
+  }
+}
+
+/**
+ * The fee lane's MOOR fee for this ExtData, as the contract requires it. Every native coin the fee lane sends to a
+ * 0x address pays 0.10%: E_fee = relayerFee + refund + feeLaneMoorFee. A native-coin withdrawal already counts the
+ * relayer fee and refund in its main-lane E, so its fee lane pays none.
+ */
+export function feeLaneMoorFeeFor(
+  ext: Pick<ExtData, 'extAmount' | 'token' | 'relayerFee' | 'refund'>,
+): bigint {
+  if (ext.extAmount < 0n && ext.token === 0n) return 0n;
+  return moorFeeOnTop(ext.relayerFee + ext.refund);
 }

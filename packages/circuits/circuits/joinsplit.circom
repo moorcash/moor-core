@@ -2,7 +2,8 @@ pragma circom 2.2.3;
 
 // The P1 join-split with two lanes (ADR-0023 R1) on the design of p1-design-proposal.md T2-T4:
 //   main lane: inputs 0, 1 and outputs 0, 1, one private asset_id, public amount in that asset;
-//   fee lane:  input 2 and output 2, the native coin (public fee_asset), paying the relayer fee and refund.
+//   fee lane:  input 2 and output 2, the native coin (public fee_asset), paying the relayer fee, the refund and the
+//              MOOR fee on them.
 // Every transaction has this shape; unused slots carry zero-value dummy notes.
 
 include "bits.circom";
@@ -147,6 +148,7 @@ template JoinSplit(DEPTH) {
     signal input publicAsset;
     signal input relayerFee;
     signal input refund;
+    signal input feeLaneMoorFee;
     signal input feeAsset;
     signal input extDataHash;
     signal input domain;
@@ -243,12 +245,16 @@ template JoinSplit(DEPTH) {
     // A non-zero public amount moves the main lane's asset and no other (proposal T4).
     publicAmount * (publicAsset - assetId) === 0;
 
-    // Fee lane, native coin: in = out + relayer fee + refund, each term below 2^128.
+    // Fee lane, native coin: in = out + relayer fee + refund + the MOOR fee on the native coin that leaves through
+    // this lane, each term below 2^128. The contract computes feeLaneMoorFee (zero when the main lane is a native
+    // withdrawal, whose MOOR fee already counts the relayer fee and refund); the circuit only makes the notes pay it.
     component relayerFeeBits = Num2Bits(128);
     relayerFeeBits.in <== relayerFee;
     component refundBits = Num2Bits(128);
     refundBits.in <== refund;
-    inValue[FEE] === outValue[FEE] + relayerFee + refund;
+    component feeLaneMoorFeeBits = Num2Bits(128);
+    feeLaneMoorFeeBits.in <== feeLaneMoorFee;
+    inValue[FEE] === outValue[FEE] + relayerFee + refund + feeLaneMoorFee;
 
     // extDataHash is in no other constraint; the square keeps it bound by the proof.
     signal extDataHashSquare <== extDataHash * extDataHash;

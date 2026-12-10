@@ -14,7 +14,7 @@ import { releaseCurve } from './circom-harness';
 import { scenarios } from './joinsplit-fixtures';
 import { UNSAFE_DIR, unsafeTestPtau } from './unsafe-ptau';
 
-// 2^16 = 65,536 >= 33,802 constraints + 14 public inputs + 1; 2^15 is too small.
+// 2^16 = 65,536 >= 33,930 constraints + 15 public inputs + 1; 2^15 is too small.
 const POWER = 16;
 
 afterAll(releaseCurve);
@@ -48,6 +48,7 @@ describe('Groth16 on JoinSplit(32) with UNSAFE test keys', () => {
       'extDataHash',
       'relayerFee',
       'refund',
+      'feeLaneMoorFee',
       'publicAmount',
       'feeAsset',
     ] as const) {

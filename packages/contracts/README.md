@@ -4,6 +4,11 @@ Solidity contracts for MOOR, built with Foundry.
 
 > Experimental. Use at your own risk. Nothing here provides privacy: public swaps and limit orders are public.
 > `script/Deploy.s.sol` refuses every chain except a local Anvil chain (chain id 31337).
+>
+> **The shielded pool runs on UNSAFE test keys.** `src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol` comes from a
+> powers of tau with published entropy and no phase-2 contribution: anyone can forge a proof it accepts, and so move
+> anything a pool built on it holds. It exists for tests, Anvil and Base Sepolia. No production key exists until the
+> multi-party ceremony, and no real funds go in before the P3 review (ADR-0021 R1).
 
 ## What is here
 
@@ -18,6 +23,14 @@ Solidity contracts for MOOR, built with Foundry.
 | `src/MoorSwap.sol` | Public swap contract. Takes the swap from the caller, keeps the 0.05% MOOR fee from the input, calls one router on a list fixed at deployment (Uniswap SwapRouter02) and returns the output plus any unspent input to the caller in the same transaction. Fee recipient, fee rate and router list are fixed in the constructor. |
 | `src/MoorLimit.sol` | Public limit orders. A keeper fills an order once its price is met, and the keeper's gas is taken from the amount the user receives, up to a cap the user sets. No owner, admin, pause or upgrade path, and no user funds held beyond one transaction. |
 | `src/RelayerRegistry.sol` | Relayer listing and staking, deployed once on Robinhood Chain for relayers on every chain. A relayer registers the URL clients send proofs to and stakes the token fixed at deployment; it is active while its stake is at least the fixed minimum. Clients read the registry; vaults never do. No slashing, no owner, admin, pause or upgrade path, and unstaking waits a delay fixed at deployment. |
+| `src/pool/Pool.sol` | The one shielded pool of a chain (P1: deposit, private send, withdrawal; no Private Swap). Checks a `JoinSplit(32)` proof of `@moor/circuits`, keeps the shared depth-32 Poseidon2 tree, every past root and the nullifier set, and holds no funds. Builds the 15 public inputs itself: `publicAmount` from ExtData by the fee rule, `publicAsset` from the vault's token, `feeAsset` and `domain` from the deployment, `extDataHash = keccak256(abi.encode(extData)) mod r`, and `relayerFee`, `refund`, `feeLaneMoorFee` from ExtData after checking them. Deposits go into the asset's vault; a withdrawal pays the recipient from that vault and accrues its 0.10% MOOR fee there; the relayer fee (to `msg.sender`), the refund (to the recipient) and the fee lane's 0.10% MOOR fee on them come from the native-coin vault. The relayer fee and refund are capped per transaction (`maxRelayerFee`, `maxRefund`). Verifier, vault list, caps and domain are fixed at deployment. |
+| `src/pool/Vault.sol` | One per asset (native coin or one ERC-20), deployed by the Pool's constructor; only that Pool can make it take a deposit, pay out or accrue a fee. Fixed per-deposit cap. Two counters: the ADR-0002 `backed` for user funds (measured deposits in, every payout and fee out) and `accruedFees` for MOOR fees not yet swept; balance == `backed + accruedFees`, and a payout or sweep reverts if the balance would fall below what is still owed. `sweepFees()` takes no argument and anyone may call it: it sends `accruedFees` to the fixed fee recipient and never touches `backed`. An issuer freezing one vault blocks only the transactions that touch it. |
+| `src/libraries/Poseidon2T3.sol`, `src/libraries/MerkleZeros.sol` | Generated from `@moor/circuits`: the Poseidon2 permutation (BLS12-381,t = 3, 8/56) unrolled in Yul with its 2-to-1 compression, and the zero hashes and node tags of the tree. Do not edit by hand. |
+| `src/libraries/IncrementalMerkleTree.sol` | Append-only depth-32 tree, the on-chain twin of the TypeScript tree; inserts a transaction's three notes as one batch (about 34 hashes instead of 96). |
+| `src/interfaces/IJoinSplitVerifier.sol` | The verifier the Pool calls: 512-byte EIP-2537 proof, the 15 public inputs in circuit order. |
+| `src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol` | Generated Groth16 verifier on the EIP-2537 precompiles (G1MSM, G1ADD, pairing) with the **UNSAFE test** verification key baked in. Inputs must be below r; malformed points make the precompile call fail and the proof is rejected. |
+| `script/DeployPool.s.sol` | Deploys a Pool and its vaults from environment variables (below). Deploys or accepts the UNSAFE test verifier only on Anvil (31337) and Base Sepolia (84532). |
+| `test/fixtures/` | Test data only: Poseidon2 and tree vectors from the TypeScript reference, the UNSAFE test verification key, and real proofs of six transactions against it (`pool-transactions.json`). |
 | `src/index.ts` | Typed ABIs for TypeScript (`@moor/contracts`), generated from the Foundry build. |
 | `test/mocks/MockVerifier_NOT_SECURE.sol` | Test-only verifier that checks nothing. Labelled `MOCK_NOT_PRIVATE`, refuses to deploy outside chain 31337, and never ships in `src/`. |
 | `script/Deploy.s.sol` | Local deploy of the fee registry, an allowlist and a verifier registry. |
@@ -28,15 +41,16 @@ Solidity contracts for MOOR, built with Foundry.
 
 ## What is deliberately not here
 
-No shielded pool implementation, note format, commitment, nullifier set, owner construction, spend authorisation,
-Private Send, Private Swap, batch execution, private fee collection, production verifier or trusted setup. Curve, hash and proof
-system are not chosen (ADR-0005), and the Private Send fee has no admissible collection path yet (ADR-0011).
+No Private Swap (P2), batch execution, production verifier or trusted setup. The P1 pool above is built against the
+current circuit interface (ADR-0024) and is not reviewed; its verifier runs on UNSAFE test keys. The older Phase A
+pieces (`BackingLedger`, `VerifierRegistry`, `IShieldedPool`, `IVerifier`) predate it and the pool does not use them.
 
 No contract has an owner, admin, pause, freeze, seize, withdraw-only switch, upgrade path or token recovery function
 (ADR-0002, master spec Part II section 5). `test/NoPrivilegedPowers.t.sol` probes for those selectors and fuzzes
-arbitrary calls against the ledger, registry and allowlist. `scripts/export-abis.mjs` also fails if a deployable
-contract gains a state-changing function that is not on its reviewed list (today `VerifierRegistry.register` and the
-relayer's own calls on `RelayerRegistry`).
+arbitrary calls against the ledger, registry, allowlist, pool and vaults. `scripts/export-abis.mjs` also fails if a
+deployable contract gains a state-changing function that is not on its reviewed list (today `VerifierRegistry.register`,
+the relayer's own calls on `RelayerRegistry`, `Pool.transact`, the four pool-only calls on `Vault` and its
+argument-free `sweepFees`).
 
 ## Open decisions these prototypes depend on
 
@@ -49,6 +63,45 @@ relayer's own calls on `RelayerRegistry`).
   which is not built; the ledger enforces the weaker `claims <= backed` on every change.
 - **Pinning.** A pool must copy each verifier address it accepts at its own construction and never resolve it from
   the registry at proof time.
+
+Pool choices where the design documents are silent (each needs a yes or a different answer):
+
+- **MOOR fee on every coin that leaves (team ruling F1, 2026-12-10).** 0.10% of the amount entered E, the fee
+  included, to the nearest base unit with an exact half rounded up: `fee(E) = (E * 10 + 5,000) / 10,000` (ADR-0019
+  R1, ADR-0025). The contract does not take E as input; it reads E from ExtData and requires each fee f to satisfy
+  `f == fee(E)`:
+  - `moorFee` (main lane, withdrawals only): E = `|extAmount| + moorFee`, plus `relayerFee + refund` when the main
+    lane is the native coin;
+  - `feeLaneMoorFee` (fee lane, native coin): E_fee = `relayerFee + refund + feeLaneMoorFee`, except on a
+    native-coin withdrawal, where it must be zero because the main lane's E already counts those coins. It is a
+    public input of the proof, and the circuit makes the fee-lane notes pay it.
+
+  So a relayed Private Send to a MOOR address pays 0.10% on the native coin that leaves as the relayer fee and
+  nothing on the token it sends; a relayed deposit pays it on its relayer fee. For a few amounts two adjacent fees
+  are both consistent (two different E); the proof binds whichever the wallet chose (`moorFeeOnTop` in
+  `@moor/circuits` gives the smaller).
+- **Fee lane caps (team ruling F2, 2026-12-10).** Refunds are on in P1. Each Pool fixes `maxRelayerFee`
+  (nonzero) and `maxRefund` at deployment and rejects anything above them before the proof. Both coins now pay the
+  MOOR fee, so the caps are sanity bounds: the relayer fee and refund are meant for gas, and under binding ANY the
+  submitter can be the user's own fresh address. `maxRefund = 0` turns refunds off as an explicit choice; the deploy
+  script defaults to 0.001 ether.
+- **pool_id in D** is the Pool's address left-padded to 32 bytes, and D, `feeAsset` and every `asset_id` use the
+  deployment chain id, fixed at construction. After a chain fork both sides keep the old values, so a proof replays
+  on both (F-18 proposed reading the chain id at run time instead).
+- **Wiring.** The Pool deploys its vaults with `new` in its constructor, so a vault's `pool` is fixed before anything
+  can call it. The asset list is fixed per Pool: a new asset means a new Pool (and a new tree).
+- **Deposits** pull ERC-20 from `msg.sender`, who approves the token's vault (not the Pool), and must arrive in full.
+  `recipient`, `refund` and `moorFee` must be zero on deposits and sends; a withdrawal needs a recipient.
+  `feeLaneMoorFee` follows the rule above on every kind of transaction.
+- **Ciphertext hashes** in ExtData are `keccak256` of each ciphertext; the Pool checks them and logs the ciphertexts
+  in `NoteCommitted`.
+- **Fee accrual and sweep (team ruling F3, 2026-12-10).** MOOR fees stay in the vault of their asset, in
+  `accruedFees`, outside `backed`. `Vault.sweepFees()`, callable by anyone and with no argument, sends all of
+  `accruedFees` to the immutable `MOOR_FEE_RECIPIENT` (`0xAC5555B2d2A5774DE73595Aefac02DB2F0A0d74d`). If an issuer
+  froze that address, only that token's sweep reverts; withdrawals send the fee recipient nothing, so they keep
+  working and their fees keep accruing. Withdrawals never take from `accruedFees` and a sweep never takes from
+  `backed` (unit, fuzz and invariant tests).
+- **Deadline.** `block.timestamp <= deadline`; zero means already expired.
 
 ## Commands
 
@@ -64,7 +117,55 @@ pnpm --filter @moor/contracts run abi:check           # fail if src/index.ts is 
 ```
 
 Invariant settings are in `foundry.toml` (`[invariant]`, `fail_on_revert = true`). Use `FOUNDRY_PROFILE=ci` for
-1,000 fuzz runs per test.
+1,000 fuzz runs per test. The EVM version is Prague, for the EIP-2537 BLS12-381 precompiles; solc 0.8.28 gives the
+same bytecode for the earlier contracts under Cancun and Prague.
+
+## Pool: generated code, fixtures and gas
+
+Everything the pool shares with the circuits is generated from `@moor/circuits`, never copied by hand. Run from the
+repository root:
+
+```sh
+pnpm --filter @moor/circuits sol:poseidon     # Poseidon2T3.sol, MerkleZeros.sol, test/fixtures/poseidon2-vectors.json
+pnpm --filter @moor/circuits sol:fixtures     # UNSAFE: verifier, its key and fresh proofs, all from one test key
+pnpm --filter @moor/circuits sol:verifier --vk <verification_key.json> --name <ContractName>
+```
+
+`sol:fixtures` compiles `JoinSplit(32)`, builds the UNSAFE 2^16 test key (the circuits package's test powers of tau,
+cached under its git-ignored `build/`; the first run takes about 15 minutes, later runs about 5), writes
+`JoinSplitVerifier_UNSAFE_TEST_KEYS.sol` and `test/fixtures/joinsplit-vk-unsafe-test.json`, and proves six
+transactions on a fresh pool: a USDC deposit, an ETH deposit, a relayed private send whose relayer fee and its MOOR
+fee come from the fee lane, a self-submitted ETH withdrawal, a relayed USDC withdrawal with MOOR fee, relayer fee, refund and fee-lane
+MOOR fee (both fees sit on a half: E = 100,000,500 USDC base units gives 100,000.5, rounded up to 100,001; E_fee =
+1,499,999,999,999,500 wei gives 1,499,999,999,999.5, rounded up to 1,500,000,000,000), and a relayed ETH withdrawal
+whose relayer fee and refund are charged once, inside the main lane's E. The proofs bind the chain id (84532),
+the pool address and the token address written in the fixture; the tests deploy there with `deployCodeTo`. The
+verifier and the proofs must always be regenerated together. The large key files stay in the circuits package's
+`build/` and are never committed; the committed fixtures are small and test-only.
+
+`sol:verifier` is how a production key drops in: export the ceremony's `verification_key.json` with snarkjs and run it
+with a name without `UNSAFE` (a name with `UNSAFE` requires `--unsafe-test-keys`, and the reverse). The result is a
+new contract; a new key means a new verifier and a new Pool deployment.
+
+Measured on the fixtures (`forge test --match-test test_gas -vv`; execution gas inside the test, a few dozen gas
+apart between proofs, so add 21,000 and
+calldata for a whole transaction; the relayed USDC withdrawal sends 1,732 bytes of calldata, 20,140 gas, with
+194-byte test ciphertexts):
+
+| Transaction | `transact` execution gas |
+|---|---:|
+| Deposit USDC | 1,011,005 |
+| Deposit ETH | 941,898 |
+| Relayed private send (relayer fee and its MOOR fee from the fee lane) | 970,925 |
+| Self-submitted ETH withdrawal | 878,506 |
+| Relayed USDC withdrawal (MOOR fee, relayer fee, refund, fee-lane MOOR fee) | 971,265 |
+| Relayed ETH withdrawal (relayer fee and refund inside the main-lane MOOR fee) | 959,103 |
+| `sweepFees`, USDC vault (separate transaction, anyone) | 30,474 |
+| `sweepFees`, native vault (separate transaction, anyone) | 39,704 |
+
+Of that, `verifyProof` is about 303,000 (15-input G1MSM, one G1ADD, a 4-pair pairing) and inserting three notes about
+487,000 (34 Poseidon2 compressions at about 11,900 each, plus the stored subtree nodes). Fees accrue in the vault
+instead of being transferred, so a withdrawal no longer pays for a transfer to the fee recipient.
 
 ## Local chain
 
@@ -85,5 +186,25 @@ Optional local settings (addresses only):
 | `MOOR_LOCAL_ASSETS` | Comma-separated token addresses for the allowlist | empty list |
 | `MOOR_LOCAL_VERIFIER_REGISTRAR` | Address allowed to append verifiers | none (registry is final) |
 
-The script reverts with `NotLocalChain(chainId)` on any other chain. Network notes, including the Robinhood Chain
+The script reverts with `NotLocalChain(chainId)` on any other chain.
+
+Deploying a pool (Anvil started with `anvil --hardfork prague`, or Base Sepolia):
+
+| Variable | Effect |
+|---|---|
+| `MOOR_POOL_CHAIN_ID` | Required. The chain the arguments were prepared for; the script stops on any other chain |
+| `MOOR_POOL_NATIVE_CAP` | Required. Largest single native-coin deposit, in wei |
+| `MOOR_POOL_MAX_RELAYER_FEE` | Required. Largest relayer fee per transaction, in wei; nonzero; a gas-sized sanity bound |
+| `MOOR_POOL_MAX_REFUND` | Largest refund per withdrawal, in wei; default 0.001 ether (refunds are on in P1); set 0 explicitly to turn them off |
+| `MOOR_POOL_TOKENS` | Comma-separated ERC-20 addresses that get a vault (default none) |
+| `MOOR_POOL_TOKEN_CAPS` | Comma-separated largest single deposit per token, in its base units |
+| `MOOR_POOL_VERIFIER` | A deployed join-split verifier; unset deploys the UNSAFE test verifier (Anvil and Base Sepolia only) |
+
+```sh
+MOOR_POOL_CHAIN_ID=31337 MOOR_POOL_NATIVE_CAP=10000000000000000000 \
+  MOOR_POOL_MAX_RELAYER_FEE=10000000000000000 MOOR_POOL_MAX_REFUND=1000000000000000 \
+  forge script script/DeployPool.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --private-key <an anvil test key>
+```
+
+Network notes, including the Robinhood Chain
 placeholders, are in [docs/networks.md](docs/networks.md).

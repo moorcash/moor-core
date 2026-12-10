@@ -13,6 +13,7 @@ import {
   extDataHash,
   NOTE_COMMITMENT_TAG,
   hash,
+  moorFeeOnTop,
   nativeAssetId,
   noteCommitment,
   noteRcm,
@@ -149,6 +150,7 @@ export function ext(overrides: Partial<ExtData>): ExtData {
     relayerFee: 0n,
     refund: 0n,
     moorFee: 0n,
+    feeLaneMoorFee: 0n,
     deadline: 1_900_000_000n,
     token: 0n,
     ciphertextHashes: NO_CIPHERTEXTS,
@@ -177,12 +179,19 @@ export function transaction(lanes: Lanes, data: ExtData): JoinSplitWitness {
     publicAsset: lanes.publicAsset ?? (publicAmount === 0n ? 0n : assetId),
     relayerFee: data.relayerFee,
     refund: data.refund,
+    feeLaneMoorFee: data.feeLaneMoorFee,
     extDataHash: extDataHash(data),
   });
 }
 
 const TOKEN_ADDRESS_INT = BigInt(`0x${Buffer.from(TOKEN_ADDRESS).toString('hex')}`);
 const RECIPIENT = BigInt(`0x${Buffer.from(bytes('recipient', 20)).toString('hex')}`);
+
+/**
+ * Both relayed scenarios pay 0.003 ETH out of the fee lane (relayer fee, plus refund for the withdrawal), and 0.10%
+ * on it with the fee included: E_fee = relayerFee + refund + feeLaneMoorFee.
+ */
+export const FEE_LANE_MOOR_FEE = moorFeeOnTop(3n * 10n ** 15n);
 
 const noFee = { feeInput: dummyInput('fee', NATIVE), feeOutput: zeroOutput('fee') };
 
@@ -221,9 +230,13 @@ export const scenarios = {
           output('change', 400_000_000n, alice.owner(5n)),
         ],
         feeInput: notes.native1,
-        feeOutput: output('fee-change', ETHER - 3n * 10n ** 15n, alice.owner(6n)),
+        feeOutput: output(
+          'fee-change',
+          ETHER - 3n * 10n ** 15n - FEE_LANE_MOOR_FEE,
+          alice.owner(6n),
+        ),
       },
-      ext({ relayerFee: 3n * 10n ** 15n }),
+      ext({ relayerFee: 3n * 10n ** 15n, feeLaneMoorFee: FEE_LANE_MOOR_FEE }),
     ),
   relayedWithdrawalWithRefund: () =>
     transaction(
@@ -231,7 +244,11 @@ export const scenarios = {
         mainInputs: [notes.token700, dummyInput('w', TOKEN)],
         mainOutputs: [output('w-change', 199_500_000n, alice.owner(5n)), zeroOutput('w-pad')],
         feeInput: notes.nativeHalf,
-        feeOutput: output('w-fee-change', ETHER / 2n - 3n * 10n ** 15n, alice.owner(6n)),
+        feeOutput: output(
+          'w-fee-change',
+          ETHER / 2n - 3n * 10n ** 15n - FEE_LANE_MOOR_FEE,
+          alice.owner(6n),
+        ),
       },
       ext({
         recipient: RECIPIENT,
@@ -239,6 +256,7 @@ export const scenarios = {
         moorFee: 500_000n,
         relayerFee: 2n * 10n ** 15n,
         refund: 10n ** 15n,
+        feeLaneMoorFee: FEE_LANE_MOOR_FEE,
         token: TOKEN_ADDRESS_INT,
       }),
     ),

@@ -53,7 +53,15 @@ export {
   spendNullifier,
 } from './note';
 export type { Note, SpendingKey } from './note';
-export { encodeExtData, extDataHash, publicAmountField, signedPublicAmount } from './ext-data';
+export {
+  encodeExtData,
+  extDataHash,
+  feeLaneMoorFeeFor,
+  moorFeeOf,
+  moorFeeOnTop,
+  publicAmountField,
+  signedPublicAmount,
+} from './ext-data';
 export type { ExtData } from './ext-data';
 export { FEE_SLOT, PUBLIC_INPUTS, buildJoinSplit, dummyNote, publicSignalsOf } from './joinsplit';
 export type {

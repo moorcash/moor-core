@@ -552,6 +552,493 @@ export const relayerRegistryAbi = [
   { type: 'error', name: 'ZeroMinStake', inputs: [] },
 ] as const;
 
+export const poolAbi = [
+  {
+    type: 'constructor',
+    inputs: [
+      { name: 'verifier_', type: 'address', internalType: 'contract IJoinSplitVerifier' },
+      { name: 'nativeDepositCap', type: 'uint256', internalType: 'uint256' },
+      { name: 'tokens', type: 'address[]', internalType: 'address[]' },
+      { name: 'tokenDepositCaps', type: 'uint256[]', internalType: 'uint256[]' },
+      { name: 'maxRelayerFee_', type: 'uint256', internalType: 'uint256' },
+      { name: 'maxRefund_', type: 'uint256', internalType: 'uint256' },
+    ],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'FIELD_SIZE',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MAX_AMOUNT',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MOOR_FEE_BPS',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'assetId',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'currentRoot',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'deploymentChainId',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'domain',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'feeAsset',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'isKnownRoot',
+    inputs: [{ name: 'root', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: '', type: 'bool', internalType: 'bool' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'isSpent',
+    inputs: [{ name: 'nullifier', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: '', type: 'bool', internalType: 'bool' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'maxRefund',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'maxRelayerFee',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'moorFee',
+    inputs: [{ name: 'amountEntered', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'pure',
+  },
+  {
+    type: 'function',
+    name: 'nativeVault',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract Vault' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'nextLeafIndex',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'tokens',
+    inputs: [],
+    outputs: [{ name: '', type: 'address[]', internalType: 'address[]' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'transact',
+    inputs: [
+      {
+        name: 'txn',
+        type: 'tuple',
+        internalType: 'struct Pool.Transaction',
+        components: [
+          { name: 'proof', type: 'bytes', internalType: 'bytes' },
+          { name: 'root', type: 'uint256', internalType: 'uint256' },
+          { name: 'nullifiers', type: 'uint256[3]', internalType: 'uint256[3]' },
+          { name: 'commitments', type: 'uint256[3]', internalType: 'uint256[3]' },
+        ],
+      },
+      {
+        name: 'extData',
+        type: 'tuple',
+        internalType: 'struct Pool.ExtData',
+        components: [
+          { name: 'recipient', type: 'address', internalType: 'address' },
+          { name: 'relayer', type: 'address', internalType: 'address' },
+          { name: 'extAmount', type: 'int256', internalType: 'int256' },
+          { name: 'relayerFee', type: 'uint256', internalType: 'uint256' },
+          { name: 'refund', type: 'uint256', internalType: 'uint256' },
+          { name: 'moorFee', type: 'uint256', internalType: 'uint256' },
+          { name: 'feeLaneMoorFee', type: 'uint256', internalType: 'uint256' },
+          { name: 'deadline', type: 'uint256', internalType: 'uint256' },
+          { name: 'token', type: 'address', internalType: 'address' },
+          { name: 'ciphertextHashes', type: 'bytes32[3]', internalType: 'bytes32[3]' },
+        ],
+      },
+      { name: 'ciphertexts', type: 'bytes[3]', internalType: 'bytes[3]' },
+    ],
+    outputs: [],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
+    name: 'vaultOf',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+    outputs: [{ name: '', type: 'address', internalType: 'contract Vault' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'verifier',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IJoinSplitVerifier' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'event',
+    name: 'NoteCommitted',
+    inputs: [
+      { name: 'leafIndex', type: 'uint256', indexed: true, internalType: 'uint256' },
+      { name: 'commitment', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'ciphertext', type: 'bytes', indexed: false, internalType: 'bytes' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'NullifierSpent',
+    inputs: [{ name: 'nullifier', type: 'uint256', indexed: true, internalType: 'uint256' }],
+    anonymous: false,
+  },
+  { type: 'error', name: 'AmountOutOfRange', inputs: [] },
+  {
+    type: 'error',
+    name: 'CiphertextMismatch',
+    inputs: [{ name: 'index', type: 'uint256', internalType: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'DuplicateToken',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'EmptyBatch', inputs: [] },
+  {
+    type: 'error',
+    name: 'Expired',
+    inputs: [{ name: 'deadline', type: 'uint256', internalType: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'HeightOutOfRange',
+    inputs: [{ name: 'height', type: 'uint256', internalType: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'InvalidFeeLaneMoorFee',
+    inputs: [
+      { name: 'expected', type: 'uint256', internalType: 'uint256' },
+      { name: 'given', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'InvalidMoorFee',
+    inputs: [
+      { name: 'expected', type: 'uint256', internalType: 'uint256' },
+      { name: 'given', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'InvalidProof', inputs: [] },
+  {
+    type: 'error',
+    name: 'InvalidToken',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'InvalidVerifier', inputs: [] },
+  { type: 'error', name: 'LengthMismatch', inputs: [] },
+  { type: 'error', name: 'MissingRecipient', inputs: [] },
+  {
+    type: 'error',
+    name: 'NativeValueMismatch',
+    inputs: [
+      { name: 'expected', type: 'uint256', internalType: 'uint256' },
+      { name: 'sent', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'NotAFieldElement',
+    inputs: [{ name: 'leaf', type: 'uint256', internalType: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'NotAFieldElement',
+    inputs: [{ name: 'value', type: 'uint256', internalType: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'NullifierAlreadySpent',
+    inputs: [{ name: 'nullifier', type: 'uint256', internalType: 'uint256' }],
+  },
+  { type: 'error', name: 'Reentrancy', inputs: [] },
+  {
+    type: 'error',
+    name: 'RefundAboveCap',
+    inputs: [
+      { name: 'cap', type: 'uint256', internalType: 'uint256' },
+      { name: 'given', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'RefundWithoutWithdrawal', inputs: [] },
+  {
+    type: 'error',
+    name: 'RelayerFeeAboveCap',
+    inputs: [
+      { name: 'cap', type: 'uint256', internalType: 'uint256' },
+      { name: 'given', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'RelayerMustBeZero', inputs: [] },
+  { type: 'error', name: 'TokenWithZeroAmount', inputs: [] },
+  { type: 'error', name: 'TreeFull', inputs: [] },
+  { type: 'error', name: 'UnexpectedRecipient', inputs: [] },
+  {
+    type: 'error',
+    name: 'UnknownRoot',
+    inputs: [{ name: 'root', type: 'uint256', internalType: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'UnknownToken',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'ZeroCap', inputs: [] },
+] as const;
+
+export const vaultAbi = [
+  {
+    type: 'constructor',
+    inputs: [
+      { name: 'token_', type: 'address', internalType: 'address' },
+      { name: 'depositCap_', type: 'uint256', internalType: 'uint256' },
+    ],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'MOOR_FEE_RECIPIENT',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'accrueFee',
+    inputs: [{ name: 'amount', type: 'uint256', internalType: 'uint256' }],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'accruedFees',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'backed',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'depositCap',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'depositNative',
+    inputs: [{ name: 'from', type: 'address', internalType: 'address' }],
+    outputs: [],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
+    name: 'depositToken',
+    inputs: [
+      { name: 'from', type: 'address', internalType: 'address' },
+      { name: 'amount', type: 'uint256', internalType: 'uint256' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'pay',
+    inputs: [
+      { name: 'to', type: 'address', internalType: 'address' },
+      { name: 'amount', type: 'uint256', internalType: 'uint256' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'pool',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'sweepFees',
+    inputs: [],
+    outputs: [{ name: 'amount', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'token',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'event',
+    name: 'Deposited',
+    inputs: [
+      { name: 'from', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'FeeAccrued',
+    inputs: [{ name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'FeesSwept',
+    inputs: [
+      { name: 'to', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Paid',
+    inputs: [
+      { name: 'to', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'error',
+    name: 'BackingExceeded',
+    inputs: [
+      { name: 'amount', type: 'uint256', internalType: 'uint256' },
+      { name: 'backed', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'BalanceBelowBacked',
+    inputs: [
+      { name: 'balance', type: 'uint256', internalType: 'uint256' },
+      { name: 'backed', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'DepositAboveCap',
+    inputs: [
+      { name: 'amount', type: 'uint256', internalType: 'uint256' },
+      { name: 'cap', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'DepositShortfall',
+    inputs: [
+      { name: 'expected', type: 'uint256', internalType: 'uint256' },
+      { name: 'received', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'NativeTransferFailed',
+    inputs: [{ name: 'to', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'NotPool',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'Reentrancy', inputs: [] },
+  {
+    type: 'error',
+    name: 'TokenCallFailed',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'WrongAssetKind', inputs: [] },
+  { type: 'error', name: 'ZeroAmount', inputs: [] },
+] as const;
+
+export const iJoinSplitVerifierAbi = [
+  {
+    type: 'function',
+    name: 'verifyProof',
+    inputs: [
+      { name: 'proof', type: 'bytes', internalType: 'bytes' },
+      { name: 'input', type: 'uint256[15]', internalType: 'uint256[15]' },
+    ],
+    outputs: [{ name: '', type: 'bool', internalType: 'bool' }],
+    stateMutability: 'view',
+  },
+] as const;
+
 export const iVerifierAbi = [
   {
     type: 'function',

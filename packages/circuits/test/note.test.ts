@@ -17,6 +17,9 @@ import {
   domainValue,
   encodeExtData,
   extDataHash,
+  feeLaneMoorFeeFor,
+  moorFeeOf,
+  moorFeeOnTop,
   isOnJubjub,
   jubjubAdd,
   jubjubMul,
@@ -163,9 +166,9 @@ describe('notes', () => {
 });
 
 describe('ExtData', () => {
-  it('encodes eleven 32-byte words with int256 two-complement for a withdrawal', () => {
+  it('encodes twelve 32-byte words with int256 two-complement for a withdrawal', () => {
     const encoded = encodeExtData(ext({ extAmount: -1n }));
-    expect(encoded).toHaveLength(11 * 32);
+    expect(encoded).toHaveLength(12 * 32);
     expect(encoded.subarray(64, 96).every((b) => b === 0xff)).toBe(true);
   });
 
@@ -176,6 +179,7 @@ describe('ExtData', () => {
       { relayerFee: 6n },
       { refund: 2n },
       { moorFee: 3n },
+      { feeLaneMoorFee: 4n },
       { deadline: base.deadline + 1n },
       { token: 1n },
       { extAmount: -11n },
@@ -196,5 +200,33 @@ describe('ExtData', () => {
     expect(signedPublicAmount({ extAmount: -500n, moorFee: 1n })).toBe(-501n);
     expect(publicAmountField(-501n)).toBe(BLS12_381_R - 501n);
     expect(() => signedPublicAmount({ extAmount: -(1n << 128n), moorFee: 0n })).toThrow(RangeError);
+  });
+
+  it('rounds the MOOR fee to the nearest base unit, an exact half up', () => {
+    expect(moorFeeOf(0n)).toBe(0n);
+    expect(moorFeeOf(499n)).toBe(0n);
+    expect(moorFeeOf(500n)).toBe(1n);
+    expect(moorFeeOf(1_499n)).toBe(1n);
+    expect(moorFeeOf(1_500n)).toBe(2n);
+    expect(moorFeeOf(100_000_500n)).toBe(100_001n);
+  });
+
+  it('puts the fee inside the amount entered: f = moorFeeOf(paidOut + f), the smallest such f', () => {
+    for (const paidOut of [0n, 499n, 998_500n, 2n * 10n ** 15n, 1_498_499_999_999_500n]) {
+      const fee = moorFeeOnTop(paidOut);
+      expect(moorFeeOf(paidOut + fee)).toBe(fee);
+      if (fee > 0n) expect(moorFeeOf(paidOut + fee - 1n)).not.toBe(fee - 1n);
+    }
+    expect(moorFeeOnTop(2n * 10n ** 15n)).toBe(2_002_002_002_002n);
+  });
+
+  it('charges the fee lane unless the main lane is a native-coin withdrawal', () => {
+    const fees = { relayerFee: 2n * 10n ** 15n, refund: 10n ** 15n };
+    const onFeeLane = moorFeeOnTop(3n * 10n ** 15n);
+    expect(feeLaneMoorFeeFor({ ...fees, extAmount: 0n, token: 0n })).toBe(onFeeLane);
+    expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 1n })).toBe(onFeeLane);
+    expect(feeLaneMoorFeeFor({ ...fees, extAmount: 5n, token: 0n })).toBe(onFeeLane);
+    expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 0n })).toBe(0n);
+    expect(feeLaneMoorFeeFor({ relayerFee: 0n, refund: 0n, extAmount: 0n, token: 0n })).toBe(0n);
   });
 });

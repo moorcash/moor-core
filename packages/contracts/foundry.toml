@@ -4,10 +4,14 @@ test = "test"
 out = "out"
 libs = ["lib"]
 solc_version = "0.8.28"
-evm_version = "cancun"
+# Prague for the EIP-2537 BLS12-381 precompiles the join-split verifier calls. solc 0.8.28 emits the same bytecode
+# for cancun and prague for every contract here (checked when the pool was added), so this only changes the test EVM.
+evm_version = "prague"
 optimizer = true
 optimizer_runs = 200
 remappings = ["forge-std/=lib/forge-std/src/"]
+# The pool tests read committed fixtures and deploy contracts at the addresses the fixtures were proved for.
+fs_permissions = [{ access = "read", path = "./test/fixtures" }, { access = "read", path = "./out" }]
 
 [profile.ci]
 fuzz = { runs = 1000 }

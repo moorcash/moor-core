@@ -15,7 +15,10 @@
     "extract-poseidon2-reference": "tsx scripts/extract-poseidon2-reference.ts",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sol:poseidon": "tsx scripts/contracts/generate-poseidon-sol.ts",
+    "sol:verifier": "tsx scripts/contracts/generate-verifier-sol.ts",
+    "sol:fixtures": "tsx scripts/contracts/pool-fixtures.ts"
   },
   "dependencies": {
     "@noble/hashes": "^1.8.0"

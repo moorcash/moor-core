@@ -10,6 +10,7 @@ component main {public [
     publicAsset,
     relayerFee,
     refund,
+    feeLaneMoorFee,
     feeAsset,
     extDataHash,
     domain

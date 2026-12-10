@@ -72,3 +72,21 @@ contract ReentrantToken is MockERC20 {
         }
     }
 }
+
+/// @notice Test-only token whose issuer can block an address from sending or receiving, standing in for an issuer
+///         freeze (USDC's blacklist). Used to show a frozen vault blocks only the transactions that touch it.
+contract BlocklistToken is MockERC20 {
+    mapping(address account => bool) public blocked;
+
+    error Blocked(address account);
+
+    function setBlocked(address account, bool isBlocked) external {
+        blocked[account] = isBlocked;
+    }
+
+    function _move(address from, address to, uint256 amount) internal override {
+        if (blocked[from]) revert Blocked(from);
+        if (blocked[to]) revert Blocked(to);
+        super._move(from, to, amount);
+    }
+}

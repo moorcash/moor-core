@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Experimental. Use at your own risk.
+pragma solidity 0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {DeployPool} from "../script/DeployPool.s.sol";
+import {Pool} from "../src/pool/Pool.sol";
+import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
+import {MockERC20} from "./mocks/MockTokens.sol";
+
+contract DeployPoolTest is Test {
+    // One test on purpose: environment variables are process-wide, so parallel tests would race on them.
+    function test_deploysFromEnvironmentAndKeepsTheUnsafeVerifierOnTestChains() public {
+        vm.chainId(31_337);
+        address usdc = address(new MockERC20());
+        vm.setEnv("MOOR_POOL_CHAIN_ID", "31337");
+        vm.setEnv("MOOR_POOL_NATIVE_CAP", "10000000000000000000");
+        vm.setEnv("MOOR_POOL_MAX_RELAYER_FEE", "10000000000000000");
+        // Unset: refunds are on with the small default cap.
+        vm.setEnv("MOOR_POOL_MAX_REFUND", "");
+        vm.setEnv("MOOR_POOL_TOKENS", vm.toString(usdc));
+        vm.setEnv("MOOR_POOL_TOKEN_CAPS", "10000000000");
+        vm.setEnv("MOOR_POOL_VERIFIER", "");
+
+        Pool pool = new DeployPool().run();
+        assertTrue(JoinSplitVerifier_UNSAFE_TEST_KEYS(address(pool.verifier())).UNSAFE_TEST_KEYS());
+        assertEq(pool.nativeVault().depositCap(), 10 ether);
+        assertEq(pool.vaultOf(usdc).depositCap(), 10_000e6);
+        assertEq(pool.vaultOf(usdc).pool(), address(pool));
+        assertEq(pool.maxRelayerFee(), 0.01 ether);
+        assertEq(pool.maxRefund(), 0.001 ether);
+
+        // Base Sepolia may reuse an UNSAFE verifier; any other chain refuses it, deployed or passed in. Refunds off
+        // here, as an explicit choice.
+        address unsafeVerifier = address(pool.verifier());
+        vm.chainId(84_532);
+        vm.setEnv("MOOR_POOL_CHAIN_ID", "84532");
+        vm.setEnv("MOOR_POOL_VERIFIER", vm.toString(unsafeVerifier));
+        vm.setEnv("MOOR_POOL_MAX_REFUND", "0");
+        pool = new DeployPool().run();
+        assertEq(address(pool.verifier()), unsafeVerifier);
+        assertEq(pool.maxRefund(), 0);
+
+        vm.chainId(8_453);
+        vm.setEnv("MOOR_POOL_CHAIN_ID", "8453");
+        DeployPool script = new DeployPool();
+        vm.expectRevert(abi.encodeWithSelector(DeployPool.UnsafeVerifierOnlyOnTestChains.selector, 8_453));
+        script.run();
+        vm.setEnv("MOOR_POOL_VERIFIER", "");
+        script = new DeployPool();
+        vm.expectRevert(abi.encodeWithSelector(DeployPool.UnsafeVerifierOnlyOnTestChains.selector, 8_453));
+        script.run();
+
+        vm.setEnv("MOOR_POOL_CHAIN_ID", "1");
+        script = new DeployPool();
+        vm.expectRevert(abi.encodeWithSelector(DeployPool.WrongChain.selector, 1, 8_453));
+        script.run();
+        vm.setEnv("MOOR_POOL_TOKENS", "");
+        vm.setEnv("MOOR_POOL_TOKEN_CAPS", "");
+        vm.setEnv("MOOR_POOL_MAX_REFUND", "");
+    }
+}

@@ -19,6 +19,11 @@ const contracts = [
     name: 'RelayerRegistry',
     mutating: ['register', 'stake', 'setUrl', 'requestUnstake', 'cancelUnstake', 'withdraw'],
   },
+  // Pool's only state-changing entry point is the proof-checked transact. A Vault obeys only its Pool, except
+  // sweepFees: anyone may call it, it takes no argument and only sends accrued fees to the fixed fee recipient.
+  { name: 'Pool', mutating: ['transact'] },
+  { name: 'Vault', mutating: ['depositToken', 'depositNative', 'pay', 'accrueFee', 'sweepFees'] },
+  { name: 'IJoinSplitVerifier', interface: true },
   { name: 'IVerifier', interface: true },
   { name: 'IShieldedPool', interface: true },
 ];

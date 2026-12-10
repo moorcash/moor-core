@@ -31,6 +31,7 @@ export const PUBLIC_INPUTS = [
   'publicAsset',
   'relayerFee',
   'refund',
+  'feeLaneMoorFee',
   'feeAsset',
   'extDataHash',
   'domain',
@@ -69,6 +70,8 @@ export interface JoinSplitRequest {
   publicAsset: bigint;
   relayerFee: bigint;
   refund: bigint;
+  /** The MOOR fee the fee lane pays on its native coin (`feeLaneMoorFeeFor` in ext-data.ts). */
+  feeLaneMoorFee: bigint;
   extDataHash: bigint;
 }
 
@@ -133,6 +136,7 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     publicAsset: assertFieldElement(request.publicAsset, 'publicAsset'),
     relayerFee: assertFieldElement(request.relayerFee, 'relayerFee'),
     refund: assertFieldElement(request.refund, 'refund'),
+    feeLaneMoorFee: assertFieldElement(request.feeLaneMoorFee, 'feeLaneMoorFee'),
     feeAsset: assertFieldElement(request.feeAsset, 'feeAsset'),
     extDataHash: assertFieldElement(request.extDataHash, 'extDataHash'),
     domain: assertFieldElement(domain, 'domain'),

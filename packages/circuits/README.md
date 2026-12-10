@@ -13,10 +13,11 @@ What is here:
 | `circuits/bits.circom`                     | `Num2Bits(N)`, the bit decomposition behind every range check                                                         |
 | `circuits/jubjub.circom`                   | Jubjub complete addition and `SpendAuthKey()`, A = [ask]B with 3-bit windows                                          |
 | `circuits/joinsplit.circom`                | `JoinSplit(DEPTH)`: the two-lane join-split (main lane 2 in 2 out, native-coin fee lane 1 in 1 out)                   |
-| `circuits/main/joinsplit_32.circom`        | Entry circuit compiled by `build`: `JoinSplit(32)` with its 14 public inputs                                          |
+| `circuits/main/joinsplit_32.circom`        | Entry circuit compiled by `build`: `JoinSplit(32)` with its 15 public inputs                                          |
 | `circuits/main/merkle_inclusion_32.circom` | Entry circuit compiled by `build`: depth-32 membership, public `root`                                                 |
 | `src/`                                     | TypeScript reference: field, permutation, sponge, tree, Jubjub, keys, notes, ExtData hash, join-split witness builder |
 | `scripts/`                                 | Constants generator (Grain LFSR), reference fixture extractor, circom runner, build                                 |
+| `scripts/contracts/`                       | Generators for `@moor/contracts`: Solidity Poseidon2 and tree constants, the Groth16 verifier, UNSAFE proof fixtures  |
 | `test/`                                    | KATs, circuit-vs-TypeScript equality, accept/reject cases checked against the R1CS, constraint counts, Groth16        |
 
 ## Build and test
@@ -25,7 +26,14 @@ What is here:
 pnpm --filter @moor/circuits build      # compile circuits/main/* into build/main/ (r1cs + sym + wasm), print constraint counts
 pnpm --filter @moor/circuits test       # all tests, about 90 s; the first run adds about 15 min for the two UNSAFE test ptau files (2^13, 2^16)
 pnpm --filter @moor/circuits generate-constants   # regenerate both constants files from the Grain LFSR
+pnpm --filter @moor/circuits sol:poseidon   # Solidity Poseidon2, tree zero hashes and vectors into packages/contracts
+pnpm --filter @moor/circuits sol:fixtures   # UNSAFE: test verifier and real proofs for the contract tests
+pnpm --filter @moor/circuits sol:verifier --vk <verification_key.json> --name <ContractName>
 ```
+
+The `sol:*` scripts write into `packages/contracts` (see its README): the contracts take every constant they share with
+the circuits from this package, so there is one source. `sol:fixtures` puts its key at
+`build/unsafe-test-keys/joinsplit_32_contracts_unsafe_test.zkey` and its compile at `build/contracts/`.
 
 Circom runs from the package root (pnpm, turbo and vitest all start there): its WebAssembly sandbox only sees the
 working directory. Build output goes to `build/main/` (the only turbo cache output); test artifacts and the unsafe test keys go
@@ -80,8 +88,8 @@ files pinned by SHA-256 (see that script for the URLs).
 
 `JoinSplit(32)` is the one P1 circuit for deposit, send and withdrawal (ADR-0022 D7), with the shape ADR-0023 R1
 fixed: every proof carries a **main lane** (inputs 0 and 1, outputs 0 and 1, one private `asset_id`) and a
-**native-coin fee lane** (input 2, output 2, asset `fee_asset`) that pays the relayer fee and any refund
-(ADR-0022 D8). Unused slots hold zero-value dummy notes, so a deposit, a self-submitted send and a relayed token
+**native-coin fee lane** (input 2, output 2, asset `fee_asset`) that pays the relayer fee, any refund and the 0.10%
+MOOR fee on them (ADR-0022 D8, team ruling F1 of 2026-12-10). Unused slots hold zero-value dummy notes, so a deposit, a self-submitted send and a relayed token
 withdrawal all produce the same proof shape and public-input layout.
 
 What the circuit proves, following `p1-design-proposal.md` T2 to T4:
@@ -97,11 +105,13 @@ What the circuit proves, following `p1-design-proposal.md` T2 to T4:
   note's; the three nullifiers pairwise distinct.
 - **Each output note.** `rho_j = H(MOOR/v1/rho; nf_0, nf_1, nf_fee, j)`, `cm_j` from the output's value, owner and
   `rcm`, exposed as a public input.
-- **Values.** Every note value, the relayer fee and the refund are range-checked to 128 bits (ADR-0022 D5). The
+- **Values.** Every note value, the relayer fee, the refund and the fee-lane MOOR fee are range-checked to 128 bits
+  (ADR-0022 D5). The
   public amount is `+amount` or `r - amount`; a sign bit and a 128-bit magnitude allow nothing else.
 - **Balance.** Main lane: `in_0 + in_1 + public_amount = out_0 + out_1`, and
-  `public_amount * (public_asset - asset_id) == 0`. Fee lane: `in_fee = out_fee + relayer_fee + refund`. Every
-  term is below 2^130 and r > 2^254, so neither equation can wrap.
+  `public_amount * (public_asset - asset_id) == 0`. Fee lane:
+  `in_fee = out_fee + relayer_fee + refund + fee_lane_moor_fee`. Every term is below 2^130 and r > 2^254, so
+  neither equation can wrap.
 - **ExtData.** `ext_data_hash = keccak256(abi.encode(ExtData)) mod r` (`src/ext-data.ts`) enters as a public
   input with a dummy square, so a submitter cannot swap the recipient, fees, refund, deadline, token or ciphertext
   hashes.
@@ -116,30 +126,49 @@ reaches the circuit and is rejected there.
 
 ### Public inputs, in proof order
 
-|   # | Signal          | Value                                                                          |
-| --: | --------------- | ------------------------------------------------------------------------------ |
-|   1 | `root`          | a root from the on-chain root mapping                                          |
-|   2 | `nullifier[0]`  | nullifier of main input 0                                                      |
-|   3 | `nullifier[1]`  | nullifier of main input 1                                                      |
-|   4 | `nullifier[2]`  | nullifier of the fee-lane input                                                |
-|   5 | `commitment[0]` | commitment of main output 0                                                    |
-|   6 | `commitment[1]` | commitment of main output 1                                                    |
-|   7 | `commitment[2]` | commitment of the fee-lane output                                              |
-|   8 | `publicAmount`  | main lane, from ExtData: `extAmount - moorFee`, field-encoded (`r - x` for -x) |
-|   9 | `publicAsset`   | asset the public amount moves; free when the public amount is 0                |
-|  10 | `relayerFee`    | native coin, from ExtData                                                      |
-|  11 | `refund`        | native coin, from ExtData                                                      |
-|  12 | `feeAsset`      | the chain's native-coin `asset_id`, from immutable contract config             |
-|  13 | `extDataHash`   | `keccak256(abi.encode(ExtData)) mod r`                                         |
-|  14 | `domain`        | `D`, from immutable contract config                                            |
+|   # | Signal           | Value                                                                          |
+| --: | ---------------- | ------------------------------------------------------------------------------ |
+|   1 | `root`           | a root from the on-chain root mapping                                          |
+|   2 | `nullifier[0]`   | nullifier of main input 0                                                      |
+|   3 | `nullifier[1]`   | nullifier of main input 1                                                      |
+|   4 | `nullifier[2]`   | nullifier of the fee-lane input                                                |
+|   5 | `commitment[0]`  | commitment of main output 0                                                    |
+|   6 | `commitment[1]`  | commitment of main output 1                                                    |
+|   7 | `commitment[2]`  | commitment of the fee-lane output                                              |
+|   8 | `publicAmount`   | main lane, from ExtData: `extAmount - moorFee`, field-encoded (`r - x` for -x) |
+|   9 | `publicAsset`    | asset the public amount moves; free when the public amount is 0                |
+|  10 | `relayerFee`     | native coin, from ExtData                                                      |
+|  11 | `refund`         | native coin, from ExtData                                                      |
+|  12 | `feeLaneMoorFee` | native coin, from ExtData, checked by the contract against the fee rule below  |
+|  13 | `feeAsset`       | the chain's native-coin `asset_id`, from immutable contract config             |
+|  14 | `extDataHash`    | `keccak256(abi.encode(ExtData)) mod r`                                         |
+|  15 | `domain`         | `D`, from immutable contract config                                            |
 
-The proposal's 9 inputs (T4) plus the fee lane's nullifier and commitment, the relayer fee, the refund and the
-native asset. `PUBLIC_INPUTS` in `src/joinsplit.ts` holds this order and a test checks it against the witness.
+The proposal's 9 inputs (T4) plus the fee lane's nullifier and commitment, the relayer fee, the refund, the fee
+lane's MOOR fee and the native asset. `PUBLIC_INPUTS` in `src/joinsplit.ts` holds this order and a test checks it
+against the witness.
 
-ExtData, in Solidity struct order (every field static, so `abi.encode` is 11 words of 32 bytes): `address
+ExtData, in Solidity struct order (every field static, so `abi.encode` is 12 words of 32 bytes): `address
 recipient`, `address relayer` (zero: ANY), `int256 extAmount`, `uint256 relayerFee`, `uint256 refund`,
-`uint256 moorFee`, `uint256 deadline`, `address token`, `bytes32[3] ciphertextHashes` (main outputs, then the fee
-output).
+`uint256 moorFee`, `uint256 feeLaneMoorFee`, `uint256 deadline`, `address token`, `bytes32[3] ciphertextHashes`
+(main outputs, then the fee output).
+
+### MOOR fees
+
+Every coin that leaves the pool to a 0x address pays 0.10% of the amount entered E, the fee included (ADR-0019
+R1), rounded to the nearest base unit with an exact half rounded up: `fee = (E * 10 + 5,000) / 10,000` (ADR-0025).
+Since E contains the fee, a valid fee f satisfies `f = fee(paid out + f)`; `moorFeeOnTop` in `src/ext-data.ts`
+gives the smallest such f, and for a few amounts f + 1 is consistent too (the proof binds the one chosen). There
+are two fees, never on the same coins:
+
+| Fee              | Paid from                              | E                                                                                        |
+| ---------------- | -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `moorFee`        | main lane, its asset, withdrawals only | `abs(extAmount) + moorFee`, plus `relayerFee + refund` when the main lane is native coin |
+| `feeLaneMoorFee` | fee lane, native coin                  | `relayerFee + refund + feeLaneMoorFee`; 0 on a native-coin withdrawal (counted above)    |
+
+`feeLaneMoorFeeFor` in `src/ext-data.ts` applies the second row. So a relayed Private Send to a MOOR address pays
+nothing on the token it sends (no token leaves the pool) and 0.10% on the native coin that leaves as the relayer
+fee. A self-submitted send with no relayer fee pays nothing. Deposits pay nothing on the main lane.
 
 `token` is the vault the public amount moves. It must be zero when the public amount is 0 (a send inside the
 pool), so a relayed send never names its asset in calldata (ADR-0022 D8, ADR-0023 R1); when the public amount is
@@ -154,21 +183,21 @@ non-zero, zero means the native coin.
 | `Poseidon2Sponge(n, tag)` | 240 x ceil(n / 2) | 240 for n = 1, 2; 480 for n = 3, 4; 720 for n = 5, 6                                |
 | `MerkleInclusion(32)`     |             7,744 | 32 x (240 hash + 1 boolean + 1 swap); 1 public input, 65 private inputs             |
 | `SpendAuthKey()`          |             1,002 | 252 bit checks + 84 windows x 3 (lookup) + 83 x 6 (complete addition)               |
-| `JoinSplit(32)`           |        **33,802** | 14 public inputs, 217 private inputs; breakdown below                               |
+| `JoinSplit(32)`           |        **33,930** | 15 public inputs, 217 private inputs; breakdown below                               |
 
 `JoinSplit(32)` breakdown:
 
-| Part                                                                                                                      |     Count | Constraints |
-| ------------------------------------------------------------------------------------------------------------------------- | --------: | ----------: |
-| `A = [ask]B`                                                                                                              |         1 |       1,002 |
-| `ok = H(A.u, A.v, nk)`                                                                                                    |         1 |         480 |
-| Input: range 128 + `owner_d` 240 + `cm` 720 + path 7,744 + root gate 1 + dummy flag 2 + `nf` 480                          | 3 x 9,315 |      27,945 |
-| Output: range 128 + `rho` 480 + `cm` 720                                                                                  | 3 x 1,328 |       3,984 |
-| Nullifiers distinct 3, public amount sign and magnitude 130, asset binding 1, fee and refund ranges 256, ExtData square 1 |           |         391 |
-| **Total**                                                                                                                 |           |  **33,802** |
+| Part                                                                                                                                                 |     Count | Constraints |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------: | ----------: |
+| `A = [ask]B`                                                                                                                                         |         1 |       1,002 |
+| `ok = H(A.u, A.v, nk)`                                                                                                                               |         1 |         480 |
+| Input: range 128 + `owner_d` 240 + `cm` 720 + path 7,744 + root gate 1 + dummy flag 2 + `nf` 480                                                     | 3 x 9,315 |      27,945 |
+| Output: range 128 + `rho` 480 + `cm` 720                                                                                                             | 3 x 1,328 |       3,984 |
+| Nullifiers distinct 3, public amount sign and magnitude 130, asset binding 1, relayer fee, refund and fee-lane MOOR fee ranges 384, ExtData square 1 |           |         519 |
+| **Total**                                                                                                                                            |           |  **33,930** |
 
 Against the estimates: the proposal put the one-lane join-split near 21,000 and ADR-0023 R1 put two lanes at about
-1.5 times that (about 31,500). The measured 33,802 is 1.6 times 21,000 and **above 2^15 (32,768)**, so proving
+1.5 times that (about 31,500). The measured 33,930 is 1.6 times 21,000 and **above 2^15 (32,768)**, so proving
 keys need a phase-1 file of at least 2^16. Three Merkle paths alone are 23,232. One spending key per proof
 (instead of one per input, as the proposal's per-input wording would give) already saves 2 x 1,482 = 2,964.
 
@@ -214,14 +243,13 @@ a different answer:
    that are appended to the tree like any other.
 4. **The fee lane's asset is a public input** (`feeAsset`) supplied by the contract, not a circuit constant, so
    one circuit serves every chain. Its value is `asset_id` of token "address zero" on that chain.
-5. **Relayer fee and refund are two public inputs**, each range-checked to 128 bits in the circuit. One input
-   holding their sum would save one public input (about 9k gas) and 128 constraints.
+5. **Relayer fee, refund and fee-lane MOOR fee are three public inputs**, each range-checked to 128 bits in the
+   circuit. One input holding their sum would save two public inputs (about 9k gas each) and 256 constraints; the
+   contract would then pass the sum, since every part is already bound through `extDataHash`.
 6. **Public amount encoding.** A private sign bit plus a 128-bit magnitude, so the public amount is `+x` or
-   `r - x` with `x < 2^128`; the contract computes it as `extAmount - moorFee`. The 0.10% is taken on the amount
-   entered E: for a token main lane `E = |extAmount| + moorFee`, with the relayer fee and refund as separate
-   native-coin amounts; for a native-coin main lane `E = |extAmount| + moorFee + relayerFee + refund` (ADR-0018
-   R13, ADR-0019 R1), since the fee lane carries the relayer fee and refund out of the same coin. The contract must
-   apply this; rounding remains a contract item.
+   `r - x` with `x < 2^128`; the contract computes it as `extAmount - moorFee`. The MOOR fees and their E are in
+   "MOOR fees" above; the fee lane's fee is its own public input rather than part of the public amount, so the
+   main lane's balance equation is unchanged.
 7. **rho of the three outputs** is `H(MOOR/v1/rho; nf_0, nf_1, nf_fee, j)`, the proposal's form with the fee
    lane's nullifier added (same cost: 4 inputs, 2 permutations).
 8. **ExtData layout** as listed above; `refund_token` is dropped because D8 recovers the refund in native coin, and
@@ -229,9 +257,9 @@ a different answer:
 9. **rcm derivation:** `BLAKE2b-512(personal "MOOR_v1_ExpandSd", rseed || 0x05 || rho as 32 bytes LE) mod r`,
    a PRF^expand construction with MOOR's personalisation; the 11-byte diversifier enters `owner_d` as a little-endian
    integer.
-10. **Size above 2^15.** 33,802 constraints need a 2^16 phase-1 file. Fitting 2^15 would mean cutting about 1,050,
-    for example a 1-permutation `rho` (720) and dropping the in-circuit fee and refund ranges in favour of contract
-    checks (256), each a design change.
+10. **Size above 2^15.** 33,930 constraints need a 2^16 phase-1 file. Fitting 2^15 would mean cutting about 1,170,
+    for example a 1-permutation `rho` (720) and dropping the in-circuit relayer fee, refund and fee-lane MOOR fee
+    ranges in favour of contract checks (384), each a design change.
 11. **Key root labels (ADR-0012 D5).** `sk = BLAKE2b-256("MOOR_v1_Acct____", m || chain_family || chain_id ||
 account (4 B LE))` and `ask`, `nk` from `PRF("MOOR/v1/kdf/ask" | "MOOR/v1/kdf/nk", sk)` follow
     `key-hierarchy.md` 3.1, but the proposal marks the D5 message text and labels as unreviewed. The signature
