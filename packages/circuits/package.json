@@ -1,0 +1,31 @@
+{
+  "name": "@moor/circuits",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Circom circuits (Groth16, BLS12-381) and the TypeScript reference for MOOR's Poseidon2 hash and Merkle tree.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsx scripts/build.ts",
+    "generate-constants": "tsx scripts/generate-constants.ts",
+    "extract-poseidon2-reference": "tsx scripts/extract-poseidon2-reference.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@moor/config": "workspace:*",
+    "@types/node": "^24.0.0",
+    "circom2": "0.2.23",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.2",
+    "snarkjs": "0.7.6",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

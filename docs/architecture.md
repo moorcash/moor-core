@@ -22,6 +22,7 @@ the design is approved.
 | `packages/config` | TypeScript and ESLint presets | nothing internal |
 | `packages/shared` | Domain types, zod schemas, fee schedule, mock policy | nothing internal |
 | `packages/crypto` | Cryptography interfaces, suite registry, `MOCK_NOT_PRIVATE` suite | `shared` |
+| `packages/circuits` | Circom circuits (Poseidon2, Merkle membership) and their TypeScript reference; keys are test-only | nothing internal |
 | `packages/wallet` | Wallet adapters (EIP-1193, mock) and client-only key management interfaces | `shared` |
 | `packages/sdk` | Typed, validated client for the API | `shared` |
 | `packages/contracts` | Foundry project: prototype contracts, tests, local-only deploy script | nothing internal |
@@ -51,7 +52,8 @@ cannot drift apart.
 `packages/crypto` defines interfaces only: hash, note codec, commitment, owner derivation, nullifier, spend
 authorization, prover, verifier and a read-only shielded pool view. No curve, hash instance, note format, owner
 construction or circuit is chosen in this repository; those decisions are open (ADR-0005, ADR-0009, ADR-0010,
-ADR-0011).
+ADR-0011). The exception is `packages/circuits`, which implements the hash instance and tree that ADR-0022 accepted
+(Poseidon2 on BLS12-381, one depth-32 tree per chain) but is not wired into a crypto suite yet.
 
 - A `CryptoSuite` bundles one implementation of every primitive under a `crypto_version`, and lists the circuit ids
   it supports.
