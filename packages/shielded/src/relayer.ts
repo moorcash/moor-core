@@ -44,11 +44,72 @@ export function rankRelayers(
     .sort((a, b) => (a.fee === b.fee ? 0 : a.fee < b.fee ? -1 : 1));
 }
 
+/** A uniform integer in [0, size). */
+export type RandomIndex = (size: number) => number;
+
+/** `RandomIndex` from crypto.getRandomValues, with rejection sampling so that every index is equally likely. */
+export const secureRandomIndex: RandomIndex = (size) => {
+  if (!Number.isSafeInteger(size) || size < 1 || size > 2 ** 32) {
+    throw new RangeError(`cannot draw an index below ${size}`);
+  }
+  const limit = 2 ** 32 - (2 ** 32 % size);
+  const word = new Uint32Array(1);
+  for (;;) {
+    globalThis.crypto.getRandomValues(word);
+    if (word[0]! < limit) return word[0]! % size;
+  }
+};
+
+/**
+ * The highest fee in the price band: `floor(cheapest * 12 / 10)`. Fees are whole wei, so `fee <= bandCeiling(c)` is
+ * exactly `10 * fee <= 12 * c`: at most 1.2 times the cheapest quote, the bound included (ADR-0028).
+ */
+export function bandCeiling(cheapest: bigint): bigint {
+  return (cheapest * 12n) / 10n;
+}
+
+/**
+ * The order in which to try relayers (ADR-0028): first a uniformly random one among those quoting at most 1.2 times
+ * the cheapest fee, then the rest of that band in random order, then those above it from the lowest fee up (equal fees
+ * keep the input order). A fresh draw per transaction, so no wallet is pinned to one relayer; this reduces how many
+ * transactions any one relayer sees (not measured).
+ */
+export function orderRelayers(
+  ranked: readonly RankedRelayer[],
+  randomIndex: RandomIndex = secureRandomIndex,
+): RankedRelayer[] {
+  if (ranked.length === 0) return [];
+  const sorted = [...ranked].sort((a, b) => (a.fee === b.fee ? 0 : a.fee < b.fee ? -1 : 1));
+  const ceiling = bandCeiling(sorted[0]!.fee);
+  const band = sorted.filter((r) => r.fee <= ceiling);
+  const rest = sorted.filter((r) => r.fee > ceiling);
+  // Fisher-Yates: each position is drawn uniformly from what is left.
+  for (let i = 0; i < band.length - 1; i++) {
+    const remaining = band.length - i;
+    const pick = randomIndex(remaining);
+    if (!Number.isInteger(pick) || pick < 0 || pick >= remaining) {
+      throw new RangeError(`randomIndex(${remaining}) returned ${pick}`);
+    }
+    const j = i + pick;
+    [band[i], band[j]] = [band[j]!, band[i]!];
+  }
+  return [...band, ...rest];
+}
+
+/** What the app shows the user before a failover relayer may charge more than the fee they accepted. */
+export interface FeeIncrease {
+  /** The fee the user accepted: the first relayer's fee, or the last increase they confirmed. */
+  previousFee: bigint;
+  newFee: bigint;
+  relayer: RelayerListing;
+}
+
 export type RelayStatus = 'pending' | 'submitted' | 'confirmed' | 'failed';
 
 /**
  * Error codes of the relayer API (docs/api.md in moor-relayer), plus the client's own: `timeout`, `network`,
- * `unknown` and `unknown_outcome` (the notes were spent by a version whose relayer never answered).
+ * `unknown`, `unknown_outcome` (the notes were spent by a version whose relayer never answered) and
+ * `fee_increase_declined` (the next relayer charges more than the user accepted and they did not confirm it).
  */
 export type RelayErrorCode =
   | 'bad_request'
@@ -74,7 +135,8 @@ export type RelayErrorCode =
   | 'timeout'
   | 'network'
   | 'unknown'
-  | 'unknown_outcome';
+  | 'unknown_outcome'
+  | 'fee_increase_declined';
 
 export class RelayError extends Error {
   override name = 'RelayError';
@@ -122,8 +184,16 @@ export interface RelayClientOptions {
   pollIntervalMs?: number;
   /** Per status request; default 5 s. */
   requestTimeoutMs?: number;
-  /** Relayers to try at most, cheapest first; default all of them. */
+  /** Relayers to try at most, in the order of `orderRelayers`; default all of them. */
   maxAttempts?: number;
+  /**
+   * Asked before failing over to a relayer whose fee is above the fee the user accepted (the first relayer's fee, or
+   * the last increase confirmed here). Resolve true to go on at the new fee. Without it, or when it resolves false,
+   * the client stops with `fee_increase_declined`. An equal or lower fee never asks.
+   */
+  confirmFeeIncrease?: (increase: FeeIncrease) => Promise<boolean>;
+  /** Source of randomness for picking relayers; default `secureRandomIndex`. Tests inject a fixed one. */
+  randomIndex?: RandomIndex;
   onProgress?: (event: RelayProgress) => void;
   fetch?: typeof fetch;
 }
@@ -151,7 +221,9 @@ interface Attempt {
 }
 
 /**
- * Sends a private send or withdrawal through one relayer at a time, cheapest first. A relayer that does not accept the
+ * Sends a private send or withdrawal through one relayer at a time, picked at random within the price band and then
+ * from the lowest fee up (`orderRelayers`). A failover relayer that charges more than the fee the user accepted is used
+ * only after `confirmFeeIncrease` says yes. A relayer that does not accept the
  * transaction within `ackTimeoutMs`, answers with any error, or does not get it on chain within `confirmTimeoutMs`,
  * is dropped for the next one: a relayer cannot end the attempt, only the client's own checks can. Success is read
  * from the pool (the nullifiers are spent), never from a relayer's status.
@@ -168,18 +240,24 @@ export class RelayClient {
     this.fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
 
-  /** The relayers this client would try, in order. */
+  /** The relayers this client would try, in order. Each call is a new random draw within the price band. */
   candidates(): RankedRelayer[] {
-    const ranked = rankRelayers(
-      this.options.relayers,
-      this.options.chainId,
-      this.options.maxRelayerFee,
+    const ordered = orderRelayers(
+      rankRelayers(this.options.relayers, this.options.chainId, this.options.maxRelayerFee),
+      this.options.randomIndex,
     );
-    return ranked.slice(0, this.options.maxAttempts ?? ranked.length);
+    return ordered.slice(0, this.options.maxAttempts ?? ordered.length);
   }
 
-  async submit(request: RelayRequest): Promise<RelayResult> {
-    const candidates = this.candidates();
+  /**
+   * `order` is a draw from `candidates()`, for an app that shows the first relayer's fee before the user accepts it;
+   * by default the client draws one itself. The first relayer's fee is the accepted fee either way.
+   */
+  async submit(
+    request: RelayRequest,
+    order: readonly RankedRelayer[] = this.candidates(),
+  ): Promise<RelayResult> {
+    const candidates = order;
     if (candidates.length === 0) {
       throw new RelayError(
         'unsupported_chain',
@@ -191,8 +269,28 @@ export class RelayClient {
     let last: RelayError | undefined;
     // Once a relayer may hold the transaction its notes stay reserved: it could still land.
     let maybeSent = false;
+    let acceptedFee = candidates[0]!.fee;
     for (const [index, { relayer, fee }] of candidates.entries()) {
       const attempt = index + 1;
+      if (fee > acceptedFee) {
+        const confirmed = await this.confirmIncrease({
+          previousFee: acceptedFee,
+          newFee: fee,
+          relayer,
+        });
+        if (!confirmed) {
+          if (maybeSent) {
+            const landed = await this.landed(attempts);
+            if (landed) return landed;
+          }
+          if (tx && !maybeSent) request.release?.(tx);
+          throw new RelayError(
+            'fee_increase_declined',
+            `the next relayer charges ${fee}, more than the accepted ${acceptedFee}`,
+          );
+        }
+        acceptedFee = fee;
+      }
       if (tx === undefined || tx.fees.relayerFee !== fee) {
         this.emit({ type: 'preparing', relayer, fee, attempt });
         // Freed so that proving again can pick the same notes; checkSameNotes makes sure it did.
@@ -236,6 +334,17 @@ export class RelayClient {
 
   private emit(event: RelayProgress): void {
     this.options.onProgress?.(event);
+  }
+
+  /** A callback that throws counts as a no: the client then stops the same way. */
+  private async confirmIncrease(increase: FeeIncrease): Promise<boolean> {
+    const ask = this.options.confirmFeeIncrease;
+    if (!ask) return false;
+    try {
+      return (await ask(increase)) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** True when this exact version landed. Its dummy inputs have nullifiers no other version shares. */

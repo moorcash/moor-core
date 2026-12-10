@@ -11,12 +11,17 @@ import {
   NATIVE_FEE_KEY,
   RelayClient,
   RelayError,
+  bandCeiling,
   endpoint,
+  orderRelayers,
   rankRelayers,
   relayBody,
+  secureRandomIndex,
 } from '../src/index';
 import type {
+  FeeIncrease,
   PoolReader,
+  RankedRelayer,
   PreparedTransaction,
   RelayClientOptions,
   RelayProgress,
@@ -184,9 +189,25 @@ function client(
     pollIntervalMs: 10,
     confirmTimeoutMs: 2_000,
     onProgress: (e) => events.push(e),
+    // Unless a test says otherwise: cheapest first within the band, and every fee increase confirmed.
+    randomIndex: () => 0,
+    confirmFeeIncrease: () => Promise.resolve(true),
     ...options,
   });
 }
+
+/** A RandomIndex that returns the given picks in turn. */
+function scripted(picks: number[]) {
+  return () => {
+    const pick = picks.shift();
+    if (pick === undefined) throw new Error('no pick left');
+    return pick;
+  };
+}
+
+/** A relayer whose POST always fails with a 503, so the client fails over without the notes being exposed. */
+const down: Handler = (_req, _body, res) =>
+  json(res, 503, { error: { code: 'unavailable', message: 'down' } });
 
 /** `versions` gives each successive prepare() its nullifiers; the last one repeats. */
 function request(versions: (readonly [bigint, bigint, bigint])[] = [[1n, 2n, 3n]]) {
@@ -237,6 +258,90 @@ describe('rankRelayers', () => {
   });
 });
 
+describe('orderRelayers', () => {
+  const ranked = (...fees: bigint[]): RankedRelayer[] =>
+    fees.map((fee, i) => ({
+      relayer: {
+        address: getAddress(`0x${(i + 1).toString(16).padStart(40, '0')}`),
+        url: 'https://relay.example',
+        feeByChain: {},
+      },
+      fee,
+    }));
+  const fees = (order: RankedRelayer[]) => order.map((r) => r.fee);
+
+  it('puts the 1.2x bound inside the band: floor(cheapest * 12 / 10), inclusive', () => {
+    expect(bandCeiling(100n)).toBe(120n);
+    expect(bandCeiling(7n)).toBe(8n);
+    expect(bandCeiling(0n)).toBe(0n);
+    expect(fees(orderRelayers(ranked(121n, 120n, 100n), () => 0))).toEqual([100n, 120n, 121n]);
+    // 9 is above 1.2 * 7 = 8.4, so it stays out of the band even though 9 < 7 * 1.3.
+    const draw = orderRelayers(ranked(9n, 7n, 8n), () => 1);
+    expect(fees(draw)).toEqual([8n, 7n, 9n]);
+    expect(fees(orderRelayers(ranked(1n, 0n, 0n), () => 1))).toEqual([0n, 0n, 1n]);
+  });
+
+  it('shuffles the band, then tries the rest from the lowest fee up', () => {
+    const input = ranked(130n, 120n, 110n, 125n, 100n, 121n);
+    // Sorted band [100, 110, 120]: pick 2 of 3 swaps 100 and 120, then pick 1 of 2 swaps 110 and 100.
+    expect(fees(orderRelayers(input, scripted([2, 1])))).toEqual([
+      120n,
+      100n,
+      110n,
+      121n,
+      125n,
+      130n,
+    ]);
+    expect(fees(orderRelayers(input, scripted([0, 1])))).toEqual([
+      100n,
+      120n,
+      110n,
+      121n,
+      125n,
+      130n,
+    ]);
+    const tied = ranked(150n, 100n, 150n);
+    expect(orderRelayers(tied, () => 0).map((r) => r.relayer)).toEqual([
+      tied[1]!.relayer,
+      tied[0]!.relayer,
+      tied[2]!.relayer,
+    ]);
+  });
+
+  it('picks every band member first over many draws, and never one outside the band', () => {
+    const input = ranked(200n, 120n, 100n, 121n, 119n, 110n);
+    const firsts = new Map<bigint, number>();
+    for (let i = 0; i < 4_000; i++) {
+      const order = orderRelayers(input);
+      expect(fees(order.slice(0, 4)).sort()).toEqual([100n, 110n, 119n, 120n].sort());
+      expect(fees(order.slice(4))).toEqual([121n, 200n]);
+      firsts.set(order[0]!.fee, (firsts.get(order[0]!.fee) ?? 0) + 1);
+    }
+    expect([...firsts.keys()].sort()).toEqual([100n, 110n, 119n, 120n].sort());
+    // Uniform means about 1000 each; 700 is far outside chance for a fair draw.
+    for (const count of firsts.values()) expect(count).toBeGreaterThan(700);
+  });
+
+  it('refuses a random index out of range', () => {
+    expect(() => orderRelayers(ranked(100n, 110n), () => 2)).toThrow(RangeError);
+    expect(() => orderRelayers(ranked(100n, 110n), () => 0.5)).toThrow(RangeError);
+  });
+});
+
+describe('secureRandomIndex', () => {
+  it('draws whole numbers below the size', () => {
+    expect(secureRandomIndex(1)).toBe(0);
+    const seen = new Set<number>();
+    for (let i = 0; i < 500; i++) {
+      const n = secureRandomIndex(5);
+      expect(Number.isInteger(n) && n >= 0 && n < 5).toBe(true);
+      seen.add(n);
+    }
+    expect(seen.size).toBe(5);
+    expect(() => secureRandomIndex(0)).toThrow(RangeError);
+  });
+});
+
 describe('endpoint', () => {
   it('appends the API path to the registered URL and refuses credentials', () => {
     expect(endpoint('https://r.example/moor/?x=1#y', '/v1/relay')).toBe(
@@ -272,7 +377,7 @@ describe('relayBody', () => {
 });
 
 describe('RelayClient', () => {
-  it('sends to the cheapest relayer only and polls until confirmed', async () => {
+  it('sends to the only relayer in the band and polls until confirmed', async () => {
     const cheap = await relayer(10n, accepting(['pending', 'submitted']));
     const dear = await relayer(20n, accepting());
     const events: RelayProgress[] = [];
@@ -442,6 +547,124 @@ describe('RelayClient', () => {
     expect(a.posts).toHaveLength(1);
     expect(b.posts).toHaveLength(1);
     expect(req.released).toEqual([10n]);
+  });
+
+  it('draws the first relayer at random within the band', async () => {
+    const cheap = await relayer(100n, accepting());
+    const inBand = await relayer(120n, accepting());
+    const req = request();
+    // Sorted band is [100, 120]; pick 1 puts 120 first.
+    const result = await client([cheap, inBand], [], 2_000, {
+      randomIndex: scripted([1]),
+    }).submit(req);
+    expect(result.relayer).toBe(inBand.listing);
+    expect(req.prepares).toEqual([120n]);
+    expect(cheap.posts).toHaveLength(0);
+  });
+
+  it('follows a draw the app made earlier, so the fee it showed is the fee proved', async () => {
+    const cheap = await relayer(100n, accepting());
+    const inBand = await relayer(110n, accepting());
+    const relay = client([cheap, inBand], [], 2_000, { randomIndex: scripted([1]) });
+    const order = relay.candidates();
+    expect(order.map((r) => r.fee)).toEqual([110n, 100n]);
+    const req = request();
+    const result = await relay.submit(req, order);
+    expect(result.relayer).toBe(inBand.listing);
+    expect(req.prepares).toEqual([110n]);
+  });
+
+  it('asks before a higher fee only, and fails over silently to an equal or lower one', async () => {
+    const a = await relayer(120n, down);
+    const b = await relayer(110n, down);
+    const c = await relayer(100n, down);
+    const d = await relayer(150n, accepting());
+    const asked: FeeIncrease[] = [];
+    const req = request();
+    // Band [100, 110, 120] drawn as [120, 110, 100]; 150 is outside it.
+    const result = await client([a, b, c, d], [], 2_000, {
+      randomIndex: scripted([2, 0]),
+      confirmFeeIncrease: (increase) => {
+        asked.push(increase);
+        return Promise.resolve(true);
+      },
+    }).submit(req);
+    expect(result.relayer).toBe(d.listing);
+    expect(asked).toEqual([{ previousFee: 120n, newFee: 150n, relayer: d.listing }]);
+    expect(req.prepares).toEqual([120n, 110n, 100n, 150n]);
+  });
+
+  it('measures each increase against the last fee the user confirmed', async () => {
+    const a = await relayer(100n, down);
+    const b = await relayer(120n, down);
+    const c = await relayer(110n, down);
+    const d = await relayer(130n, accepting());
+    const asked: [bigint, bigint][] = [];
+    // Band drawn as [100, 120, 110], then 130.
+    const result = await client([a, b, c, d], [], 2_000, {
+      randomIndex: scripted([0, 1]),
+      confirmFeeIncrease: ({ previousFee, newFee }) => {
+        asked.push([previousFee, newFee]);
+        return Promise.resolve(true);
+      },
+    }).submit(request());
+    expect(result.relayer).toBe(d.listing);
+    expect(asked).toEqual([
+      [100n, 120n],
+      [120n, 130n],
+    ]);
+  });
+
+  it('stops with fee_increase_declined and frees the notes when the user says no', async () => {
+    const cheap = await relayer(100n, down);
+    const dear = await relayer(150n, accepting());
+    const req = request();
+    const asked: FeeIncrease[] = [];
+    await expect(
+      client([cheap, dear], [], 2_000, {
+        confirmFeeIncrease: (increase) => {
+          asked.push(increase);
+          return Promise.resolve(false);
+        },
+      }).submit(req),
+    ).rejects.toMatchObject({ code: 'fee_increase_declined' });
+    expect(asked).toHaveLength(1);
+    expect(dear.posts).toHaveLength(0);
+    expect(req.prepares).toEqual([100n]);
+    expect(req.released).toEqual([100n]);
+  });
+
+  it('treats a missing or failing confirmation as a no', async () => {
+    const cheap = await relayer(100n, down);
+    const dear = await relayer(150n, accepting());
+    const withoutCallback = new RelayClient({
+      relayers: [cheap.listing, dear.listing],
+      chainId: CHAIN,
+      pool,
+      allowHttp: true,
+    });
+    await expect(withoutCallback.submit(request())).rejects.toMatchObject({
+      code: 'fee_increase_declined',
+    });
+    await expect(
+      client([cheap, dear], [], 2_000, {
+        confirmFeeIncrease: () => Promise.reject(new Error('closed')),
+      }).submit(request()),
+    ).rejects.toMatchObject({ code: 'fee_increase_declined' });
+    expect(dear.posts).toHaveLength(0);
+  });
+
+  it('keeps the notes reserved on a no while a silent relayer may still submit them', async () => {
+    const silent = await relayer(5n, () => undefined);
+    const dear = await relayer(12n, accepting());
+    const req = request();
+    await expect(
+      client([silent, dear], [], 200, {
+        confirmFeeIncrease: () => Promise.resolve(false),
+      }).submit(req),
+    ).rejects.toMatchObject({ code: 'fee_increase_declined' });
+    expect(dear.posts).toHaveLength(0);
+    expect(req.released).toEqual([]);
   });
 
   it('refuses when no relayer quotes the native coin for the chain', async () => {

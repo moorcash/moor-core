@@ -17,7 +17,7 @@ Experimental. Nothing here has had the independent cryptographic review that mus
 | `JoinSplitVerifier_UNSAFE_TEST_KEYS` and any Pool deployed on it           | Test only: local Anvil and Base Sepolia. Must never hold value.                                                                                                            |
 | `test/vectors.ts` signer                                                   | A throwaway key (the keccak hash of a public label) for known-answer vectors.                                                                                              |
 | `MemoryStore`                                                              | Real interface, in-memory only. The IndexedDB adapter is not written yet.                                                                                                  |
-| Relayer submission                                                         | `RelayClient` (src/relayer.ts): one relayer at a time, cheapest first, failover. Tested against moor-relayer on a local chain only.                                        |
+| Relayer submission                                                         | `RelayClient` (src/relayer.ts): one relayer at a time, random within the 1.2x price band, failover. Tested against moor-relayer on a local chain only.                     |
 
 ## Files
 
@@ -34,7 +34,7 @@ Experimental. Nothing here has had the independent cryptographic review that mus
 | `src/tx.ts`         | `TransactionBuilder`: note selection, fees, fee lane, ExtData, ciphertexts, witness, proof, `Pool.transact` calldata                 |
 | `src/proof.ts`      | `Prover` interface, the snarkjs prover, EIP-2537 proof encoding                                                                      |
 | `src/submit.ts`     | Self-submission from the user's wallet (approval for token deposits, receipt check)                                                  |
-| `src/relayer.ts`    | `RelayClient`: picks the cheapest relayer quoting the native coin, proves with its fee, posts, polls, fails over                     |
+| `src/relayer.ts`    | `RelayClient`: picks a relayer at random in the price band, proves with its fee, posts, polls, fails over                            |
 
 It reuses `@moor/circuits` for every hash, key derivation, note commitment, nullifier, rho, ExtData and witness, and
 `@moor/contracts` for the Pool ABI, so the client computes exactly what the circuit and the contract check.
@@ -114,6 +114,7 @@ const relay = new RelayClient({
   pool: poolReader(publicClient, poolAddress), // the app's own RPC: dry run first, then Pool.isSpent checks
   maxRelayerFee, // Pool.maxRelayerFee(); relayers quoting more are skipped
   onProgress: (event) => console.log(event.type), // preparing, sending, submitted, confirmed, failover
+  confirmFeeIncrease: ({ previousFee, newFee, relayer }) => askUser(previousFee, newFee), // true to go on
 });
 const { txHash, relayer } = await relay.submit({
   prepare: (terms) =>
@@ -122,8 +123,22 @@ const { txHash, relayer } = await relay.submit({
 });
 ```
 
-It sends to one relayer at a time, cheapest first among those that quote the chain's native coin (the relayer fee is
-always native, ADR-0022 D8). Before the first relayer sees the transaction it runs it with `eth_call` on the app's
+It sends to one relayer at a time, among those that quote the chain's native coin (the relayer fee is always native,
+ADR-0022 D8). The order is drawn per transaction (ADR-0028, `orderRelayers`): the band is every relayer whose fee is at
+most `floor(cheapest * 12 / 10)` wei, which for whole-wei fees is exactly "at most 1.2 times the cheapest, 1.2 included";
+the first relayer is picked uniformly at random from the band with `crypto.getRandomValues` (`secureRandomIndex`;
+`randomIndex` replaces it in tests), failover goes through the rest of the band in random order, then through the
+relayers above the band from the lowest fee up. This reduces how many transactions any one relayer sees; the effect has not been measured.
+
+The fee of the first relayer tried is the accepted fee. An app that shows that fee before the user accepts it draws
+the order with `candidates()` and passes it to `submit(request, order)`, so the relayer it showed is the one tried
+first. A failover relayer that charges the same or less is used
+without asking. One that charges more is used only after `confirmFeeIncrease({ previousFee, newFee, relayer })`
+resolves true, and its fee becomes the accepted fee. When the callback resolves false, throws, or is not given,
+`submit` stops with `fee_increase_declined`; the notes are freed unless a relayer may still hold the transaction, and
+if an earlier version already landed that is returned instead.
+
+Before the first relayer sees the transaction it runs it with `eth_call` on the app's
 RPC; a revert there is final. After that, no relayer answer ends the attempt: it moves to the next relayer when the
 POST is not answered within `ackTimeoutMs` (8 s by default), on any error, when the job fails, or when the transaction
 does not show up on chain within `confirmTimeoutMs`. A relayer's `confirmed` counts only once `Pool.isSpent` shows the
@@ -201,7 +216,9 @@ pnpm --filter @moor/shielded test:e2e   # local Anvil + real proofs, about 40 s
 pnpm --filter @moor/shielded bench:browser [runs]   # browser proving benchmark (Playwright Chromium)
 ```
 
-Relayer client tests run against mock relayers on local HTTP servers: ranking, the POST body, polling, resend at the
+Relayer client tests run against mock relayers on local HTTP servers: ranking, the price band and its 1.2x bound,
+the random order (every band member drawn first over many draws, never one outside the band), failover order, the fee
+increase confirmation (asked only on an increase, against the last accepted fee, and a no), the POST body, polling, resend at the
 same fee, re-proving after a timeout at a different fee, failover after an on-chain failure, stopping on an error about
 the transaction, the earlier-job check, and that no two relayers are ever contacted at once. The relayed end-to-end
 test (deposit, relayed send, two failovers, fee and sender checks) lives in moor-relayer, since it runs that service.

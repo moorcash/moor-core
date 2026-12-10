@@ -41,13 +41,18 @@ export {
   RELAY_API_VERSION,
   RelayClient,
   RelayError,
+  bandCeiling,
   endpoint,
+  orderRelayers,
   poolReader,
   rankRelayers,
   relayBody,
+  secureRandomIndex,
 } from './relayer';
 export type {
+  FeeIncrease,
   PoolReader,
+  RandomIndex,
   RankedRelayer,
   RelayClientOptions,
   RelayErrorCode,
