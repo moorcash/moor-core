@@ -1,22 +1,29 @@
 import { IncrementalMerkleTree, nullifier as noteNullifier, outputRho } from '@moor/circuits';
 
-import { decryptNote } from './encryption';
+import { encodeAddress } from './address';
+import { decryptNote, decryptOutgoing } from './encryption';
+import { isOwnAddress } from './keys';
 import type { ViewingKeys } from './keys';
-import type { OwnedNote, ScanUpdate, ShieldedStore } from './store';
+import type { OwnedNote, ScanUpdate, SentPayment, ShieldedStore } from './store';
 
 /** Pool.transact emits, in this order: NullifierSpent x3 (main inputs, fee input), then NoteCommitted x3. */
 export const OUTPUTS_PER_TRANSACTION = 3;
 
+interface EventPosition {
+  blockNumber: bigint;
+  logIndex: number;
+  /** Seconds; nodes that return it in eth_getLogs (geth, reth, anvil) let sent payments carry their time. */
+  blockTimestamp?: bigint;
+}
+
 export type PoolEvent =
-  | { type: 'nullifier'; blockNumber: bigint; logIndex: number; nullifier: bigint }
-  | {
+  | (EventPosition & { type: 'nullifier'; nullifier: bigint })
+  | (EventPosition & {
       type: 'commitment';
-      blockNumber: bigint;
-      logIndex: number;
       leafIndex: number;
       commitment: bigint;
       ciphertext: Uint8Array;
-    };
+    });
 
 /** The scanner's view of the chain; `rpcEventSource` in rpc.ts reads it over JSON-RPC. */
 export interface PoolEventSource {
@@ -51,10 +58,16 @@ export interface SyncResult {
   toBlock: bigint;
   found: OwnedNote[];
   spent: OwnedNote[];
+  sent: SentPayment[];
 }
 
 export class ScanIntegrityError extends Error {
   override name = 'ScanIntegrityError';
+}
+
+/** The saved scan is not of this chain, e.g. a local node restarted with the pool redeployed at the same address. */
+export class StaleStoreError extends Error {
+  override name = 'StaleStoreError';
 }
 
 /**
@@ -67,9 +80,12 @@ export class Scanner {
   readonly tree = new IncrementalMerkleTree();
   private readonly owned: OwnedNote[] = [];
   private readonly byNullifier = new Map<bigint, OwnedNote>();
+  private readonly sentPayments: SentPayment[] = [];
   private nextBlock: bigint;
   /** Set once a page fails: the in-memory tree and notes may hold that page, the store does not. */
   private failed = false;
+  /** Whether a scan resumed from the store has been matched against the chain once. */
+  private storeChecked = false;
 
   private constructor(
     private readonly options: ScannerOptions,
@@ -83,6 +99,7 @@ export class Scanner {
     const scanner = new Scanner(options, state?.nextBlock ?? options.startBlock ?? 0n);
     for (const leaf of state?.leaves ?? []) scanner.tree.insert(leaf);
     for (const note of state?.notes ?? []) scanner.track({ ...note });
+    for (const payment of state?.sent ?? []) scanner.sentPayments.push({ ...payment });
     return scanner;
   }
 
@@ -101,11 +118,21 @@ export class Scanner {
     }
     const { source, store } = this.options;
     const pageSize = this.options.pageSize ?? 2_000n;
+    if (!this.storeChecked) {
+      await this.checkResumedScan();
+      this.storeChecked = true;
+    }
     const head =
       toBlock ??
       (await source.latestBlock()) - (this.options.confirmations ?? DEFAULT_CONFIRMATIONS);
     const last = head < this.nextBlock - 1n ? this.nextBlock - 1n : head;
-    const result: SyncResult = { fromBlock: this.nextBlock, toBlock: last, found: [], spent: [] };
+    const result: SyncResult = {
+      fromBlock: this.nextBlock,
+      toBlock: last,
+      found: [],
+      spent: [],
+      sent: [],
+    };
     while (this.nextBlock <= last) {
       const pageEnd = this.nextBlock + pageSize - 1n < last ? this.nextBlock + pageSize - 1n : last;
       const events = await source.events(this.nextBlock, pageEnd);
@@ -125,16 +152,44 @@ export class Scanner {
         this.failed = true;
         throw error;
       }
-      await store.apply(update);
+      // The mirror already holds this page; a store that refuses it (another tab saved first) leaves them apart.
+      await store.apply(update).catch((error: unknown) => {
+        this.failed = true;
+        throw error;
+      });
       result.found.push(...update.notes);
       result.spent.push(...update.spent.map((nf) => this.byNullifier.get(nf)!));
+      result.sent.push(...update.sent);
+      this.sentPayments.push(...update.sent);
       this.nextBlock = pageEnd + 1n;
     }
     return result;
   }
 
+  /**
+   * A saved scan past the chain's head, or a mirror root the pool never had, means the store belongs to another
+   * chain. Asks only the head and one root, the same for every wallet, so nothing here depends on what decrypted.
+   */
+  private async checkResumedScan(): Promise<void> {
+    const { source, startBlock = 0n } = this.options;
+    if (this.nextBlock <= startBlock) return;
+    const stale =
+      this.nextBlock - 1n > (await source.latestBlock()) ||
+      (this.tree.size > 0 && source.isKnownRoot && !(await source.isKnownRoot(this.tree.root)));
+    if (stale) {
+      throw new StaleStoreError(
+        'the saved scan does not match this chain; delete it and scan again',
+      );
+    }
+  }
+
   notes(options: { includeSpent?: boolean } = {}): OwnedNote[] {
     return this.owned.filter((n) => options.includeSpent || !n.spent);
+  }
+
+  /** Payments this account sent to other addresses, oldest first. */
+  sent(): SentPayment[] {
+    return this.sentPayments.map((p) => ({ ...p }));
   }
 
   /** Unspent value per asset id. */
@@ -161,6 +216,7 @@ export class Scanner {
     const leaves: bigint[] = [];
     const notes: OwnedNote[] = [];
     const spent: bigint[] = [];
+    const sent: SentPayment[] = [];
     let pending: bigint[] = [];
     let transactionNullifiers: bigint[] = [];
 
@@ -193,11 +249,14 @@ export class Scanner {
       leaves.push(event.commitment);
 
       const rho = outputRho(transactionNullifiers as [bigint, bigint, bigint], outputIndex);
-      const opened = decryptNote(event.ciphertext, this.options.keys, {
-        domain: this.options.domain,
-        rho,
-        commitment: event.commitment,
-      });
+      const context = { domain: this.options.domain, rho, commitment: event.commitment };
+      const payment = this.openSent(event.ciphertext, context, position, event.blockNumber);
+      if (payment) {
+        // Never a per-payment block lookup: which blocks a wallet asks about would tell the RPC which sends are its own.
+        if (event.blockTimestamp !== undefined) payment.time = event.blockTimestamp;
+        sent.push(payment);
+      }
+      const opened = decryptNote(event.ciphertext, this.options.keys, context);
       // Zero-value outputs are the change slots and dummies every proof carries; they cannot pay for anything.
       if (opened === undefined || opened.note.value === 0n) continue;
       const owned: OwnedNote = {
@@ -216,7 +275,33 @@ export class Scanner {
     if (pending.length !== 0) {
       throw new ScanIntegrityError('a page ended with nullifiers that no commitment followed');
     }
-    return { nextBlock, leaves, notes, spent };
+    return { nextBlock, leaves, notes, spent, sent };
+  }
+
+  /**
+   * An output this account encrypted to another address. Its own change and merges open too but go to its own
+   * addresses, and the zero-value slots carry nothing, so neither is a payment.
+   */
+  private openSent(
+    ciphertext: Uint8Array,
+    context: { domain: bigint; rho: bigint; commitment: bigint },
+    position: number,
+    blockNumber: bigint,
+  ): SentPayment | undefined {
+    const { keys } = this.options;
+    const out = decryptOutgoing(ciphertext, keys, context);
+    if (out === undefined || out.note.value === 0n || isOwnAddress(keys, out.recipient)) {
+      return undefined;
+    }
+    return {
+      position,
+      commitment: context.commitment,
+      recipient: encodeAddress(out.recipient),
+      value: out.note.value,
+      assetId: out.note.assetId,
+      memo: out.memo,
+      blockNumber,
+    };
   }
 
   private track(note: OwnedNote): void {

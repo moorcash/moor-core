@@ -20,7 +20,23 @@ declare module 'snarkjs' {
       wtnsCalcOptions?: unknown,
       proverOptions?: { singleThread?: boolean },
     ): Promise<{ proof: Groth16Proof; publicSignals: string[] }>;
+    /** Proves from a witness computed by wtns.calculate. */
+    prove(
+      zkey: FileSource,
+      witness: FileSource,
+      logger?: unknown,
+      options?: { singleThread?: boolean },
+    ): Promise<{ proof: Groth16Proof; publicSignals: string[] }>;
     verify(vkey: unknown, publicSignals: string[], proof: Groth16Proof): Promise<boolean>;
+  };
+
+  export const wtns: {
+    /** Fills `witness` (an empty { type: 'mem' } receives the bytes in `data`). */
+    calculate(
+      input: Record<string, unknown>,
+      wasm: FileSource,
+      witness: { type: 'mem'; data?: Uint8Array },
+    ): Promise<void>;
   };
 
   export const curves: {

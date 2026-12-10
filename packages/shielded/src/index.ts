@@ -34,8 +34,19 @@ export {
   verifyKeyRootSignatures,
 } from './keys';
 export type { PaymentAddress, ShieldedKeys, ViewingKeys } from './keys';
-export { encodeProof, releaseProver, snarkjsProver } from './proof';
-export type { Groth16Proof, ProofResult, Prover, ProvingArtifacts } from './proof';
+export { encodeProof, releaseProver, snarkjsProver, stringifyInput, workerProver } from './proof';
+export type {
+  ArtifactRef,
+  Groth16Proof,
+  ProofResult,
+  ProveStage,
+  Prover,
+  ProverRequest,
+  ProverResponse,
+  ProverWorker,
+  ProvingArtifacts,
+  WorkerProver,
+} from './proof';
 export {
   NATIVE_FEE_KEY,
   RELAY_API_VERSION,
@@ -68,14 +79,18 @@ export {
   OUTPUTS_PER_TRANSACTION,
   ScanIntegrityError,
   Scanner,
+  StaleStoreError,
 } from './scanner';
 export type { PoolEvent, PoolEventSource, ScannerOptions, SyncResult } from './scanner';
 export { MemoryStore } from './store';
-export type { OwnedNote, ScanState, ScanUpdate, ShieldedStore } from './store';
+export type { Holds, OwnedNote, ScanState, ScanUpdate, SentPayment, ShieldedStore } from './store';
+export { IndexedDbStore, STORE_SCHEMA_VERSION, StoreConflictError, StoreError } from './store-idb';
+export type { IndexedDbStoreOptions } from './store-idb';
 export { TransactionRevertedError, walletSubmitter } from './submit';
 export { InsufficientFundsError, TransactionBuilder, tokenAssetId } from './tx';
 export type {
   FeeLaneTerms,
+  SpendPlan,
   PoolContext,
   PreparedTransaction,
   TransactionBuilderOptions,

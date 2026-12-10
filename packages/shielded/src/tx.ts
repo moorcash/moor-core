@@ -31,7 +31,7 @@ import type { PaymentAddress, ShieldedKeys } from './keys';
 import { encodeProof } from './proof';
 import type { Prover } from './proof';
 import type { Scanner } from './scanner';
-import type { OwnedNote } from './store';
+import type { Holds, OwnedNote } from './store';
 
 /** The immutable facts of one pool deployment that every transaction binds (`readPoolContext` in rpc.ts). */
 export interface PoolContext {
@@ -59,7 +59,8 @@ export interface FeeLaneTerms {
 }
 
 export interface PreparedTransaction {
-  kind: 'deposit' | 'send' | 'withdraw';
+  /** A merge is a send to this account's own new address: on chain it looks like any private send. */
+  kind: 'deposit' | 'send' | 'withdraw' | 'merge';
   /** Pool.transact call: send `data` to `to` with `value` wei. */
   to: Address;
   data: Hex;
@@ -88,6 +89,18 @@ export class InsufficientFundsError extends Error {
   override name = 'InsufficientFundsError';
 }
 
+/**
+ * How a send or withdrawal would spend this account's notes. A join-split has two main inputs, so a payment that needs
+ * more notes first runs `merges` merge transactions (`TransactionBuilder.merge`), each joining two notes into one.
+ * Every merge is a full transaction: proved, submitted, and seen by the scanner before the next step.
+ */
+export interface SpendPlan {
+  /** Notes that together cover the amount, largest first. */
+  notes: number;
+  /** Merge transactions needed before the payment; zero when two notes or fewer cover it. */
+  merges: number;
+}
+
 interface OutputPlan {
   value: bigint;
   recipient: PaymentAddress;
@@ -111,6 +124,10 @@ export interface TransactionBuilderOptions {
   /** Seconds a prepared transaction stays valid (ExtData.deadline); default one hour. */
   validFor?: bigint;
   now?: () => bigint;
+  /** Holds saved before a reload (ShieldedStore.loadHolds), so notes still in flight are not picked again. */
+  holds?: Holds;
+  /** Called whenever the holds change, to save them (ShieldedStore.saveHolds). */
+  onHoldsChange?: (holds: Holds) => void;
 }
 
 const MAX_MAIN_INPUTS = 2;
@@ -127,10 +144,11 @@ export class TransactionBuilder {
    * spent. Without it, two transactions built before the next sync would pick the same notes and the second would
    * revert; after the deadline the pool refuses the first one, so its notes are free again.
    */
-  private readonly pending = new Map<bigint, bigint>();
+  private readonly pending: Map<bigint, bigint>;
 
   constructor(private readonly options: TransactionBuilderOptions) {
     const { keys, pool } = options;
+    this.pending = new Map(options.holds ?? []);
     if (
       keys.chain.chainId !== pool.chain.chainId ||
       keys.chain.chainFamily !== pool.chain.chainFamily
@@ -226,8 +244,7 @@ export class TransactionBuilder {
     const relayerFee = params.relay?.relayerFee ?? 0n;
     const refund = params.relay?.refund ?? 0n;
     const moorFee = moorFeeOf(params.amount);
-    const fromFeeLane = token === zeroAddress ? relayerFee + refund : 0n;
-    const leavingNotes = params.amount - fromFeeLane;
+    const leavingNotes = withdrawalFromNotes(token, params.amount, params.relay);
     const paidOut = leavingNotes - moorFee;
     if (paidOut <= 0n) throw new RangeError('the amount does not cover the fees');
     const inputs = this.selectNotes(assetId, leavingNotes);
@@ -247,6 +264,58 @@ export class TransactionBuilder {
     });
   }
 
+  /** How a send of `amount` would spend this account's notes; throws InsufficientFundsError when they cannot cover it. */
+  planSend(params: { token: Address; amount: bigint }): SpendPlan {
+    assertAmount(params.amount);
+    return this.plan(this.assetOf(getAddress(params.token)), params.amount);
+  }
+
+  /** As planSend, for a withdrawal of the amount entered (a native-coin one through a relayer leaves its fee aside). */
+  planWithdraw(params: { token: Address; amount: bigint; relay?: FeeLaneTerms }): SpendPlan {
+    assertAmount(params.amount);
+    const token = getAddress(params.token);
+    return this.plan(this.assetOf(token), withdrawalFromNotes(token, params.amount, params.relay));
+  }
+
+  /**
+   * The next merge toward a payment of `amount` (the main-lane amount: for a withdrawal, as planWithdraw counts it):
+   * the two smallest of the notes that cover it become one note at a fresh address of this account. No MOOR fee (it is
+   * a send to self); through a relayer the fee lane pays `relay.relayerFee` as on any send. Submit it and sync the
+   * scanner before the next step, since the merged note must be in the tree to be spent.
+   */
+  async merge(params: {
+    token: Address;
+    amount: bigint;
+    relay?: FeeLaneTerms;
+  }): Promise<PreparedTransaction> {
+    assertAmount(params.amount);
+    const assetId = this.assetOf(getAddress(params.token));
+    const covering = this.covering(assetId, params.amount);
+    if (covering.length <= MAX_MAIN_INPUTS) {
+      throw new Error(`${covering.length} note(s) already cover the amount; nothing to merge`);
+    }
+    const inputs = covering.slice(-MAX_MAIN_INPUTS);
+    return this.build({
+      kind: 'merge',
+      assetId,
+      mainInputs: inputs,
+      mainOutputs: [this.toSelf(sum(inputs)), this.toSelf(0n)],
+      ext: {
+        recipient: 0n,
+        extAmount: 0n,
+        relayerFee: params.relay?.relayerFee ?? 0n,
+        refund: 0n,
+        moorFee: 0n,
+        token: 0n,
+      },
+    });
+  }
+
+  private plan(assetId: bigint, amount: bigint): SpendPlan {
+    const notes = this.covering(assetId, amount).length;
+    return { notes, merges: Math.max(0, notes - MAX_MAIN_INPUTS) };
+  }
+
   private assetOf(token: Address): bigint {
     return token === zeroAddress
       ? this.options.pool.feeAsset
@@ -259,10 +328,21 @@ export class TransactionBuilder {
 
   /**
    * Largest-first, at most two notes (the circuit's main lane has two inputs). Every candidate is this account's,
-   * which is the one-key rule (ADR-0024 C1: one ask and one nk per proof); a balance spread over more notes needs a
-   * merge first, which this builder does not do yet.
+   * which is the one-key rule (ADR-0024 C1: one ask and one nk per proof); a balance spread over more notes needs
+   * merges first (planSend, merge).
    */
   private selectNotes(assetId: bigint, amount: bigint): OwnedNote[] {
+    const chosen = this.covering(assetId, amount);
+    if (chosen.length > MAX_MAIN_INPUTS) {
+      throw new InsufficientFundsError(
+        `the balance covers ${amount} only across ${chosen.length} notes; merge them first`,
+      );
+    }
+    return chosen;
+  }
+
+  /** The fewest notes, largest first, whose sum covers `amount`; InsufficientFundsError when all of them do not. */
+  private covering(assetId: bigint, amount: bigint): OwnedNote[] {
     const { keys } = this.options;
     const candidates = this.spendable()
       .filter((n) => n.note.assetId === assetId)
@@ -272,15 +352,12 @@ export class TransactionBuilder {
       .sort((a, b) => (a.note.value === b.note.value ? 0 : a.note.value > b.note.value ? -1 : 1));
     const chosen: OwnedNote[] = [];
     for (const note of candidates) {
-      if (sum(chosen) >= amount || chosen.length === MAX_MAIN_INPUTS) break;
+      if (sum(chosen) >= amount) break;
       chosen.push(note);
     }
     if (sum(chosen) < amount) {
-      const total = sum(candidates);
       throw new InsufficientFundsError(
-        total >= amount
-          ? `the balance covers ${amount} only across more than ${MAX_MAIN_INPUTS} notes; merge them first`
-          : `insufficient shielded balance: ${total} available, ${amount} needed`,
+        `insufficient shielded balance: ${sum(candidates)} available, ${amount} needed`,
       );
     }
     return chosen;
@@ -429,6 +506,7 @@ export class TransactionBuilder {
 
     for (const note of [...plan.mainInputs, ...feeSpend])
       this.pending.set(note.nullifier, ext.deadline);
+    this.holdsChanged();
 
     const token = addressOf(ext.token);
     const isDeposit = plan.kind === 'deposit';
@@ -449,13 +527,32 @@ export class TransactionBuilder {
   /** Frees the notes of a transaction that was never submitted, or whose submission failed. */
   release(tx: PreparedTransaction): void {
     for (const note of tx.spends) this.pending.delete(note.nullifier);
+    this.holdsChanged();
+  }
+
+  /** Nullifier -> deadline of every note held by a transaction still waiting to be seen spent or to expire. */
+  get holds(): Holds {
+    return new Map(this.pending);
   }
 
   /** The scanner's unspent notes minus those held by a transaction still waiting to be seen or to expire. */
   private spendable(): OwnedNote[] {
     const now = this.now();
-    for (const [nf, deadline] of this.pending) if (deadline < now) this.pending.delete(nf);
+    const unspent = new Set(this.options.scanner.notes().map((n) => n.nullifier));
+    let changed = false;
+    for (const [nf, deadline] of this.pending) {
+      // Spent notes no longer need holding: the scanner already leaves them out.
+      if (deadline < now || !unspent.has(nf)) {
+        this.pending.delete(nf);
+        changed = true;
+      }
+    }
+    if (changed) this.holdsChanged();
     return this.options.scanner.notes().filter((n) => !this.pending.has(n.nullifier));
+  }
+
+  private holdsChanged(): void {
+    this.options.onHoldsChange?.(this.holds);
   }
 
   private now(): bigint {
@@ -479,6 +576,13 @@ export class TransactionBuilder {
     }
     return fit[0];
   }
+}
+
+/** The part of a withdrawal that leaves the main lane's notes: a native-coin one pays the relayer from its fee lane. */
+function withdrawalFromNotes(token: Address, amount: bigint, relay?: FeeLaneTerms): bigint {
+  const fromFeeLane =
+    getAddress(token) === zeroAddress ? (relay?.relayerFee ?? 0n) + (relay?.refund ?? 0n) : 0n;
+  return amount - fromFeeLane;
 }
 
 function outputSpec(note: Note) {

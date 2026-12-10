@@ -7,7 +7,8 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./proof-worker": "./src/proof-worker.ts"
   },
   "scripts": {
     "lint": "eslint .",
@@ -31,6 +32,7 @@
     "@playwright/test": "1.65.2",
     "@types/node": "^24.0.0",
     "eslint": "^10.16.0",
+    "fake-indexeddb": "^6.2.9",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"

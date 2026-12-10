@@ -26,7 +26,11 @@ export function rpcEventSource(client: PublicClient, pool: Address): PoolEventSo
         strict: true,
       });
       return logs.map((log): PoolEvent => {
-        const position = { blockNumber: log.blockNumber, logIndex: log.logIndex };
+        const position = {
+          blockNumber: log.blockNumber,
+          logIndex: log.logIndex,
+          ...(log.blockTimestamp != null && { blockTimestamp: log.blockTimestamp }),
+        };
         if (log.eventName === 'NullifierSpent') {
           return { type: 'nullifier', ...position, nullifier: log.args.nullifier };
         }

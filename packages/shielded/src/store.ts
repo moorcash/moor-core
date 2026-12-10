@@ -15,12 +15,31 @@ export interface OwnedNote {
   spent: boolean;
 }
 
+/**
+ * A payment this account sent to someone else, recovered from the output's outgoing ciphertext with the ovk. Change,
+ * merges and deposits go to the account's own addresses and are not listed.
+ */
+export interface SentPayment {
+  /** Leaf index of the recipient's note. */
+  position: number;
+  commitment: bigint;
+  /** The recipient's MOOR address, encoded. */
+  recipient: string;
+  value: bigint;
+  assetId: bigint;
+  memo: Uint8Array;
+  blockNumber: bigint;
+  /** Block timestamp in seconds, when the event source can read it. */
+  time?: bigint;
+}
+
 export interface ScanState {
   /** First block not yet scanned. */
   nextBlock: bigint;
   /** Every commitment of the pool, in leaf order: the local tree mirror is rebuilt from these. */
   leaves: readonly bigint[];
   notes: readonly OwnedNote[];
+  sent: readonly SentPayment[];
 }
 
 /** What one scanned page adds; a store applies it all or nothing. */
@@ -30,19 +49,28 @@ export interface ScanUpdate {
   notes: readonly OwnedNote[];
   /** Nullifiers of this account's notes that were spent in the page. */
   spent: readonly bigint[];
+  sent: readonly SentPayment[];
 }
 
+/** Nullifier -> ExtData.deadline of each note a built transaction holds until the scanner sees it spent. */
+export type Holds = ReadonlyMap<bigint, bigint>;
+
 /**
- * Where a scanner keeps its progress. Updates are append-only page by page, which maps onto one IndexedDB
- * transaction per page; only the in-memory store exists so far.
+ * Where a scanner keeps its progress. Updates are append-only page by page, one atomic write each: MemoryStore for
+ * tests and one-off sessions, IndexedDbStore (store-idb.ts) in the browser.
  */
 export interface ShieldedStore {
   load(): Promise<ScanState | undefined>;
   apply(update: ScanUpdate): Promise<void>;
+  /** The notes held by transactions built before a reload (TransactionBuilder's `holds`). */
+  loadHolds(): Promise<Holds>;
+  saveHolds(holds: Holds): Promise<void>;
 }
 
 export class MemoryStore implements ShieldedStore {
-  private state: { nextBlock: bigint; leaves: bigint[]; notes: OwnedNote[] } | undefined;
+  private state:
+    { nextBlock: bigint; leaves: bigint[]; notes: OwnedNote[]; sent: SentPayment[] } | undefined;
+  private holds = new Map<bigint, bigint>();
 
   load(): Promise<ScanState | undefined> {
     const { state } = this;
@@ -51,17 +79,28 @@ export class MemoryStore implements ShieldedStore {
         nextBlock: state.nextBlock,
         leaves: [...state.leaves],
         notes: state.notes.map((n) => ({ ...n })),
+        sent: state.sent.map((p) => ({ ...p })),
       },
     );
   }
 
   apply(update: ScanUpdate): Promise<void> {
-    const state = (this.state ??= { nextBlock: 0n, leaves: [], notes: [] });
+    const state = (this.state ??= { nextBlock: 0n, leaves: [], notes: [], sent: [] });
     state.nextBlock = update.nextBlock;
     for (const leaf of update.leaves) state.leaves.push(leaf);
     for (const note of update.notes) state.notes.push({ ...note });
+    for (const payment of update.sent) state.sent.push({ ...payment });
     const spent = new Set(update.spent);
     for (const note of state.notes) if (spent.has(note.nullifier)) note.spent = true;
+    return Promise.resolve();
+  }
+
+  loadHolds(): Promise<Holds> {
+    return Promise.resolve(new Map(this.holds));
+  }
+
+  saveHolds(holds: Holds): Promise<void> {
+    this.holds = new Map(holds);
     return Promise.resolve();
   }
 }

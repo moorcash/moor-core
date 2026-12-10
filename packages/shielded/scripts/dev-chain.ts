@@ -1,7 +1,9 @@
 /**
  * UNSAFE TEST KEYS. A local chain for the MOOR app: Anvil (Prague) on a fixed port with the UNSAFE join-split
- * verifier, a Pool for ETH and a mock USDC, and 10,000 USDC minted to Anvil's first two accounts. Prints one JSON
- * line with the addresses and the proving files, then keeps Anvil running until the process is stopped.
+ * verifier, a Pool for ETH and a mock USDC, and 10,000 USDC minted to Anvil's first two accounts. Also a
+ * RelayerRegistry over a mock stake token, with the minimum stake minted to Anvil account 5 so a local relayer can
+ * register with it (the app's dev-chain runner starts moor-relayer that way). Prints one JSON line with the addresses
+ * and the proving files, then keeps Anvil running until the process is stopped.
  *
  *   tsx scripts/dev-chain.ts [port, default 8545]
  *
@@ -14,12 +16,16 @@ import { createPublicClient, createWalletClient, http, parseEther } from 'viem';
 import type { Address, Hex } from 'viem';
 import { foundry } from 'viem/chains';
 
-import { poolAbi } from '@moor/contracts';
+import { poolAbi, relayerRegistryAbi } from '@moor/contracts';
 
 import { forgeBuild, forgeBytecode, unsafeProvingArtifacts } from '../test/e2e/local-chain';
 
 const USDC_UNIT = 1_000_000n;
 const MINTED = 10_000n * USDC_UNIT;
+const MIN_STAKE = 100n * 10n ** 18n;
+const UNSTAKE_DELAY = 7n * 24n * 3600n;
+/** Anvil account 5: the local relayer's hot wallet, which registers and stakes. */
+const RELAYER_ACCOUNT = 5;
 const port = Number(process.argv[2] ?? 8545);
 const rpc = `http://127.0.0.1:${port}`;
 
@@ -99,9 +105,13 @@ async function main() {
   const accounts = await createWalletClient({ chain: foundry, transport }).getAddresses();
   const deployer = createWalletClient({ account: accounts[0]!, chain: foundry, transport });
 
-  const deploy = async (bytecode: Hex, constructor?: readonly unknown[]): Promise<Address> => {
+  const deploy = async (
+    bytecode: Hex,
+    constructor?: readonly unknown[],
+    abi: typeof poolAbi | typeof relayerRegistryAbi = poolAbi,
+  ): Promise<Address> => {
     const hash = await deployer.deployContract({
-      abi: constructor ? poolAbi : [],
+      abi: constructor ? abi : [],
       bytecode,
       args: (constructor ?? []) as never,
     });
@@ -123,16 +133,23 @@ async function main() {
     parseEther('0.01'),
     parseEther('0.001'),
   ]);
-  for (const to of accounts.slice(0, 2)) {
-    await client.waitForTransactionReceipt({
+  const stakeToken = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
+  const registry = await deploy(
+    forgeBytecode('RelayerRegistry.sol', 'RelayerRegistry'),
+    [stakeToken, MIN_STAKE, UNSTAKE_DELAY],
+    relayerRegistryAbi,
+  );
+  const mint = async (token: Address, to: Address, amount: bigint) =>
+    client.waitForTransactionReceipt({
       hash: await deployer.writeContract({
-        address: usdc,
+        address: token,
         abi: mintAbi,
         functionName: 'mint',
-        args: [to, MINTED],
+        args: [to, amount],
       }),
     });
-  }
+  for (const to of accounts.slice(0, 2)) await mint(usdc, to, MINTED);
+  await mint(stakeToken, accounts[RELAYER_ACCOUNT]!, MIN_STAKE);
 
   // The app's dev-chain runner reads this one JSON line from stdout to write its env file.
   process.stdout.write(
@@ -141,6 +158,10 @@ async function main() {
       chainId: foundry.id,
       pool,
       usdc,
+      registry,
+      stakeToken,
+      minStake: MIN_STAKE.toString(),
+      relayerAccount: RELAYER_ACCOUNT,
       wasm: proving.wasm,
       zkey: proving.zkey,
     })}\n`,
