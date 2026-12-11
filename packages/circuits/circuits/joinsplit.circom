@@ -1,10 +1,17 @@
 pragma circom 2.2.3;
 
-// The P1 join-split with two lanes (ADR-0023 R1) on the design of p1-design-proposal.md T2-T4:
-//   main lane: inputs 0, 1 and outputs 0, 1, one private asset_id, public amount in that asset;
-//   fee lane:  input 2 and output 2, the native coin (public fee_asset), paying the relayer fee, the refund and the
+// The join-split with two lanes (ADR-0023 R1), as changed before the phase-2 ceremony by ADR-0030 P1 to P3 (design in
+// p2-private-swap-proposal.md 5.1):
+//   main lane: inputs 0, 1 in the input asset and outputs 0 to 3, each in the input asset or, by a private selector
+//              bit, in the output asset; a public amount in the input asset and a public amount in the output asset;
+//   fee lane:  input 2 and output 4, the native coin (public fee_asset), paying the relayer fee, the refund and the
 //              MOOR fee on them.
-// Every transaction has this shape; unused slots carry zero-value dummy notes.
+// Deposit, send and withdrawal set publicAmountOut = 0, so every output-asset note has value 0; a Private Swap sets it
+// to the swap's minimum output. Every transaction has this shape; unused slots carry zero-value dummy notes.
+//
+// Every note is committed in two steps (ADR-0030 P2): P = H(note-owner; owner, rho, rcm), then
+// cm = H(note-cm; D, value, asset_id, P), so a contract that knows only P can finish a note whose value it learns
+// after the proof without learning its owner.
 
 include "bits.circom";
 include "jubjub.circom";
@@ -15,6 +22,12 @@ include "poseidon2.circom";
 // compare every commitment and nullifier, so a mismatch fails them).
 function noteCommitmentTag() {
     return 0x4d4f4f522f76312f6e6f74652d636d; // "MOOR/v1/note-cm"
+}
+
+// Provisional label: ADR-0030 names the tag "note-owner"; the "MOOR/v1/" prefix follows the hash-and-tree.md 5.2
+// registry, which does not list this tag yet.
+function noteOwnerTag() {
+    return 0x4d4f4f522f76312f6e6f74652d6f776e6572; // "MOOR/v1/note-owner"
 }
 
 function nullifierTag() {
@@ -33,7 +46,7 @@ function rhoTag() {
     return 0x4d4f4f522f76312f72686f; // "MOOR/v1/rho"
 }
 
-// cm = H(note-cm; D, value, asset_id, owner, rho, rcm).
+// cm = H(note-cm; D, value, asset_id, P) with P = H(note-owner; owner, rho, rcm).
 template NoteCommitment() {
     signal input domain;
     signal input value;
@@ -43,13 +56,16 @@ template NoteCommitment() {
     signal input rcm;
     signal output out;
 
-    component h = Poseidon2Sponge(6, noteCommitmentTag());
+    component p = Poseidon2Sponge(3, noteOwnerTag());
+    p.in[0] <== owner;
+    p.in[1] <== rho;
+    p.in[2] <== rcm;
+
+    component h = Poseidon2Sponge(4, noteCommitmentTag());
     h.in[0] <== domain;
     h.in[1] <== value;
     h.in[2] <== assetId;
-    h.in[3] <== owner;
-    h.in[4] <== rho;
-    h.in[5] <== rcm;
+    h.in[3] <== p.out;
     out <== h.out;
 }
 
@@ -140,12 +156,15 @@ template NewNote() {
 }
 
 template JoinSplit(DEPTH) {
-    // Public inputs, in this order (circom orders public inputs by declaration).
+    // Public inputs, in this order (circom orders public inputs by declaration). The order is provisional: ADR-0030
+    // leaves it to be recorded when the circuit is frozen.
     signal input root;
     signal input nullifier[3];
-    signal input commitment[3];
+    signal input commitment[5];
     signal input publicAmount;
     signal input publicAsset;
+    signal input publicAmountOut;
+    signal input publicAssetOut;
     signal input relayerFee;
     signal input refund;
     signal input feeLaneMoorFee;
@@ -157,6 +176,7 @@ template JoinSplit(DEPTH) {
     signal input ask;
     signal input nk;
     signal input assetId;
+    signal input assetOut;
     signal input publicAmountNegative;
     signal input inValue[3];
     signal input inRho[3];
@@ -164,11 +184,15 @@ template JoinSplit(DEPTH) {
     signal input inDiversifier[3];
     signal input inPathElements[3][DEPTH];
     signal input inPathIndices[3][DEPTH];
-    signal input outValue[3];
-    signal input outOwner[3];
-    signal input outRcm[3];
+    signal input outValue[5];
+    signal input outOwner[5];
+    signal input outRcm[5];
+    // 1 when main output j is in the output asset, 0 when it is in the input asset.
+    signal input outSelector[4];
 
-    var FEE = 2;
+    var FEE_IN = 2;
+    var FEE_OUT = 4;
+    var MAIN_OUT = 4;
 
     // Ownership (option c'): A = [ask]B in the circuit, ok = H(owner; A.u, A.v, nk).
     component spendKey = SpendAuthKey();
@@ -185,7 +209,7 @@ template JoinSplit(DEPTH) {
         spend[i].root <== root;
         spend[i].ownerKey <== ownerKey.out;
         spend[i].nk <== nk;
-        if (i == FEE) {
+        if (i == FEE_IN) {
             spend[i].assetId <== feeAsset;
         } else {
             spend[i].assetId <== assetId;
@@ -209,10 +233,20 @@ template JoinSplit(DEPTH) {
         diff * nullifierDiffInverse[k] === 1;
     }
 
+    // Main output j is in asset_j = assetId + s_j * (assetOut - assetId), and outValueOut[j] = s_j * value_j is the
+    // part of it that counts in the output asset.
+    signal outAsset[MAIN_OUT];
+    signal outValueOut[MAIN_OUT];
+    for (var j = 0; j < MAIN_OUT; j++) {
+        outSelector[j] * (outSelector[j] - 1) === 0;
+        outAsset[j] <== assetId + outSelector[j] * (assetOut - assetId);
+        outValueOut[j] <== outSelector[j] * outValue[j];
+    }
+
     // rho_j = H(rho; nf_0, nf_1, nf_fee, j): the sender cannot choose rho, and it is unique per output.
-    component rho[3];
-    component newNote[3];
-    for (var j = 0; j < 3; j++) {
+    component rho[5];
+    component newNote[5];
+    for (var j = 0; j < 5; j++) {
         rho[j] = Poseidon2Sponge(4, rhoTag());
         for (var i = 0; i < 3; i++) {
             rho[j].in[i] <== spend[i].nullifier;
@@ -221,10 +255,10 @@ template JoinSplit(DEPTH) {
 
         newNote[j] = NewNote();
         newNote[j].domain <== domain;
-        if (j == FEE) {
+        if (j == FEE_OUT) {
             newNote[j].assetId <== feeAsset;
         } else {
-            newNote[j].assetId <== assetId;
+            newNote[j].assetId <== outAsset[j];
         }
         newNote[j].value <== outValue[j];
         newNote[j].owner <== outOwner[j];
@@ -233,28 +267,41 @@ template JoinSplit(DEPTH) {
         commitment[j] === newNote[j].commitment;
     }
 
-    // Main lane. publicAmount is +amount (deposit) or r - amount (withdrawal); the sign bit and a 128-bit
-    // magnitude rule out any other field element, so the balance below holds over the integers (every term is
-    // below 2^128 and r > 2^254).
+    // Main lane, input asset. publicAmount is +amount (deposit) or r - amount (withdrawal, swap input); the sign bit
+    // and a 128-bit magnitude rule out any other field element, so the balance below holds over the integers (every
+    // term is below 2^128 and r > 2^254).
     publicAmountNegative * (publicAmountNegative - 1) === 0;
     signal publicAmountMagnitude <== publicAmount * (1 - 2 * publicAmountNegative);
     component magnitudeBits = Num2Bits(128);
     magnitudeBits.in <== publicAmountMagnitude;
 
-    inValue[0] + inValue[1] + publicAmount === outValue[0] + outValue[1];
-    // A non-zero public amount moves the main lane's asset and no other (proposal T4).
+    var mainOutIn = 0;
+    var mainOutOut = 0;
+    for (var j = 0; j < MAIN_OUT; j++) {
+        mainOutIn += outValue[j] - outValueOut[j];
+        mainOutOut += outValueOut[j];
+    }
+    inValue[0] + inValue[1] + publicAmount === mainOutIn;
+    // A non-zero public amount moves the input asset and no other (proposal T4).
     publicAmount * (publicAsset - assetId) === 0;
 
+    // Main lane, output asset: the output-asset notes add up to publicAmountOut, below 2^128 (each value is range
+    // checked, so their sum is exact). It is 0 outside a swap, which leaves every output-asset note at value 0.
+    publicAmountOut === mainOutOut;
+    component amountOutBits = Num2Bits(128);
+    amountOutBits.in <== publicAmountOut;
+    // A non-zero public amount out is in the output asset and no other.
+    publicAmountOut * (publicAssetOut - assetOut) === 0;
+
     // Fee lane, native coin: in = out + relayer fee + refund + the MOOR fee on the native coin that leaves through
-    // this lane, each term below 2^128. The contract computes feeLaneMoorFee (zero when the main lane is a native
-    // withdrawal, whose MOOR fee already counts the relayer fee and refund); the circuit only makes the notes pay it.
+    // this lane, each term below 2^128. The contract computes feeLaneMoorFee; the circuit only makes the notes pay it.
     component relayerFeeBits = Num2Bits(128);
     relayerFeeBits.in <== relayerFee;
     component refundBits = Num2Bits(128);
     refundBits.in <== refund;
     component feeLaneMoorFeeBits = Num2Bits(128);
     feeLaneMoorFeeBits.in <== feeLaneMoorFee;
-    inValue[FEE] === outValue[FEE] + relayerFee + refund + feeLaneMoorFee;
+    inValue[FEE_IN] === outValue[FEE_OUT] + relayerFee + refund + feeLaneMoorFee;
 
     // extDataHash is in no other constraint; the square keeps it bound by the proof.
     signal extDataHashSquare <== extDataHash * extDataHash;

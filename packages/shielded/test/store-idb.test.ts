@@ -15,9 +15,11 @@ import {
 } from '../src/index';
 import type { ShieldedKeys } from '../src/index';
 import {
+  DAI,
   FakeChain,
   POOL,
   USDC,
+  daiAsset,
   chain,
   domain,
   feeAsset,
@@ -116,6 +118,10 @@ describe('IndexedDbStore', () => {
       scanner.notes().map((n) => n.note.value),
     );
     expect(resumed.notes({ includeSpent: true }).filter((n) => n.spent)).toHaveLength(1);
+    // The funded notes came from someone else, the change did not; the mark and its time survive the reload.
+    expect(
+      resumed.notes({ includeSpent: true }).filter((n) => n.received && n.time !== undefined),
+    ).toHaveLength(3);
     expect(resumed.sent()).toEqual(scanner.sent());
     expect(resumed.sent()).toHaveLength(1);
     expect(resumed.tree.root).toBe(scanner.tree.root);
@@ -217,6 +223,85 @@ describe('IndexedDbStore', () => {
 
     await IndexedDbStore.delete({ keys: alice, pool: POOL, indexedDB });
     expect(await (await open(indexedDB)).load()).toBeUndefined();
+  });
+
+  it('clears a version 1 database, written for the Sponge6 note format, and rescans from the start', async () => {
+    const indexedDB = new IDBFactory();
+    const { name } = await open(new IDBFactory());
+    // What schema version 1 left behind: its five stores, a scan position and a leaf chunk.
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(name, 1);
+      req.onupgradeneeded = () => {
+        for (const store of ['meta', 'leaves', 'notes', 'spent', 'sent']) {
+          req.result.createObjectStore(store);
+        }
+      };
+      req.onsuccess = () => {
+        const tx = req.result.transaction(['meta', 'leaves'], 'readwrite');
+        tx.objectStore('meta').put(new Uint8Array(40).fill(1), 'scan');
+        tx.objectStore('leaves').put(new Uint8Array(32), 0);
+        tx.oncomplete = () => {
+          req.result.close();
+          resolve();
+        };
+      };
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
+    });
+    expect(STORE_SCHEMA_VERSION).toBe(2);
+    const store = await open(indexedDB);
+    expect(await store.load()).toBeUndefined();
+    expect(await store.loadHolds()).toEqual(new Map());
+    store.close();
+  });
+
+  it('keeps swap records and the swap tags of sent payments across a reload', async () => {
+    const indexedDB = new IDBFactory();
+    const pool = new FakeChain();
+    pool.fund(alice, [[1_000n, usdcAsset]]);
+    const store = await open(indexedDB);
+    const scanner = await Scanner.open({
+      confirmations: 0n,
+      keys: alice,
+      domain,
+      source: pool,
+      store,
+    });
+    await scanner.sync();
+    const builder = new TransactionBuilder({
+      keys: alice,
+      pool: poolContext,
+      scanner,
+      prover: stubProver,
+    });
+    pool.swapRate = [2n, 1n];
+    pool.include(
+      await builder.swap({
+        tokenIn: USDC,
+        tokenOut: DAI,
+        amount: 1_000n,
+        minOut: 500n,
+        route: { fees: [3000] },
+        recipients: [
+          { to: encodeAddress(newPaymentAddress(bob)), amount: 100n },
+          { to: encodeAddress(newPaymentAddress(bob)), amount: 200n },
+        ],
+      }),
+    );
+    await scanner.sync();
+    store.close();
+
+    const reopened = await Scanner.open({
+      confirmations: 0n,
+      keys: alice,
+      domain,
+      source: pool,
+      store: await open(indexedDB),
+    });
+    expect(reopened.swaps()).toEqual(scanner.swaps());
+    expect(reopened.swaps()).toHaveLength(1);
+    expect(reopened.sent()).toEqual(scanner.sent());
+    expect(reopened.sent().every((p) => p.swap === scanner.swaps()[0]!.position)).toBe(true);
+    expect(reopened.balance(daiAsset)).toBe(scanner.balance(daiAsset));
   });
 
   it('refuses to write over pages another tab saved since it read the store', async () => {

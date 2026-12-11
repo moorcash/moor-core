@@ -4,6 +4,8 @@ pragma solidity 0.8.28;
 
 import {stdJson} from "forge-std/StdJson.sol";
 import {IJoinSplitVerifier} from "../../src/interfaces/IJoinSplitVerifier.sol";
+import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
+import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {MerkleZeros} from "../../src/libraries/MerkleZeros.sol";
 import {Pool} from "../../src/pool/Pool.sol";
 import {Vault} from "../../src/pool/Vault.sol";
@@ -43,8 +45,13 @@ contract PoolTest is PoolFixtureTest {
         assertEq(address(pool.vaultOf(address(0))), address(nativeVault));
         assertEq(address(pool.vaultOf(address(0xdead))), address(0));
         address[] memory tokens = pool.tokens();
-        assertEq(tokens.length, 1);
+        assertEq(tokens.length, 2);
         assertEq(tokens[0], usdcAddress);
+        assertEq(tokens[1], daiAddress);
+        assertEq(address(pool.swapRouter()), address(router));
+        assertEq(address(pool.wrappedNative()), address(weth));
+        assertEq(address(usdcVault.swapRouter()), address(router));
+        assertEq(address(nativeVault.wrappedNative()), address(weth));
     }
 
     function test_constructorRejectsBadConfiguration() public {
@@ -55,29 +62,52 @@ contract PoolTest is PoolFixtureTest {
         caps[0] = 1;
         caps[1] = 1;
         vm.expectRevert(abi.encodeWithSelector(Pool.DuplicateToken.selector, usdcAddress));
-        new Pool(verifier, 1, tokens, caps, 1, 0);
+        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative());
 
         vm.expectRevert(Pool.LengthMismatch.selector);
-        new Pool(verifier, 1, tokens, new uint256[](1), 1, 0);
+        new Pool(verifier, 1, tokens, new uint256[](1), 1, 0, _swapRouter(), _wrappedNative());
 
         tokens[1] = makeAddr("no code");
         vm.expectRevert(abi.encodeWithSelector(Pool.InvalidToken.selector, tokens[1]));
-        new Pool(verifier, 1, tokens, caps, 1, 0);
+        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative());
 
         vm.expectRevert(Pool.ZeroCap.selector);
-        new Pool(verifier, 0, new address[](0), new uint256[](0), 1, 0);
+        new Pool(verifier, 0, new address[](0), new uint256[](0), 1, 0, _swapRouter(), _wrappedNative());
 
         vm.expectRevert(Pool.InvalidVerifier.selector);
-        new Pool(IJoinSplitVerifier(makeAddr("not a verifier")), 1, new address[](0), new uint256[](0), 1, 0);
+        new Pool(
+            IJoinSplitVerifier(makeAddr("not a verifier")),
+            1,
+            new address[](0),
+            new uint256[](0),
+            1,
+            0,
+            _swapRouter(),
+            _wrappedNative()
+        );
 
         vm.expectRevert(Pool.ZeroCap.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), 0, 0);
+        new Pool(verifier, 1, new address[](0), new uint256[](0), 0, 0, _swapRouter(), _wrappedNative());
 
         uint256 aboveMax = uint256(type(uint128).max) + 1;
         vm.expectRevert(Pool.AmountOutOfRange.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), aboveMax, 0);
+        new Pool(verifier, 1, new address[](0), new uint256[](0), aboveMax, 0, _swapRouter(), _wrappedNative());
         vm.expectRevert(Pool.AmountOutOfRange.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), 1, aboveMax);
+        new Pool(verifier, 1, new address[](0), new uint256[](0), 1, aboveMax, _swapRouter(), _wrappedNative());
+
+        vm.expectRevert(Pool.InvalidSwapRouter.selector);
+        new Pool(
+            verifier,
+            1,
+            new address[](0),
+            new uint256[](0),
+            1,
+            0,
+            ISwapRouter02(makeAddr("no router")),
+            _wrappedNative()
+        );
+        vm.expectRevert(Pool.InvalidWrappedNative.selector);
+        new Pool(verifier, 1, new address[](0), new uint256[](0), 1, 0, _swapRouter(), IWETH9(makeAddr("no weth")));
     }
 
     function test_constructorFixesTheFeeLaneCaps() public view {
@@ -97,7 +127,7 @@ contract PoolTest is PoolFixtureTest {
                 vm.expectEmit(address(pool));
                 emit Pool.NullifierSpent(f.txn.nullifiers[j]);
             }
-            for (uint256 j; j < 3; ++j) {
+            for (uint256 j; j < OUTPUTS; ++j) {
                 vm.expectEmit(address(pool));
                 emit Pool.NoteCommitted(f.firstLeafIndex + j, f.txn.commitments[j], f.ciphertexts[j]);
             }
@@ -109,7 +139,7 @@ contract PoolTest is PoolFixtureTest {
             }
             _assertBackingHolds();
         }
-        assertEq(pool.nextLeafIndex(), 18);
+        assertEq(pool.nextLeafIndex(), 30);
 
         // USDC: 1,000 in; 99.900499 to the recipient; the 0.100001 MOOR fee (E = 100.0005, fee 100,000.5 -> 100,001)
         // stays in the vault as accrued fees, outside `backed`.
@@ -180,6 +210,14 @@ contract PoolTest is PoolFixtureTest {
     }
 
     // ---------------------------------------------------------------- rejected before the proof
+
+    /// @dev Deposit, send and withdrawal carry a zero swapDataHash; `transact` refuses any other value, so a swap's
+    ///      proof can never be settled as a withdrawal (ADR-0030 P5).
+    function test_transactRejectsNonZeroSwapDataHash() public {
+        Fixture memory f = _load(DEPOSIT_USDC);
+        f.ext.swapDataHash = bytes32(uint256(1));
+        _expectRevert(f, abi.encodeWithSelector(Pool.UnexpectedSwapData.selector));
+    }
 
     function test_rejectsUnknownRoot() public {
         _submitUpTo(2);
@@ -550,6 +588,8 @@ contract PoolTest is PoolFixtureTest {
     // ---------------------------------------------------------------- rejected by the proof
 
     function test_rejectsTamperedExtData() public {
+        _assertAccepted(DEPOSIT_USDC, 0);
+        _assertAccepted(RELAYED_USDC_WITHDRAWAL, 4);
         Fixture memory f = _load(DEPOSIT_USDC);
         f.ext.deadline -= 1;
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
@@ -563,9 +603,13 @@ contract PoolTest is PoolFixtureTest {
     }
 
     function test_rejectsTamperedNullifierOrCommitment() public {
-        Fixture memory f = _load(DEPOSIT_USDC);
-        f.txn.commitments[1] += 1;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
+        _assertAccepted(DEPOSIT_USDC, 0);
+        Fixture memory f;
+        for (uint256 j; j < OUTPUTS; ++j) {
+            f = _load(DEPOSIT_USDC);
+            f.txn.commitments[j] += 1;
+            _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
+        }
         f = _load(DEPOSIT_USDC);
         f.txn.nullifiers[2] += 1;
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
@@ -573,6 +617,7 @@ contract PoolTest is PoolFixtureTest {
 
     /// @dev The same proof on a pool at another address (another D) fails, and so does one on another chain.
     function test_rejectsProofForAnotherDomain() public {
+        _assertAccepted(DEPOSIT_USDC, 0);
         _deployPool(makeAddr("other pool"), USDC_CAP, NATIVE_CAP);
         _fundAlice();
         _expectRevert(_load(DEPOSIT_USDC), abi.encodeWithSelector(Pool.InvalidProof.selector));
@@ -583,7 +628,7 @@ contract PoolTest is PoolFixtureTest {
         _expectRevert(_load(DEPOSIT_USDC), abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
-    /// @dev Every one of the 15 public inputs is bound by the proof: changing any one, the fee-lane MOOR fee, the
+    /// @dev Every one of the 19 public inputs is bound by the proof: changing any one, the fee-lane MOOR fee, the
     ///      native asset id (feeAsset) and the domain included, makes the verifier reject.
     function test_verifierRejectsAnyChangedPublicInput() public view {
         Fixture memory f = _load(RELAYED_USDC_WITHDRAWAL);
@@ -604,14 +649,20 @@ contract PoolTest is PoolFixtureTest {
         _submitUpTo(4);
         Fixture memory f = _load(RELAYED_USDC_WITHDRAWAL);
         // A wrong feeAsset or domain cannot be supplied by a caller; check the pool's own values are the proved ones.
-        assertEq(f.publicSignals[7], pool.FIELD_SIZE() - 100_000_500);
-        assertEq(f.publicSignals[8], pool.assetId(usdcAddress));
-        assertEq(f.publicSignals[9], f.ext.relayerFee);
-        assertEq(f.publicSignals[10], f.ext.refund);
-        assertEq(f.publicSignals[11], f.ext.feeLaneMoorFee);
-        assertEq(f.publicSignals[12], pool.feeAsset());
-        assertEq(f.publicSignals[13], uint256(keccak256(abi.encode(f.ext))) % pool.FIELD_SIZE());
-        assertEq(f.publicSignals[14], pool.domain());
+        for (uint256 j; j < OUTPUTS; ++j) {
+            assertEq(f.publicSignals[4 + j], f.txn.commitments[j]);
+        }
+        assertEq(f.publicSignals[9], pool.FIELD_SIZE() - 100_000_500);
+        assertEq(f.publicSignals[10], pool.assetId(usdcAddress));
+        // Outside a swap publicAmountOut and publicAssetOut are zero.
+        assertEq(f.publicSignals[11], 0);
+        assertEq(f.publicSignals[12], 0);
+        assertEq(f.publicSignals[13], f.ext.relayerFee);
+        assertEq(f.publicSignals[14], f.ext.refund);
+        assertEq(f.publicSignals[15], f.ext.feeLaneMoorFee);
+        assertEq(f.publicSignals[16], pool.feeAsset());
+        assertEq(f.publicSignals[17], uint256(keccak256(abi.encode(f.ext))) % pool.FIELD_SIZE());
+        assertEq(f.publicSignals[18], pool.domain());
     }
 
     function test_verifierRejectsMalformedProofs() public view {
@@ -699,6 +750,15 @@ contract PoolTest is PoolFixtureTest {
             .arm(address(pool), abi.encodeCall(Pool.transact, (inner.txn, inner.ext, inner.ciphertexts)));
         _expectRevert(_load(DEPOSIT_USDC), abi.encodeWithSelector(Pool.Reentrancy.selector));
         assertEq(pool.nextLeafIndex(), 0);
+    }
+
+    /// @dev The untampered fixture `i`, after the `before` fixtures ahead of it, is accepted; the state is rolled
+    ///      back, so a rejection test that follows shows its tampering alone made the difference.
+    function _assertAccepted(uint256 i, uint256 before) internal {
+        uint256 snapshot = vm.snapshotState();
+        _submitUpTo(before);
+        _submit(i);
+        vm.revertToState(snapshot);
     }
 
     function _assertBackingHolds() internal view {

@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { Hex } from 'viem';
+import type { Address, Hex } from 'viem';
 
 const PACKAGES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const CIRCUITS = join(PACKAGES, 'circuits');
@@ -103,3 +103,96 @@ export async function startAnvil(): Promise<Anvil> {
   stop();
   throw new Error('anvil did not start; is Foundry installed (anvil on PATH)?');
 }
+
+const mockAbi = [
+  {
+    type: 'function',
+    name: 'mint',
+    inputs: [
+      { name: 'to', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'transfer',
+    inputs: [
+      { name: 'to', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+    ],
+    outputs: [{ name: '', type: 'bool' }],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'deposit',
+    inputs: [],
+    outputs: [],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
+    name: 'setRate',
+    inputs: [
+      { name: 'tokenIn', type: 'address' },
+      { name: 'tokenOut', type: 'address' },
+      { name: 'numerator', type: 'uint256' },
+      { name: 'denominator', type: 'uint256' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+] as const;
+
+export const USDC_UNIT = 1_000_000n;
+export const DAI_UNIT = 10n ** 18n;
+export const ETH_UNIT = 10n ** 18n;
+/** The test-only router's fixed prices: 1 ETH = 3,000 USDC = 3,000 DAI. */
+const USD_PER_ETH = 3_000n;
+
+export interface SwapVenue {
+  weth: Address;
+  router: Address;
+  dai: Address;
+}
+
+type Deploy = (bytecode: Hex) => Promise<Address>;
+type Write = (request: {
+  address: Address;
+  functionName: 'mint' | 'transfer' | 'deposit' | 'setRate';
+  args?: readonly unknown[];
+  value?: bigint;
+}) => Promise<void>;
+
+/**
+ * TEST ONLY. A swap venue for a local chain: the test WETH9 and the test SwapRouter02 of PrivateSwapMocks.sol (a
+ * fixed price per pair, paid from its own balance), a second mock token ("DAI", 18 decimals), and the router funded
+ * with 1,000,000 USDC, 1,000,000 DAI and 300 WETH. Deploy it before the Pool, which takes the router and WETH.
+ */
+export async function deploySwapVenue(
+  deploy: Deploy,
+  write: Write,
+  usdc: Address,
+): Promise<SwapVenue> {
+  const weth = await deploy(forgeBytecode('PrivateSwapMocks.sol', 'MockWETH9'));
+  const router = await deploy(forgeBytecode('PrivateSwapMocks.sol', 'MockSwapRouter02'));
+  const dai = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
+  const rates: [Address, bigint, Address, bigint][] = [
+    [usdc, USDC_UNIT, dai, DAI_UNIT],
+    [weth, ETH_UNIT, usdc, USD_PER_ETH * USDC_UNIT],
+    [weth, ETH_UNIT, dai, USD_PER_ETH * DAI_UNIT],
+  ];
+  for (const [a, unitA, b, unitB] of rates) {
+    await write({ address: router, functionName: 'setRate', args: [a, b, unitB, unitA] });
+    await write({ address: router, functionName: 'setRate', args: [b, a, unitA, unitB] });
+  }
+  await write({ address: usdc, functionName: 'mint', args: [router, 1_000_000n * USDC_UNIT] });
+  await write({ address: dai, functionName: 'mint', args: [router, 1_000_000n * DAI_UNIT] });
+  await write({ address: weth, functionName: 'deposit', value: 300n * ETH_UNIT });
+  await write({ address: weth, functionName: 'transfer', args: [router, 300n * ETH_UNIT] });
+  return { weth, router, dai };
+}
+
+export { mockAbi };

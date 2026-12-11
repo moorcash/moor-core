@@ -3,6 +3,8 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
+import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 
@@ -28,8 +30,9 @@ contract VaultHandler is Test {
 
     constructor(MockERC20 token_) {
         token = token_;
-        tokenVault = new Vault(address(token_), CAP);
-        nativeVault = new Vault(address(0), CAP);
+        // No swaps here: the swap path is covered with real proofs in PoolSwap.t.sol.
+        tokenVault = new Vault(address(token_), CAP, ISwapRouter02(address(0)), IWETH9(address(0)));
+        nativeVault = new Vault(address(0), CAP, ISwapRouter02(address(0)), IWETH9(address(0)));
     }
 
     function depositToken(uint256 amount, uint256 fromSeed) external {

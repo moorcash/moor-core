@@ -13,6 +13,9 @@ import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVeri
 import {BareLedger} from "./mocks/LedgerHarnesses.sol";
 import {MockERC20} from "./mocks/MockTokens.sol";
 import {MockVerifier_NOT_SECURE} from "./mocks/MockVerifier_NOT_SECURE.sol";
+import {MockSwapRouter02, MockWETH9} from "./mocks/PrivateSwapMocks.sol";
+import {ISwapRouter02} from "../src/interfaces/ISwapRouter02.sol";
+import {IWETH9} from "../src/interfaces/IWETH9.sol";
 
 /// @notice ADR-0002 and master spec Part II section 5: no contract here has an owner, admin, pause, freeze, seize,
 ///         withdraw-only switch, upgrade or recovery function, and nobody can move or freeze backed funds through
@@ -57,7 +60,16 @@ contract NoPrivilegedPowersTest is Test {
         poolTokens[0] = address(token);
         uint256[] memory caps = new uint256[](1);
         caps[0] = 1000;
-        pool = new Pool(new JoinSplitVerifier_UNSAFE_TEST_KEYS(), 1 ether, poolTokens, caps, 0.01 ether, 0.01 ether);
+        pool = new Pool(
+            new JoinSplitVerifier_UNSAFE_TEST_KEYS(),
+            1 ether,
+            poolTokens,
+            caps,
+            0.01 ether,
+            0.01 ether,
+            ISwapRouter02(address(new MockSwapRouter02())),
+            IWETH9(address(new MockWETH9()))
+        );
         tokenVault = pool.vaultOf(address(token));
         nativeVault = pool.nativeVault();
         // Fill both vaults the only way there is: as their pool.
@@ -77,7 +89,7 @@ contract NoPrivilegedPowersTest is Test {
     function _adminCalls() internal view returns (bytes[] memory calls) {
         address t = address(token);
         address me = address(this);
-        calls = new bytes[](31);
+        calls = new bytes[](33);
         calls[0] = abi.encodeWithSignature("owner()");
         calls[1] = abi.encodeWithSignature("admin()");
         calls[2] = abi.encodeWithSignature("transferOwnership(address)", me);
@@ -109,6 +121,8 @@ contract NoPrivilegedPowersTest is Test {
         calls[28] = abi.encodeWithSignature("setUnstakeDelay(uint64)", uint64(1));
         calls[29] = abi.encodeWithSignature("setMaxRelayerFee(uint256)", 1);
         calls[30] = abi.encodeWithSignature("setMaxRefund(uint256)", 1);
+        calls[31] = abi.encodeWithSignature("setSwapRouter(address)", me);
+        calls[32] = abi.encodeWithSignature("setWrappedNative(address)", me);
     }
 
     function _targets() internal view returns (address[8] memory) {

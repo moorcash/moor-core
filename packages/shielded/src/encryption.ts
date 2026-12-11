@@ -124,6 +124,19 @@ export function encryptNote(params: EncryptNoteParams): Uint8Array {
   return concatBytes(epk, encrypted, outgoing);
 }
 
+/**
+ * The ciphertext of a swap's surplus note, made before the swap, when its value is not known yet: the plaintext
+ * carries value 0, and the scanner takes the value from SurplusNoteCommitted (`OpenContext.value`). The outgoing part
+ * is keyed to the value-0 commitment, so `decryptOutgoing` does not open it; the surplus is always the sender's own.
+ */
+export function encryptSurplusNote(
+  params: Omit<EncryptNoteParams, 'note' | 'memo'> & {
+    note: Omit<Note, 'value'>;
+  },
+): Uint8Array {
+  return encryptNote({ ...params, note: { ...params.note, value: 0n } });
+}
+
 export interface DecryptedNote {
   note: Note;
   /** The diversifier of the address the note was sent to, taken from the plaintext and checked against epk. */
@@ -138,6 +151,11 @@ interface OpenContext {
   rho: bigint;
   /** The commitment the pool published for this output. */
   commitment: bigint;
+  /**
+   * The value the pool set after the ciphertext was made: a swap's surplus note, whose value is known only once the
+   * router has paid (ADR-0030 P5). Its plaintext carries value 0 and the note takes this value instead.
+   */
+  value?: bigint;
 }
 
 function split(ciphertext: Uint8Array) {
@@ -177,11 +195,13 @@ function openPlaintext(
   let offset = 1;
   const take = (n: number) => plaintext.slice(offset, (offset += n));
   const diversifier = take(DIVERSIFIER_BYTES);
-  const value = bytesToBigIntLE(take(16));
+  const plaintextValue = bytesToBigIntLE(take(16));
   const assetId = bytesToBigIntLE(take(32));
   const rseed = take(32);
   const memo = take(MEMO_BYTES);
   if (!isFieldElement(assetId)) return undefined;
+  if (context.value !== undefined && plaintextValue !== 0n) return undefined;
+  const value = context.value ?? plaintextValue;
 
   const esk = ephemeralSecret(rseed, context.rho);
   const expectedEpk = diversifiedBase(context.chain, diversifier).multiply(esk).toRawBytes();

@@ -1,6 +1,7 @@
 /**
  * UNSAFE, TEST ONLY. Builds the join-split with the UNSAFE 2^16 test powers of tau (test/unsafe-ptau.ts), writes the
- * matching verifier contract and proves a sequence of real transactions for the contract tests:
+ * matching verifier contract and proves a sequence of real transactions for the contract tests (P1 actions, then
+ * Private Swaps against a mock router whose reference rates are written into the fixture):
  *   contracts/src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol
  *   contracts/test/fixtures/joinsplit-vk-unsafe-test.json
  *   contracts/test/fixtures/pool-transactions.json
@@ -19,6 +20,8 @@ import * as snarkjs from 'snarkjs';
 import {
   BLS12_381_R,
   CHAIN_FAMILY_EVM,
+  FEE_OUTPUT_SLOT,
+  MAIN_OUTPUTS,
   IncrementalMerkleTree,
   assetIdOf,
   buildJoinSplit,
@@ -32,16 +35,25 @@ import {
   moorFeeOf,
   moorFeeOnTop,
   nativeAssetId,
+  noteCommitmentFromOwner,
+  noteOwnerCommitment,
+  noteRcm,
+  outputRho,
   ownerKey,
   signedPublicAmount,
+  encodeV3Path,
+  swapDataHash,
+  swapFeeOf,
 } from '../../src/index';
 import type {
   ExtData,
+  JoinSplitRequest,
   JoinSplitWitness,
+  MainOutputSpec,
   Note,
-  OutputSpec,
   SpendInput,
   SpendingKey,
+  SwapData,
 } from '../../src/index';
 import { UNSAFE_DIR, unsafeTestPtau } from '../../test/unsafe-ptau';
 import { BUILD_DIR, CIRCUITS_DIR, compileCircuit } from '../circom';
@@ -73,6 +85,9 @@ const addressBytes = (a: string) => Buffer.from(a.slice(2), 'hex');
 const CHAIN_ID = 84532n;
 const POOL = addressOf('pool');
 const USDC = addressOf('usdc');
+// A second ERC-20 for token-to-token swaps, and the wrapped native coin the router trades instead of the native coin.
+const DAI = addressOf('dai');
+const WETH = addressOf('weth');
 const ALICE_ADDRESS = addressOf('alice');
 const RELAYER_ADDRESS = addressOf('relayer');
 const RECIPIENT_ADDRESS = addressOf('recipient');
@@ -85,6 +100,7 @@ const DOMAIN = domainValue(
 );
 const NATIVE = nativeAssetId(CHAIN_FAMILY_EVM, CHAIN_ID);
 const USDC_ASSET = assetIdOf(CHAIN_FAMILY_EVM, CHAIN_ID, addressBytes(USDC));
+const DAI_ASSET = assetIdOf(CHAIN_FAMILY_EVM, CHAIN_ID, addressBytes(DAI));
 const ETHER = 10n ** 18n;
 
 interface Account {
@@ -102,15 +118,34 @@ function account(name: string): Account {
 const alice = account('alice');
 const bob = account('bob');
 const tree = new IncrementalMerkleTree();
+/** Every leaf inserted into `tree`, so a swap's root after can be computed on a copy. */
+const leaves: bigint[] = [];
+
+function insertLeaf(leaf: bigint): number {
+  leaves.push(leaf);
+  return tree.insert(leaf);
+}
+
+function rootWith(extra: readonly bigint[]): bigint {
+  const copy = new IncrementalMerkleTree();
+  for (const leaf of [...leaves, ...extra]) copy.insert(leaf);
+  return copy.root;
+}
 
 interface Output {
-  spec: OutputSpec;
+  spec: MainOutputSpec;
   diversifier: bigint;
 }
 
-function output(label: string, value: bigint, owner: Account, d: bigint): Output {
+function output(
+  label: string,
+  value: bigint,
+  owner: Account,
+  d: bigint,
+  asset: 'in' | 'out' = 'in',
+): Output {
   return {
-    spec: { value, owner: owner.owner(d), rseed: digest(`out-rseed/${label}`) },
+    spec: { value, owner: owner.owner(d), rseed: digest(`out-rseed/${label}`), asset },
     diversifier: d,
   };
 }
@@ -133,6 +168,15 @@ interface Built {
   firstLeafIndex: number;
   rootAfter: bigint;
   spendable: SpendInput[];
+  swap?: BuiltSwap;
+}
+
+interface BuiltSwap {
+  data: SwapData;
+  surplusCiphertext: Buffer;
+  /** The router output the tests set by default, and the surplus note it gives. */
+  referenceAmountOut: bigint;
+  surplusCommitment: bigint;
 }
 
 interface Request {
@@ -143,13 +187,20 @@ interface Request {
   assetId: bigint;
   mainInputs: [SpendInput, SpendInput];
   feeInput: SpendInput;
-  mainOutputs: [Output, Output];
+  /** One to four main outputs; zero-value notes to Alice fill the remaining main slots. */
+  mainOutputs: Output[];
   feeOutput: Output;
-  ext: Omit<ExtData, 'relayer' | 'deadline' | 'ciphertextHashes'>;
+  ext: Omit<ExtData, 'relayer' | 'deadline' | 'ciphertextHashes' | 'swapDataHash'>;
 }
 
 function build(request: Request): Built {
-  const ciphertexts = [0, 1, 2].map((j) =>
+  const mainOutputs = [...request.mainOutputs];
+  while (mainOutputs.length < MAIN_OUTPUTS) {
+    mainOutputs.push(output(`${request.name}/pad${mainOutputs.length}`, 0n, alice, 7n));
+  }
+  if (mainOutputs.length !== MAIN_OUTPUTS) throw new Error('at most four main outputs');
+  const outputs = [...mainOutputs, request.feeOutput];
+  const ciphertexts = outputs.map((_, j) =>
     Buffer.concat([
       digest(`ct/${request.name}/${j}/0`),
       digest(`ct/${request.name}/${j}/1`),
@@ -160,11 +211,8 @@ function build(request: Request): Built {
     ...request.ext,
     relayer: 0n,
     deadline: DEADLINE,
-    ciphertextHashes: [
-      keccakInt(ciphertexts[0]!),
-      keccakInt(ciphertexts[1]!),
-      keccakInt(ciphertexts[2]!),
-    ],
+    ciphertextHashes: ciphertexts.map(keccakInt) as unknown as ExtData['ciphertextHashes'],
+    swapDataHash: 0n,
   };
 
   const publicAmount = signedPublicAmount(ext);
@@ -176,7 +224,7 @@ function build(request: Request): Built {
     feeAsset: NATIVE,
     mainInputs: request.mainInputs,
     feeInput: request.feeInput,
-    mainOutputs: [request.mainOutputs[0].spec, request.mainOutputs[1].spec],
+    mainOutputs: mainOutputs.map((o) => o.spec) as unknown as JoinSplitRequest['mainOutputs'],
     feeOutput: request.feeOutput.spec,
     publicAmount,
     publicAsset: publicAmount === 0n ? 0n : request.assetId,
@@ -186,11 +234,10 @@ function build(request: Request): Built {
     extDataHash: extDataHash(ext),
   });
   const firstLeafIndex = tree.size;
-  const outputs = [...request.mainOutputs, request.feeOutput];
   const spendable = witness.outputs.map((note: Note, j) => ({
     note,
     diversifier: outputs[j]!.diversifier,
-    position: tree.insert(witness.commitments[j]!),
+    position: insertLeaf(witness.commitments[j]!),
   }));
   return {
     name: request.name,
@@ -202,6 +249,128 @@ function build(request: Request): Built {
     firstLeafIndex,
     rootAfter: tree.root,
     spendable,
+  };
+}
+
+interface SwapRequest {
+  name: string;
+  sender: string;
+  /** Token addresses as integers, 0 for the native coin. */
+  tokenIn: bigint;
+  tokenOut: bigint;
+  assetIn: bigint;
+  assetOut: bigint;
+  path: Uint8Array;
+  /** E, what leaves the input notes: amountIn plus the 0.20% swap fee. */
+  entered: bigint;
+  relayerFee: bigint;
+  mainInputs: [SpendInput, SpendInput];
+  feeInput: SpendInput;
+  /** Main outputs: input-asset change and output-asset notes; minOut is the total of the 'out' ones. */
+  mainOutputs: Output[];
+  feeOutput: Output;
+  surplusOwner: Account;
+  surplusDiversifier: bigint;
+  referenceAmountOut: bigint;
+}
+
+/**
+ * A Private Swap (ADR-0030 P5): the proof spends E of the input asset and makes the in-proof output-asset notes worth
+ * minOut; the Pool makes the surplus note from P_s on chain. Built against the current tree but not inserted into it,
+ * so every swap fixture can be submitted after the P1 fixtures in any order.
+ */
+function buildSwap(request: SwapRequest): Built {
+  const mainOutputs = [...request.mainOutputs];
+  while (mainOutputs.length < MAIN_OUTPUTS) {
+    mainOutputs.push(output(`${request.name}/pad${mainOutputs.length}`, 0n, alice, 7n));
+  }
+  const outputs = [...mainOutputs, request.feeOutput];
+  const ciphertext = (j: number | string) =>
+    Buffer.concat([0, 1, 2].map((k) => digest(`ct/${request.name}/${j}/${k}`)));
+  const ciphertexts = outputs.map((_, j) => ciphertext(j));
+  const surplusCiphertext = ciphertext('surplus');
+  const minOut = mainOutputs
+    .filter((o) => o.spec.asset === 'out')
+    .reduce((sum, o) => sum + o.spec.value, 0n);
+  const fee = swapFeeOf(request.entered);
+  const amountIn = request.entered - fee;
+  if (swapFeeOf(amountIn + fee) !== fee) throw new Error(`${request.name}: inconsistent swap fee`);
+
+  const amounts = { extAmount: -amountIn, moorFee: fee };
+  const witnessFor = (extDataHashValue: bigint, feeLaneMoorFee: bigint) =>
+    buildJoinSplit({
+      domain: DOMAIN,
+      tree,
+      key: alice.key,
+      assetId: request.assetIn,
+      assetOut: request.assetOut,
+      feeAsset: NATIVE,
+      mainInputs: request.mainInputs,
+      feeInput: request.feeInput,
+      mainOutputs: mainOutputs.map((o) => o.spec) as unknown as JoinSplitRequest['mainOutputs'],
+      feeOutput: request.feeOutput.spec,
+      publicAmount: signedPublicAmount(amounts),
+      publicAsset: request.assetIn,
+      publicAmountOut: minOut,
+      publicAssetOut: request.assetOut,
+      relayerFee: request.relayerFee,
+      refund: 0n,
+      feeLaneMoorFee,
+      extDataHash: extDataHashValue,
+    });
+
+  // The nullifiers do not depend on extDataHash: a first build gives them, so rho_s and P_s are known before the
+  // swap data is hashed (rho_s = H(rho; nf_0, nf_1, nf_fee, 5), the next output index after the proof's five).
+  const { nullifiers } = witnessFor(0n, 0n);
+  const rhoS = outputRho(nullifiers, MAIN_OUTPUTS + 1);
+  const surplusP = noteOwnerCommitment(
+    request.surplusOwner.owner(request.surplusDiversifier),
+    rhoS,
+    noteRcm(digest(`surplus-rseed/${request.name}`), rhoS),
+  );
+  const data: SwapData = {
+    tokenOut: request.tokenOut,
+    minOut,
+    path: request.path,
+    surplusP,
+    surplusCiphertextHash: keccakInt(surplusCiphertext),
+  };
+  const ext: ExtData = {
+    recipient: 0n,
+    relayer: 0n,
+    ...amounts,
+    relayerFee: request.relayerFee,
+    refund: 0n,
+    feeLaneMoorFee: 0n,
+    deadline: DEADLINE,
+    token: request.tokenIn,
+    ciphertextHashes: ciphertexts.map(keccakInt) as unknown as ExtData['ciphertextHashes'],
+    swapDataHash: swapDataHash(data),
+  };
+  ext.feeLaneMoorFee = feeLaneMoorFeeFor(ext);
+  const witness = witnessFor(extDataHash(ext), ext.feeLaneMoorFee);
+
+  const surplus = request.referenceAmountOut - minOut;
+  if (surplus < 0n) throw new Error(`${request.name}: the reference output is below minOut`);
+  const surplusCommitment = noteCommitmentFromOwner(DOMAIN, surplus, request.assetOut, surplusP);
+  return {
+    name: request.name,
+    sender: request.sender,
+    value: 0n,
+    ext,
+    ciphertexts,
+    witness,
+    firstLeafIndex: tree.size,
+    rootAfter: rootWith(
+      surplus === 0n ? witness.commitments : [...witness.commitments, surplusCommitment],
+    ),
+    spendable: [],
+    swap: {
+      data,
+      surplusCiphertext,
+      referenceAmountOut: request.referenceAmountOut,
+      surplusCommitment,
+    },
   };
 }
 
@@ -279,7 +448,7 @@ function scenarios(): Built[] {
   // is split in two so the later transactions have a fee-lane note each.
   const ethEntered = ETHER / 2n;
   const ethFee = moorFeeOf(ethEntered);
-  const ethNote = relayedSend.spendable[2]!;
+  const ethNote = relayedSend.spendable[FEE_OUTPUT_SLOT]!;
   const spareFeeNote = ETHER / 10n;
   const selfWithdrawal = build({
     name: 'self-submitted ETH withdrawal',
@@ -353,8 +522,9 @@ function scenarios(): Built[] {
     refund: nativeRefund,
     moorFee: nativeFee,
     token: 0n,
+    swapDataHash: 0n,
   };
-  const mainNote = relayedWithdrawal.spendable[2]!;
+  const mainNote = relayedWithdrawal.spendable[FEE_OUTPUT_SLOT]!;
   const spareNote = selfWithdrawal.spendable[1]!;
   const relayedNativeWithdrawal = build({
     name: 'relayed ETH withdrawal, relayer fee and refund inside the main-lane MOOR fee',
@@ -375,6 +545,149 @@ function scenarios(): Built[] {
     ext: { ...nativeExt, feeLaneMoorFee: feeLaneMoorFeeFor(nativeExt) },
   });
 
+  // Two deposits that split into four notes each, so the swaps below have inputs and fee-lane notes of their own.
+  const usdcSplit = [400_000_000n, 300_000_000n, 200_000_000n, 100_000_000n];
+  const depositUsdcSplit = build({
+    name: 'deposit USDC into four notes',
+    sender: ALICE_ADDRESS,
+    assetId: USDC_ASSET,
+    mainInputs: [dummy('t6/a', USDC_ASSET, alice.key), dummy('t6/b', USDC_ASSET, alice.key)],
+    mainOutputs: usdcSplit.map((v, j) => output(`t6/${j}`, v, alice, 20n + BigInt(j))),
+    ...none('t6'),
+    ext: {
+      recipient: 0n,
+      extAmount: 1_000_000_000n,
+      relayerFee: 0n,
+      refund: 0n,
+      moorFee: 0n,
+      feeLaneMoorFee: 0n,
+      token: addressInt(USDC),
+    },
+  });
+  const depositEthSplit = build({
+    name: 'deposit ETH into four notes',
+    sender: ALICE_ADDRESS,
+    value: ETHER,
+    assetId: NATIVE,
+    mainInputs: [dummy('t7/a', NATIVE, alice.key), dummy('t7/b', NATIVE, alice.key)],
+    mainOutputs: [0, 1, 2, 3].map((j) => output(`t7/${j}`, ETHER / 4n, alice, 30n + BigInt(j))),
+    ...none('t7'),
+    ext: {
+      recipient: 0n,
+      extAmount: ETHER,
+      relayerFee: 0n,
+      refund: 0n,
+      moorFee: 0n,
+      feeLaneMoorFee: 0n,
+      token: 0n,
+    },
+  });
+  const usdcNotes = depositUsdcSplit.spendable;
+  const ethNotes = depositEthSplit.spendable;
+  const swapRelayerFee = 10n ** 15n;
+  const relayedFee = (note: SpendInput, label: string) => ({
+    relayerFee: swapRelayerFee,
+    feeInput: note,
+    feeOutput: output(
+      `${label}/fee`,
+      note.note.value - swapRelayerFee - moorFeeOnTop(swapRelayerFee),
+      alice,
+      40n,
+    ),
+  });
+
+  // USDC to DAI, one hop, relayed. E = 300,000,250 puts the 0.20% fee on a half: 600,000.5 -> 600,001. The reference
+  // rate is 1 USDC = 1 DAI (1e6 base units to 1e18): 299,400,249 USDC units give 299.400249 DAI against minOut 299.
+  const swapUsdcDai = buildSwap({
+    name: 'relayed swap USDC to DAI, one hop',
+    sender: RELAYER_ADDRESS,
+    tokenIn: addressInt(USDC),
+    tokenOut: addressInt(DAI),
+    assetIn: USDC_ASSET,
+    assetOut: DAI_ASSET,
+    path: encodeV3Path([addressInt(USDC), addressInt(DAI)], [100]),
+    entered: 300_000_250n,
+    mainInputs: [usdcNotes[0]!, dummy('s0/b', USDC_ASSET, alice.key)],
+    mainOutputs: [
+      output('s0/0', 400_000_000n - 300_000_250n, alice, 41n),
+      output('s0/1', 99n * ETHER, alice, 42n, 'out'),
+      output('s0/2', 200n * ETHER, bob, 43n, 'out'),
+    ],
+    ...relayedFee(ethNotes[0]!, 's0'),
+    surplusOwner: alice,
+    surplusDiversifier: 44n,
+    referenceAmountOut: 299_400_249n * 10n ** 12n,
+  });
+  if (swapFeeOf(300_000_250n) !== 600_001n) throw new Error('the swap fee half-up case moved');
+
+  // Native coin in: wrapped to WETH for the router. The relayer fee still comes from the fee lane with its 0.10% fee
+  // (ADR-0030 P6). Reference rate 1 ETH = 2,000 USDC: 0.1996 ETH gives 399.2 USDC against minOut 390.
+  const swapEthUsdc = buildSwap({
+    name: 'relayed swap ETH to USDC, native input',
+    sender: RELAYER_ADDRESS,
+    tokenIn: 0n,
+    tokenOut: addressInt(USDC),
+    assetIn: NATIVE,
+    assetOut: USDC_ASSET,
+    path: encodeV3Path([addressInt(WETH), addressInt(USDC)], [500]),
+    entered: ETHER / 5n,
+    mainInputs: [ethNotes[1]!, dummy('s1/b', NATIVE, alice.key)],
+    mainOutputs: [
+      output('s1/0', ETHER / 4n - ETHER / 5n, alice, 45n),
+      output('s1/1', 290_000_000n, alice, 46n, 'out'),
+      output('s1/2', 100_000_000n, bob, 47n, 'out'),
+    ],
+    ...relayedFee(ethNotes[2]!, 's1'),
+    surplusOwner: alice,
+    surplusDiversifier: 48n,
+    referenceAmountOut: 399_200_000n,
+  });
+
+  // Native coin out: the router pays WETH to the native vault, which unwraps it. 199.6 USDC gives 0.0998 ETH.
+  const swapUsdcEth = buildSwap({
+    name: 'relayed swap USDC to ETH, native output',
+    sender: RELAYER_ADDRESS,
+    tokenIn: addressInt(USDC),
+    tokenOut: 0n,
+    assetIn: USDC_ASSET,
+    assetOut: NATIVE,
+    path: encodeV3Path([addressInt(USDC), addressInt(WETH)], [500]),
+    entered: 200_000_000n,
+    mainInputs: [usdcNotes[1]!, dummy('s2/b', USDC_ASSET, alice.key)],
+    mainOutputs: [
+      output('s2/0', 100_000_000n, alice, 49n),
+      output('s2/1', (ETHER * 9n) / 100n, alice, 50n, 'out'),
+    ],
+    ...relayedFee(ethNotes[3]!, 's2'),
+    surplusOwner: alice,
+    surplusDiversifier: 51n,
+    referenceAmountOut: (ETHER * 998n) / 10_000n,
+  });
+
+  // Two hops, USDC -> WETH -> DAI, submitted by Alice herself: no relayer fee, so no fee-lane MOOR fee.
+  const swapMultiHop = buildSwap({
+    name: 'self-submitted swap USDC to DAI, two hops',
+    sender: ALICE_ADDRESS,
+    tokenIn: addressInt(USDC),
+    tokenOut: addressInt(DAI),
+    assetIn: USDC_ASSET,
+    assetOut: DAI_ASSET,
+    path: encodeV3Path([addressInt(USDC), addressInt(WETH), addressInt(DAI)], [500, 3000]),
+    entered: 100_000_000n,
+    relayerFee: 0n,
+    mainInputs: [usdcNotes[2]!, dummy('s3/b', USDC_ASSET, alice.key)],
+    mainOutputs: [
+      output('s3/0', 100_000_000n, alice, 52n),
+      output('s3/1', 50n * ETHER, alice, 53n, 'out'),
+      output('s3/2', 40n * ETHER, bob, 54n, 'out'),
+    ],
+    feeInput: dummy('s3/fee', NATIVE, alice.key),
+    feeOutput: output('s3/fee', 0n, alice, 7n),
+    surplusOwner: alice,
+    surplusDiversifier: 55n,
+    referenceAmountOut: 99_800_000n * 10n ** 12n,
+  });
+
   return [
     depositUsdc,
     depositEth,
@@ -382,6 +695,12 @@ function scenarios(): Built[] {
     selfWithdrawal,
     relayedWithdrawal,
     relayedNativeWithdrawal,
+    depositUsdcSplit,
+    depositEthSplit,
+    swapUsdcDai,
+    swapEthUsdc,
+    swapUsdcEth,
+    swapMultiHop,
   ];
 }
 
@@ -465,8 +784,21 @@ for (const tx of scenarios()) {
       deadline: ext.deadline.toString(),
       token: address(ext.token),
       ciphertextHashes: ext.ciphertextHashes.map(hex32),
+      swapDataHash: hex32(ext.swapDataHash),
     },
     ciphertexts: tx.ciphertexts.map(hexBytes),
+    ...(tx.swap && {
+      swap: {
+        tokenOut: address(tx.swap.data.tokenOut),
+        minOut: tx.swap.data.minOut.toString(),
+        path: hexBytes(tx.swap.data.path),
+        surplusP: hex32(tx.swap.data.surplusP),
+        surplusCiphertextHash: hex32(tx.swap.data.surplusCiphertextHash),
+        surplusCiphertext: hexBytes(tx.swap.surplusCiphertext),
+        referenceAmountOut: tx.swap.referenceAmountOut.toString(),
+        surplusCommitment: hex32(tx.swap.surplusCommitment),
+      },
+    }),
     publicSignals: tx.witness.publicSignals.map(hex32),
     firstLeafIndex: tx.firstLeafIndex,
     rootAfter: hex32(tx.rootAfter),
@@ -481,12 +813,15 @@ await writeFormatted(
     chainId: CHAIN_ID.toString(),
     pool: POOL,
     usdc: USDC,
+    dai: DAI,
+    weth: WETH,
     alice: ALICE_ADDRESS,
     relayer: RELAYER_ADDRESS,
     recipient: RECIPIENT_ADDRESS,
     domain: hex32(DOMAIN),
     nativeAssetId: hex32(NATIVE),
     usdcAssetId: hex32(USDC_ASSET),
+    daiAssetId: hex32(DAI_ASSET),
     transactions,
   }),
 );

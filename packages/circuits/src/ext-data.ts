@@ -22,7 +22,8 @@ export interface ExtData {
   moorFee: bigint;
   /**
    * The 0.10% MOOR fee on the native coin the fee lane pays out (relayer fee and refund), from the fee lane. Zero when
-   * the main lane is a native-coin withdrawal, whose `moorFee` already counts the relayer fee and refund.
+   * the main lane is a native-coin withdrawal, whose `moorFee` already counts the relayer fee and refund. A Private
+   * Swap always pays it, also when its input is the native coin (ADR-0030 P6).
    */
   feeLaneMoorFee: bigint;
   deadline: bigint;
@@ -31,8 +32,16 @@ export interface ExtData {
    * relayed send never names its asset in calldata; when the public amount is non-zero, zero means the native coin.
    */
   token: bigint;
-  /** Hashes of the three output ciphertexts, main outputs first, so a submitter cannot swap them. */
-  ciphertextHashes: readonly [bigint, bigint, bigint];
+  /**
+   * Hashes of the five output ciphertexts, main outputs 0 to 3 first, then the fee output, so a submitter cannot swap
+   * them. Every output, dummies included, carries one (ADR-0026 W1, ADR-0030).
+   */
+  ciphertextHashes: readonly [bigint, bigint, bigint, bigint, bigint];
+  /**
+   * keccak256(abi.encode(SwapData)) on a Private Swap, zero for deposit, send and withdrawal (ADR-0030 P5). Its place
+   * at the end of the struct is provisional: ADR-0030 leaves the exact ExtData layout open.
+   */
+  swapDataHash: bigint;
 }
 
 const ADDRESS_BOUND = 1n << 160n;
@@ -63,6 +72,7 @@ export function encodeExtData(ext: ExtData): Uint8Array {
     uintWord(ext.deadline, WORD_BOUND, 'deadline'),
     uintWord(ext.token, ADDRESS_BOUND, 'token'),
     ...ext.ciphertextHashes.map((h, i) => uintWord(h, WORD_BOUND, `ciphertextHashes[${i}]`)),
+    uintWord(ext.swapDataHash, WORD_BOUND, 'swapDataHash'),
   ];
   const out = new Uint8Array(32 * words.length);
   words.forEach((word, i) => out.set(word, 32 * i));
@@ -118,11 +128,13 @@ export function moorFeeOnTop(paidOut: bigint): bigint {
 /**
  * The fee lane's MOOR fee for this ExtData, as the contract requires it. Every native coin the fee lane sends to a
  * 0x address pays 0.10%: E_fee = relayerFee + refund + feeLaneMoorFee. A native-coin withdrawal already counts the
- * relayer fee and refund in its main-lane E, so its fee lane pays none.
+ * relayer fee and refund in its main-lane E, so its fee lane pays none. A Private Swap (non-zero swapDataHash) gets no
+ * such waiver, also when it spends the native coin: its swap fee covers only the amount entered (ADR-0030 P6).
  */
 export function feeLaneMoorFeeFor(
-  ext: Pick<ExtData, 'extAmount' | 'token' | 'relayerFee' | 'refund'>,
+  ext: Pick<ExtData, 'extAmount' | 'token' | 'relayerFee' | 'refund' | 'swapDataHash'>,
 ): bigint {
-  if (ext.extAmount < 0n && ext.token === 0n) return 0n;
+  const nativeWithdrawal = ext.extAmount < 0n && ext.token === 0n && ext.swapDataHash === 0n;
+  if (nativeWithdrawal) return 0n;
   return moorFeeOnTop(ext.relayerFee + ext.refund);
 }

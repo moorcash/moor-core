@@ -137,7 +137,7 @@ describe('note merging', () => {
     expect(scanner.balance(usdcAsset)).toBe(600n);
     expect(scanner.balance(feeAsset)).toBe(ETH - relayerFee - merge.fees.feeLaneMoorFee);
     // The merged note (100 + 200) is Alice's: her scanner found it at a new leaf.
-    expect(scanner.notes().some((n) => n.note.value === 300n && n.position >= 6)).toBe(true);
+    expect(scanner.notes().some((n) => n.note.value === 300n && n.position >= 5)).toBe(true);
   });
 });
 

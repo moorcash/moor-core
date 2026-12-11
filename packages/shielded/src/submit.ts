@@ -9,7 +9,7 @@ export class TransactionRevertedError extends Error {
 }
 
 /**
- * Self-submission: the user's own 0x account sends Pool.transact and pays the gas, so the fee lane carries dummies.
+ * Self-submission: the user's own 0x account sends Pool.transact or Pool.swap and pays the gas, so the fee lane carries dummies.
  * For a token deposit it first sets the vault's allowance to exactly the deposit. It waits for each receipt and
  * throws if a transaction reverted. The sender is public: a self-submitted send or withdrawal links that account to
  * the transaction, which only a relayer avoids.

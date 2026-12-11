@@ -1,6 +1,8 @@
 /**
  * UNSAFE TEST KEYS. A local chain for the MOOR app: Anvil (Prague) on a fixed port with the UNSAFE join-split
- * verifier, a Pool for ETH and a mock USDC, and 10,000 USDC minted to Anvil's first two accounts. Also a
+ * verifier, a Pool for ETH, a mock USDC and a mock DAI, and 10,000 USDC and 10,000 DAI minted to Anvil's first two
+ * accounts. Private Swaps go through a TEST-ONLY router with fixed prices (1 ETH = 3,000 USDC = 3,000 DAI) and a
+ * test WETH9 (`deploySwapVenue`), not Uniswap. Also a
  * RelayerRegistry over a mock stake token, with the minimum stake minted to Anvil account 5 so a local relayer can
  * register with it (the app's dev-chain runner starts moor-relayer that way). Prints one JSON line with the addresses
  * and the proving files, then keeps Anvil running until the process is stopped.
@@ -18,29 +20,23 @@ import { foundry } from 'viem/chains';
 
 import { poolAbi, relayerRegistryAbi } from '@moor/contracts';
 
-import { forgeBuild, forgeBytecode, unsafeProvingArtifacts } from '../test/e2e/local-chain';
+import {
+  DAI_UNIT,
+  USDC_UNIT,
+  deploySwapVenue,
+  forgeBuild,
+  forgeBytecode,
+  mockAbi,
+  unsafeProvingArtifacts,
+} from '../test/e2e/local-chain';
 
-const USDC_UNIT = 1_000_000n;
-const MINTED = 10_000n * USDC_UNIT;
+const MINTED = 10_000n;
 const MIN_STAKE = 100n * 10n ** 18n;
 const UNSTAKE_DELAY = 7n * 24n * 3600n;
 /** Anvil account 5: the local relayer's hot wallet, which registers and stakes. */
 const RELAYER_ACCOUNT = 5;
 const port = Number(process.argv[2] ?? 8545);
 const rpc = `http://127.0.0.1:${port}`;
-
-const mintAbi = [
-  {
-    type: 'function',
-    name: 'mint',
-    inputs: [
-      { name: 'to', type: 'address' },
-      { name: 'amount', type: 'uint256' },
-    ],
-    outputs: [],
-    stateMutability: 'nonpayable',
-  },
-] as const;
 
 async function listening(): Promise<boolean> {
   try {
@@ -125,13 +121,25 @@ async function main() {
     forgeBytecode('JoinSplitVerifier_UNSAFE_TEST_KEYS.sol', 'JoinSplitVerifier_UNSAFE_TEST_KEYS'),
   );
   const usdc = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
+  const write = async (request: {
+    address: Address;
+    functionName: 'mint' | 'transfer' | 'deposit' | 'setRate';
+    args?: readonly unknown[];
+    value?: bigint;
+  }) => {
+    const hash = await deployer.writeContract({ abi: mockAbi, ...request } as never);
+    await client.waitForTransactionReceipt({ hash });
+  };
+  const venue = await deploySwapVenue((bytecode) => deploy(bytecode), write, usdc);
   const pool = await deploy(forgeBytecode('Pool.sol', 'Pool'), [
     verifier,
     parseEther('100'),
-    [usdc],
-    [1_000_000n * USDC_UNIT],
+    [usdc, venue.dai],
+    [1_000_000n * USDC_UNIT, 1_000_000n * DAI_UNIT],
     parseEther('0.01'),
     parseEther('0.001'),
+    venue.router,
+    venue.weth,
   ]);
   const stakeToken = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
   const registry = await deploy(
@@ -139,16 +147,12 @@ async function main() {
     [stakeToken, MIN_STAKE, UNSTAKE_DELAY],
     relayerRegistryAbi,
   );
-  const mint = async (token: Address, to: Address, amount: bigint) =>
-    client.waitForTransactionReceipt({
-      hash: await deployer.writeContract({
-        address: token,
-        abi: mintAbi,
-        functionName: 'mint',
-        args: [to, amount],
-      }),
-    });
-  for (const to of accounts.slice(0, 2)) await mint(usdc, to, MINTED);
+  const mint = (token: Address, to: Address, amount: bigint) =>
+    write({ address: token, functionName: 'mint', args: [to, amount] });
+  for (const to of accounts.slice(0, 2)) {
+    await mint(usdc, to, MINTED * USDC_UNIT);
+    await mint(venue.dai, to, MINTED * DAI_UNIT);
+  }
   await mint(stakeToken, accounts[RELAYER_ACCOUNT]!, MIN_STAKE);
 
   // The app's dev-chain runner reads this one JSON line from stdout to write its env file.
@@ -158,6 +162,9 @@ async function main() {
       chainId: foundry.id,
       pool,
       usdc,
+      dai: venue.dai,
+      weth: venue.weth,
+      swapRouter: venue.router,
       registry,
       stakeToken,
       minStake: MIN_STAKE.toString(),

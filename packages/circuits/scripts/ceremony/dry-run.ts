@@ -98,7 +98,8 @@ try {
   step('phase 2: finalize (zkey verify from the r1cs) and export the verification key');
   await phase2Finalize(dir, circuit);
 
-  // The verifier renderer is built for IJoinSplitVerifier (15 public inputs); other circuits stop at the key.
+  // The verifier renderer is built for IJoinSplitVerifier (the 19 public inputs of PUBLIC_INPUTS); other circuits
+  // stop at the key.
   if (circuit === 'joinsplit_32') {
     step('Solidity verifier from the ceremony key');
     await writeVerifier(dir, circuit, 'JoinSplitVerifier_UNSAFE_DRY_RUN');

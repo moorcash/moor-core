@@ -3,7 +3,10 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
+import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Vault} from "../../src/pool/Vault.sol";
+import {MockSwapRouter02, MockWETH9} from "../mocks/PrivateSwapMocks.sol";
 import {BlocklistToken, FeeOnTransferToken, MockERC20, ShrinkableToken} from "../mocks/MockTokens.sol";
 
 contract RejectsNative {}
@@ -16,11 +19,15 @@ contract VaultTest is Test {
     Vault internal tokenVault;
     Vault internal nativeVault;
     address internal user = makeAddr("user");
+    ISwapRouter02 internal router;
+    IWETH9 internal weth;
 
     function setUp() public {
+        router = ISwapRouter02(address(new MockSwapRouter02()));
+        weth = IWETH9(address(new MockWETH9()));
         token = new MockERC20();
-        tokenVault = new Vault(address(token), CAP);
-        nativeVault = new Vault(address(0), 1 ether);
+        tokenVault = new Vault(address(token), CAP, router, weth);
+        nativeVault = new Vault(address(0), 1 ether, router, weth);
         token.mint(user, 10_000e6);
         vm.prank(user);
         token.approve(address(tokenVault), type(uint256).max);
@@ -83,7 +90,7 @@ contract VaultTest is Test {
 
     function test_rejectsFeeOnTransferDeposits() public {
         FeeOnTransferToken fot = new FeeOnTransferToken();
-        Vault vault = new Vault(address(fot), CAP);
+        Vault vault = new Vault(address(fot), CAP, router, weth);
         fot.mint(user, 1_000);
         vm.prank(user);
         fot.approve(address(vault), 1_000);
@@ -93,7 +100,7 @@ contract VaultTest is Test {
 
     function test_payoutRevertsWhenBalanceFallsBelowBacked() public {
         ShrinkableToken shrinking = new ShrinkableToken();
-        Vault vault = new Vault(address(shrinking), CAP);
+        Vault vault = new Vault(address(shrinking), CAP, router, weth);
         shrinking.mint(user, 1_000);
         vm.prank(user);
         shrinking.approve(address(vault), 1_000);
@@ -169,7 +176,7 @@ contract VaultTest is Test {
 
     function test_frozenFeeRecipientBlocksOnlyTheSweep() public {
         BlocklistToken blocklist = new BlocklistToken();
-        Vault vault = new Vault(address(blocklist), CAP);
+        Vault vault = new Vault(address(blocklist), CAP, router, weth);
         blocklist.mint(user, 100e6);
         vm.prank(user);
         blocklist.approve(address(vault), 100e6);
@@ -189,7 +196,7 @@ contract VaultTest is Test {
     /// @dev A sweep leaves the balance covering `backed`; a token that lost balance under the vault fails the sweep.
     function test_sweepRevertsWhenBalanceWouldFallBelowBacked() public {
         ShrinkableToken shrinking = new ShrinkableToken();
-        Vault vault = new Vault(address(shrinking), CAP);
+        Vault vault = new Vault(address(shrinking), CAP, router, weth);
         shrinking.mint(user, 1_000);
         vm.prank(user);
         shrinking.approve(address(vault), 1_000);
@@ -200,10 +207,48 @@ contract VaultTest is Test {
         vault.sweepFees();
     }
 
-    function test_hasNoReceiveOrFallback() public {
+    /// @dev The only native coin a vault takes outside a deposit is the native vault's own unwrap of swap output, so
+    ///      `receive` accepts the wrapped native coin as sender in the native vault and nothing else.
+    function test_acceptsNativeOnlyFromTheWrappedNativeCoinInTheNativeVault() public {
         (bool ok,) = address(nativeVault).call{value: 1}("");
         assertFalse(ok);
         (ok,) = address(tokenVault).call{value: 1}("");
         assertFalse(ok);
+        vm.deal(address(weth), 1);
+        vm.prank(address(weth));
+        (ok,) = address(tokenVault).call{value: 1}("");
+        assertFalse(ok);
+        vm.prank(address(weth));
+        (ok,) = address(nativeVault).call{value: 1}("");
+        assertTrue(ok);
+    }
+
+    /// @dev Between `prepareSwapCredit` and `creditSwap` the output vault's guard is held: no deposit, payout, sweep
+    ///      or second swap can move its balance while the output is measured.
+    function test_swapCreditHoldsTheGuard() public {
+        tokenVault.depositToken(user, 100e6);
+        tokenVault.accrueFee(1e6);
+        tokenVault.prepareSwapCredit();
+        vm.expectRevert(Vault.Reentrancy.selector);
+        tokenVault.sweepFees();
+        vm.expectRevert(Vault.Reentrancy.selector);
+        tokenVault.pay(user, 1);
+        vm.expectRevert(Vault.Reentrancy.selector);
+        tokenVault.prepareSwapCredit();
+        // Output arrives from "the router": above the per-deposit cap is fine, a swap's output is not a deposit.
+        token.mint(address(tokenVault), CAP + 1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.InsufficientOutput.selector, CAP + 1, CAP + 2));
+        tokenVault.creditSwap(CAP + 2);
+        assertEq(tokenVault.creditSwap(CAP + 1), CAP + 1);
+        assertEq(tokenVault.backed(), 99e6 + CAP + 1);
+        vm.expectRevert(Vault.NoSwapPending.selector);
+        tokenVault.creditSwap(0);
+        tokenVault.sweepFees();
+    }
+
+    function test_swapOutRejectsAPathShorterThanOneHop() public {
+        tokenVault.depositToken(user, 100e6);
+        vm.expectRevert(Vault.PathTooShort.selector);
+        tokenVault.swapOut(1, abi.encodePacked(address(token), uint24(100)), 1, address(this));
     }
 }

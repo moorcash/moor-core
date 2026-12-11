@@ -65,6 +65,8 @@ async function aliceScanner(): Promise<Scanner> {
     [600_000_000n, usdcAsset],
     [400_000_000n, usdcAsset],
     [10n ** 18n, feeAsset],
+    [0n, feeAsset],
+    [0n, feeAsset],
   ];
   const nullifiers: [bigint, bigint, bigint] = [1n, 2n, 3n];
   nullifiers.forEach((nullifier, logIndex) =>

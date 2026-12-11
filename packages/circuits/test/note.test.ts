@@ -23,8 +23,14 @@ import {
   isOnJubjub,
   jubjubAdd,
   jubjubMul,
+  NOTE_COMMITMENT_TAG,
+  NOTE_OWNER_TAG,
   noteCommitment,
+  noteCommitmentFromOwner,
+  noteOwnerCommitment,
   noteRcm,
+  poseidon2Permutation,
+  spongeCapacity,
   nullifier,
   outputRho,
   publicAmountField,
@@ -54,6 +60,10 @@ const PYTHON_VECTORS = {
   ask: 0x0a0e06fc347789741c6d82a7541e2a97b5ed699a3ee02f8e8d4ec5860baf57cen,
   nk: 0x0420e693f58194d3c0475a2958cd074a6b32228f15797fc2fbc5677b076be9dcn,
 };
+
+/** noteCommitment of the 'notes' fixture below with value 123,456,789 (see 'matches the recorded vector'). */
+const NESTED_COMMITMENT_VECTOR =
+  0x5cad1b7c198d9d1883162bc19aec5bd5d0a02fc11958a787917028f59b08b2een;
 
 describe('field helpers', () => {
   it('inverts and takes square roots', () => {
@@ -159,16 +169,71 @@ describe('notes', () => {
     expect(() => nullifier(domain, 1n, rho, 1n << 32n)).toThrow(RangeError);
   });
 
-  it('give distinct rho to the three outputs of one transaction', () => {
+  it('give distinct rho to the five outputs of one transaction', () => {
     const nfs = fieldElements('rho', 3) as [bigint, bigint, bigint];
-    expect(new Set([0, 1, 2].map((j) => outputRho(nfs, j))).size).toBe(3);
+    expect(new Set([0, 1, 2, 3, 4].map((j) => outputRho(nfs, j))).size).toBe(5);
+  });
+
+  describe('nested commitment (ADR-0030 P2)', () => {
+    const value = 123_456_789n;
+    const note = { value, assetId, owner, rho, rseed };
+    const rcm = noteRcm(rseed, rho);
+    const R = BLS12_381_R;
+
+    /** The sponge spelled out on the raw permutation, independent of hash(). */
+    function sponge(tagValue: bigint, inputs: bigint[]): bigint {
+      const padded = inputs.length % 2 === 0 ? inputs : [...inputs, 0n];
+      let state = [tagValue + BigInt(inputs.length) * (1n << 248n), 0n, 0n];
+      for (let i = 0; i < padded.length; i += 2) {
+        state = poseidon2Permutation([
+          state[0]!,
+          (state[1]! + padded[i]!) % R,
+          (state[2]! + padded[i + 1]!) % R,
+        ]);
+      }
+      return state[1]!;
+    }
+
+    it('is H(note-cm; D, value, asset_id, P) with P = H(note-owner; owner, rho, rcm)', () => {
+      expect(spongeCapacity(NOTE_OWNER_TAG, 3)).toBe(NOTE_OWNER_TAG + 3n * (1n << 248n));
+      const p = sponge(NOTE_OWNER_TAG, [owner, rho, rcm]);
+      expect(noteOwnerCommitment(owner, rho, rcm)).toBe(p);
+      expect(noteCommitmentFromOwner(domain, value, assetId, p)).toBe(
+        sponge(NOTE_COMMITMENT_TAG, [domain, value, assetId, p]),
+      );
+      expect(noteCommitment(domain, note)).toBe(noteCommitmentFromOwner(domain, value, assetId, p));
+    });
+
+    it('differs from the flat six-input commitment it replaced', () => {
+      expect(noteCommitment(domain, note)).not.toBe(
+        sponge(NOTE_COMMITMENT_TAG, [domain, value, assetId, owner, rho, rcm]),
+      );
+    });
+
+    it('matches the recorded vector', () => {
+      // Regression vector from this implementation (no second implementation of the nested form exists yet).
+      expect(NOTE_OWNER_TAG).toBe(0x4d4f4f522f76312f6e6f74652d6f776e6572n);
+      expect(noteCommitment(domain, note)).toBe(NESTED_COMMITMENT_VECTOR);
+    });
+
+    it('lets a holder of P alone finish the note with a later value, as the swap surplus note does', () => {
+      const p = noteOwnerCommitment(owner, rho, rcm);
+      for (const later of [0n, 1n, MAX_VALUE]) {
+        expect(noteCommitmentFromOwner(domain, later, assetId, p)).toBe(
+          noteCommitment(domain, { ...note, value: later }),
+        );
+      }
+      expect(() => noteCommitmentFromOwner(domain, MAX_VALUE + 1n, assetId, p)).toThrow(RangeError);
+      expect(() => noteCommitmentFromOwner(domain, 1n, assetId, R)).toThrow(RangeError);
+    });
   });
 });
 
 describe('ExtData', () => {
-  it('encodes twelve 32-byte words with int256 two-complement for a withdrawal', () => {
-    const encoded = encodeExtData(ext({ extAmount: -1n }));
-    expect(encoded).toHaveLength(12 * 32);
+  it('encodes fifteen 32-byte words with int256 two-complement for a withdrawal', () => {
+    const encoded = encodeExtData(ext({ extAmount: -1n, swapDataHash: 7n }));
+    expect(encoded).toHaveLength(15 * 32);
+    expect(encoded[15 * 32 - 1]).toBe(7);
     expect(encoded.subarray(64, 96).every((b) => b === 0xff)).toBe(true);
   });
 
@@ -183,7 +248,8 @@ describe('ExtData', () => {
       { deadline: base.deadline + 1n },
       { token: 1n },
       { extAmount: -11n },
-      { ciphertextHashes: [1n, 2n, 3n] as const },
+      { ciphertextHashes: [1n, 2n, 3n, 4n, 5n] as const },
+      { swapDataHash: 1n },
     ];
     for (const change of variants) {
       expect(extDataHash({ ...base, ...change })).not.toBe(extDataHash(base));
@@ -221,12 +287,18 @@ describe('ExtData', () => {
   });
 
   it('charges the fee lane unless the main lane is a native-coin withdrawal', () => {
-    const fees = { relayerFee: 2n * 10n ** 15n, refund: 10n ** 15n };
+    const fees = { relayerFee: 2n * 10n ** 15n, refund: 10n ** 15n, swapDataHash: 0n };
     const onFeeLane = moorFeeOnTop(3n * 10n ** 15n);
     expect(feeLaneMoorFeeFor({ ...fees, extAmount: 0n, token: 0n })).toBe(onFeeLane);
     expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 1n })).toBe(onFeeLane);
     expect(feeLaneMoorFeeFor({ ...fees, extAmount: 5n, token: 0n })).toBe(onFeeLane);
     expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 0n })).toBe(0n);
-    expect(feeLaneMoorFeeFor({ relayerFee: 0n, refund: 0n, extAmount: 0n, token: 0n })).toBe(0n);
+    // A swap out of the native coin is not a withdrawal and gets no waiver (ADR-0030 P6).
+    expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 0n, swapDataHash: 1n })).toBe(
+      onFeeLane,
+    );
+    expect(
+      feeLaneMoorFeeFor({ relayerFee: 0n, refund: 0n, extAmount: 0n, token: 0n, swapDataHash: 0n }),
+    ).toBe(0n);
   });
 });

@@ -6,13 +6,25 @@ import type { Address } from 'viem';
 
 import { concatBytes, fromHex, toHex } from './bytes';
 import type { ViewingKeys } from './keys';
-import type { Holds, OwnedNote, ScanState, ScanUpdate, SentPayment, ShieldedStore } from './store';
+import type {
+  Holds,
+  OwnedNote,
+  ScanState,
+  ScanUpdate,
+  SentPayment,
+  ShieldedStore,
+  SwapRecord,
+} from './store';
 
 /**
  * Schema of the IndexedDB database; each step in MIGRATIONS takes a database from one version to the next, so a
  * database written by an older app is upgraded in place on open. A database from a newer app is refused.
+ *
+ * Version 2 (ADR-0030) clears everything version 1 saved and starts a clean scan: version 1 held notes under the
+ * Sponge6 commitment with three outputs per transaction, which no pool of the nested-commitment design can hold, so
+ * nothing in it could be spent there. Holds are cleared with it.
  */
-export const STORE_SCHEMA_VERSION = 1;
+export const STORE_SCHEMA_VERSION = 2;
 
 /** Format byte of every sealed record; a record with another one is refused rather than misread. */
 const RECORD_VERSION = 1;
@@ -30,6 +42,8 @@ const LEAVES = 'leaves';
 const NOTES = 'notes';
 const SPENT = 'spent';
 const SENT = 'sent';
+const SWAPS = 'swaps';
+const ALL_STORES = [META, LEAVES, NOTES, SPENT, SENT, SWAPS];
 
 const MIGRATIONS: ((db: IDBDatabase) => void)[] = [
   (db) => {
@@ -38,6 +52,13 @@ const MIGRATIONS: ((db: IDBDatabase) => void)[] = [
     db.createObjectStore(NOTES);
     db.createObjectStore(SPENT);
     db.createObjectStore(SENT);
+  },
+  (db) => {
+    for (const name of [META, LEAVES, NOTES, SPENT, SENT]) {
+      db.deleteObjectStore(name);
+      db.createObjectStore(name);
+    }
+    db.createObjectStore(SWAPS);
   },
 ];
 
@@ -114,18 +135,30 @@ export class IndexedDbStore implements ShieldedStore {
   }
 
   async load(): Promise<ScanState | undefined> {
-    const tx = this.db.transaction([META, LEAVES, NOTES, SPENT, SENT], 'readonly');
-    const [scanRecord, leafKeys, leafChunks, noteIds, notes, spentIds, sentIds, sent] =
-      await Promise.all([
-        request<unknown>(tx.objectStore(META).get('scan')),
-        request(tx.objectStore(LEAVES).getAllKeys()),
-        request(tx.objectStore(LEAVES).getAll()),
-        request(tx.objectStore(NOTES).getAllKeys()),
-        request(tx.objectStore(NOTES).getAll()),
-        request(tx.objectStore(SPENT).getAllKeys()),
-        request(tx.objectStore(SENT).getAllKeys()),
-        request(tx.objectStore(SENT).getAll()),
-      ]);
+    const tx = this.db.transaction(ALL_STORES, 'readonly');
+    const [
+      scanRecord,
+      leafKeys,
+      leafChunks,
+      noteIds,
+      notes,
+      spentIds,
+      sentIds,
+      sent,
+      swapIds,
+      swaps,
+    ] = await Promise.all([
+      request<unknown>(tx.objectStore(META).get('scan')),
+      request(tx.objectStore(LEAVES).getAllKeys()),
+      request(tx.objectStore(LEAVES).getAll()),
+      request(tx.objectStore(NOTES).getAllKeys()),
+      request(tx.objectStore(NOTES).getAll()),
+      request(tx.objectStore(SPENT).getAllKeys()),
+      request(tx.objectStore(SENT).getAllKeys()),
+      request(tx.objectStore(SENT).getAll()),
+      request(tx.objectStore(SWAPS).getAllKeys()),
+      request(tx.objectStore(SWAPS).getAll()),
+    ]);
     if (scanRecord === undefined) return undefined;
     const scan = decodeScan(this.open(META, 'scan', scanRecord));
 
@@ -159,9 +192,23 @@ export class IndexedDbStore implements ShieldedStore {
       }
       return payment;
     });
+    const swapRecords = swaps.map((record, i) => {
+      const id = idOf(swapIds[i]);
+      const swap = decodeSwap(this.open(SWAPS, id, record));
+      if (swapId(this.key, swap.position) !== id)
+        throw new StoreError('a swap record is misplaced');
+      return swap;
+    });
     owned.sort((a, b) => a.position - b.position);
     payments.sort((a, b) => a.position - b.position);
-    return { nextBlock: scan.nextBlock, leaves, notes: owned, sent: payments };
+    swapRecords.sort((a, b) => a.position - b.position);
+    return {
+      nextBlock: scan.nextBlock,
+      leaves,
+      notes: owned,
+      sent: payments,
+      swaps: swapRecords,
+    };
   }
 
   async apply(update: ScanUpdate): Promise<void> {
@@ -170,7 +217,7 @@ export class IndexedDbStore implements ShieldedStore {
       nextBlock: update.nextBlock,
       leafCount: before.leafCount + update.leaves.length,
     };
-    const tx = this.db.transaction([META, LEAVES, NOTES, SPENT, SENT], 'readwrite');
+    const tx = this.db.transaction(ALL_STORES, 'readwrite');
     // Another tab on the same account may have saved pages cut at other block boundaries since this instance read
     // the store; writing on top of them would leave overlapping leaf chunks. Same transaction, so nothing slips in.
     const stored = await request<unknown>(tx.objectStore(META).get('scan'));
@@ -196,6 +243,10 @@ export class IndexedDbStore implements ShieldedStore {
     for (const payment of update.sent) {
       const id = sentId(this.key, payment.position);
       tx.objectStore(SENT).put(this.seal(SENT, id, encodeSent(payment)), id);
+    }
+    for (const swap of update.swaps) {
+      const id = swapId(this.key, swap.position);
+      tx.objectStore(SWAPS).put(this.seal(SWAPS, id, json(swap)), id);
     }
     await done(tx);
     this.scan = scan;
@@ -285,6 +336,8 @@ function keyedId(key: Uint8Array, label: string, value: Uint8Array): string {
 const noteId = (key: Uint8Array, nf: bigint) => keyedId(key, 'note', bigIntToBytesLE(nf, 32));
 const sentId = (key: Uint8Array, position: number) =>
   keyedId(key, 'sent', bigIntToBytesLE(BigInt(position), 8));
+const swapId = (key: Uint8Array, position: number) =>
+  keyedId(key, 'swap', bigIntToBytesLE(BigInt(position), 8));
 
 function idOf(key: IDBValidKey | undefined): string {
   if (typeof key !== 'string') throw new StoreError('a record has an unexpected key');
@@ -340,6 +393,8 @@ function decodeNote(plaintext: Uint8Array): Omit<OwnedNote, 'spent'> {
     nullifier: big(v.nullifier),
     memo: bytes(v.memo),
     blockNumber: big(v.blockNumber),
+    ...(v.received === true ? { received: true } : {}),
+    ...(v.time === undefined ? {} : { time: big(v.time) }),
   };
 }
 
@@ -356,6 +411,25 @@ function decodeSent(plaintext: Uint8Array): SentPayment {
     value: big(v.value),
     assetId: big(v.assetId),
     memo: bytes(v.memo),
+    blockNumber: big(v.blockNumber),
+    ...(v.time === undefined ? {} : { time: big(v.time) }),
+    ...(v.swap === undefined ? {} : { swap: Number(v.swap) }),
+    ...(v.followUp === undefined ? {} : { followUp: v.followUp === true }),
+  };
+}
+
+function decodeSwap(plaintext: Uint8Array): SwapRecord {
+  const v = parse(plaintext);
+  return {
+    position: Number(v.position),
+    commitment: big(v.commitment),
+    tokenIn: String(v.tokenIn) as SwapRecord['tokenIn'],
+    tokenOut: String(v.tokenOut) as SwapRecord['tokenOut'],
+    amountIn: big(v.amountIn),
+    swapFee: big(v.swapFee),
+    amountOut: big(v.amountOut),
+    minOut: big(v.minOut),
+    kept: big(v.kept),
     blockNumber: big(v.blockNumber),
     ...(v.time === undefined ? {} : { time: big(v.time) }),
   };

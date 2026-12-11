@@ -7,6 +7,7 @@ import {DeployPool} from "../script/DeployPool.s.sol";
 import {Pool} from "../src/pool/Pool.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
 import {MockERC20} from "./mocks/MockTokens.sol";
+import {MockSwapRouter02, MockWETH9} from "./mocks/PrivateSwapMocks.sol";
 
 contract DeployPoolTest is Test {
     // One test on purpose: environment variables are process-wide, so parallel tests would race on them.
@@ -21,6 +22,10 @@ contract DeployPoolTest is Test {
         vm.setEnv("MOOR_POOL_TOKENS", vm.toString(usdc));
         vm.setEnv("MOOR_POOL_TOKEN_CAPS", "10000000000");
         vm.setEnv("MOOR_POOL_VERIFIER", "");
+        address router = address(new MockSwapRouter02());
+        address weth = address(new MockWETH9());
+        vm.setEnv("MOOR_POOL_SWAP_ROUTER", vm.toString(router));
+        vm.setEnv("MOOR_POOL_WRAPPED_NATIVE", vm.toString(weth));
 
         Pool pool = new DeployPool().run();
         assertTrue(JoinSplitVerifier_UNSAFE_TEST_KEYS(address(pool.verifier())).UNSAFE_TEST_KEYS());
@@ -29,6 +34,10 @@ contract DeployPoolTest is Test {
         assertEq(pool.vaultOf(usdc).pool(), address(pool));
         assertEq(pool.maxRelayerFee(), 0.01 ether);
         assertEq(pool.maxRefund(), 0.001 ether);
+        assertEq(address(pool.swapRouter()), router);
+        assertEq(address(pool.wrappedNative()), weth);
+        assertEq(address(pool.vaultOf(usdc).swapRouter()), router);
+        assertEq(address(pool.nativeVault().wrappedNative()), weth);
 
         // Base Sepolia may reuse an UNSAFE verifier; any other chain refuses it, deployed or passed in. Refunds off
         // here, as an explicit choice.
@@ -58,5 +67,7 @@ contract DeployPoolTest is Test {
         vm.setEnv("MOOR_POOL_TOKENS", "");
         vm.setEnv("MOOR_POOL_TOKEN_CAPS", "");
         vm.setEnv("MOOR_POOL_MAX_REFUND", "");
+        vm.setEnv("MOOR_POOL_SWAP_ROUTER", "");
+        vm.setEnv("MOOR_POOL_WRAPPED_NATIVE", "");
     }
 }

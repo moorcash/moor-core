@@ -559,12 +559,17 @@ function revertReason(error: unknown): string | undefined {
   }
 }
 
-/** The POST /v1/relay body: the Pool.transact arguments, numbers as decimal strings. */
+/**
+ * The POST /v1/relay body: the Pool.transact arguments, numbers as decimal strings. A Private Swap adds the two
+ * arguments Pool.swap takes beyond them, `swapData` and `surplusCiphertext` (provisional: ADR-0030 leaves the relayer
+ * API's swap request type open).
+ */
 export function relayBody(chainId: number, tx: PreparedTransaction) {
-  const { args } = decodeFunctionData({ abi: poolAbi, data: tx.data });
-  if (args === undefined || args.length !== 3)
-    throw new Error('the calldata is not a Pool.transact call');
-  const [txn, ext, ciphertexts] = args as unknown as [
+  const { functionName, args } = decodeFunctionData({ abi: poolAbi, data: tx.data });
+  if (functionName !== 'transact' && functionName !== 'swap') {
+    throw new Error('the calldata is not a Pool.transact or Pool.swap call');
+  }
+  const [txn, ext] = args as unknown as [
     { proof: Hex; root: bigint; nullifiers: readonly bigint[]; commitments: readonly bigint[] },
     {
       recipient: Address;
@@ -577,10 +582,10 @@ export function relayBody(chainId: number, tx: PreparedTransaction) {
       deadline: bigint;
       token: Address;
       ciphertextHashes: readonly Hex[];
+      swapDataHash: Hex;
     },
-    readonly Hex[],
   ];
-  return {
+  const body = {
     chainId,
     pool: getAddress(tx.to),
     transaction: {
@@ -600,15 +605,32 @@ export function relayBody(chainId: number, tx: PreparedTransaction) {
       deadline: ext.deadline.toString(),
       token: ext.token,
       ciphertextHashes: [...ext.ciphertextHashes],
+      swapDataHash: ext.swapDataHash,
     },
+  };
+  if (functionName === 'transact') {
+    const [, , ciphertexts] = args;
+    return { ...body, ciphertexts: [...ciphertexts] };
+  }
+  const [, , swapData, ciphertexts, surplusCiphertext] = args;
+  return {
+    ...body,
     ciphertexts: [...ciphertexts],
+    swapData: {
+      tokenOut: swapData.tokenOut,
+      minOut: swapData.minOut.toString(),
+      path: swapData.path,
+      surplusP: swapData.surplusP.toString(),
+      surplusCiphertextHash: swapData.surplusCiphertextHash,
+    },
+    surplusCiphertext,
   };
 }
 
 function checkPrepared(tx: PreparedTransaction, fee: bigint): void {
   if (tx.kind === 'deposit' || tx.value !== 0n || tx.approval) {
     throw new Error(
-      "a deposit is sent from the user's own wallet; relayers only take sends and withdrawals",
+      "a deposit is sent from the user's own wallet; relayers only take sends, withdrawals and swaps",
     );
   }
   if (tx.fees.relayerFee !== fee) {

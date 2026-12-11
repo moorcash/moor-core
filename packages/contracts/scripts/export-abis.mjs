@@ -19,10 +19,25 @@ const contracts = [
     name: 'RelayerRegistry',
     mutating: ['register', 'stake', 'setUrl', 'requestUnstake', 'cancelUnstake', 'withdraw'],
   },
-  // Pool's only state-changing entry point is the proof-checked transact. A Vault obeys only its Pool, except
-  // sweepFees: anyone may call it, it takes no argument and only sends accrued fees to the fixed fee recipient.
-  { name: 'Pool', mutating: ['transact'] },
-  { name: 'Vault', mutating: ['depositToken', 'depositNative', 'pay', 'accrueFee', 'sweepFees'] },
+  // Pool's only state-changing entry points are the proof-checked transact and swap. A Vault obeys only its Pool
+  // (the swap calls included), except sweepFees: anyone may call it, it takes no argument and only sends accrued fees
+  // to the fixed fee recipient. Its receive accepts the native coin only from the fixed wrapped native coin, in the
+  // native vault, when that vault unwraps a swap's output.
+  { name: 'Pool', mutating: ['transact', 'swap'] },
+  {
+    name: 'Vault',
+    mutating: [
+      'depositToken',
+      'depositNative',
+      'pay',
+      'accrueFee',
+      'sweepFees',
+      'swapOut',
+      'prepareSwapCredit',
+      'creditSwap',
+    ],
+    receive: true,
+  },
   { name: 'IJoinSplitVerifier', interface: true },
   { name: 'IVerifier', interface: true },
   { name: 'IShieldedPool', interface: true },
@@ -34,7 +49,7 @@ function loadAbi(name) {
 }
 
 const problems = [];
-const exports = contracts.map(({ name, mutating, interface: isInterface }) => {
+const exports = contracts.map(({ name, mutating, interface: isInterface, receive = false }) => {
   const abi = loadAbi(name);
   if (!isInterface) {
     const changers = abi
@@ -45,8 +60,8 @@ const exports = contracts.map(({ name, mutating, interface: isInterface }) => {
     const unexpected = changers.filter((fn) => !mutating.includes(fn));
     if (unexpected.length > 0)
       problems.push(`${name}: unreviewed state-changing functions ${unexpected}`);
-    if (abi.some((item) => item.type === 'fallback' || item.type === 'receive')) {
-      problems.push(`${name}: has a fallback or receive function`);
+    if (abi.some((item) => item.type === 'fallback' || (item.type === 'receive' && !receive))) {
+      problems.push(`${name}: has an unreviewed fallback or receive function`);
     }
   }
   const id = `${name[0].toLowerCase()}${name.slice(1)}Abi`;

@@ -4,6 +4,8 @@ pragma solidity 0.8.28;
 
 import {Script} from "forge-std/Script.sol";
 import {IJoinSplitVerifier} from "../src/interfaces/IJoinSplitVerifier.sol";
+import {ISwapRouter02} from "../src/interfaces/ISwapRouter02.sol";
+import {IWETH9} from "../src/interfaces/IWETH9.sol";
 import {Pool} from "../src/pool/Pool.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
 
@@ -17,6 +19,10 @@ import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVeri
 ///         MOOR_POOL_NATIVE_CAP        largest single native-coin deposit, in wei
 ///         MOOR_POOL_MAX_RELAYER_FEE   largest relayer fee per transaction, in wei (nonzero; a sanity bound, keep it
 ///                                     gas-sized)
+///         MOOR_POOL_SWAP_ROUTER       the chain's Uniswap SwapRouter02, the only router a Private Swap can call
+///         MOOR_POOL_WRAPPED_NATIVE    the chain's wrapped native coin (WETH9)
+///         The router and wrapped native coin addresses are per chain and must be checked on chain before each
+///         deployment (ADR-0030); this script only checks that both have code.
 ///         Optional:
 ///         MOOR_POOL_MAX_REFUND        largest refund per withdrawal, in wei (default 0.001 ether: gas money for a
 ///                                     fresh recipient; set 0 explicitly to turn refunds off)
@@ -39,6 +45,8 @@ contract DeployPool is Script {
         uint256 nativeCap = vm.envUint("MOOR_POOL_NATIVE_CAP");
         uint256 maxRelayerFee = vm.envUint("MOOR_POOL_MAX_RELAYER_FEE");
         uint256 maxRefund = vm.envOr("MOOR_POOL_MAX_REFUND", DEFAULT_MAX_REFUND);
+        ISwapRouter02 swapRouter = ISwapRouter02(vm.envAddress("MOOR_POOL_SWAP_ROUTER"));
+        IWETH9 wrappedNative = IWETH9(vm.envAddress("MOOR_POOL_WRAPPED_NATIVE"));
         address[] memory tokens = vm.envOr("MOOR_POOL_TOKENS", ",", new address[](0));
         uint256[] memory caps = vm.envOr("MOOR_POOL_TOKEN_CAPS", ",", new uint256[](0));
         address verifier = vm.envOr("MOOR_POOL_VERIFIER", address(0));
@@ -49,7 +57,9 @@ contract DeployPool is Script {
 
         vm.startBroadcast();
         if (verifier == address(0)) verifier = address(new JoinSplitVerifier_UNSAFE_TEST_KEYS());
-        pool = new Pool(IJoinSplitVerifier(verifier), nativeCap, tokens, caps, maxRelayerFee, maxRefund);
+        pool = new Pool(
+            IJoinSplitVerifier(verifier), nativeCap, tokens, caps, maxRelayerFee, maxRefund, swapRouter, wrappedNative
+        );
         vm.stopBroadcast();
     }
 

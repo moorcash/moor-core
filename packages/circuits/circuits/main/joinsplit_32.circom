@@ -8,6 +8,8 @@ component main {public [
     commitment,
     publicAmount,
     publicAsset,
+    publicAmountOut,
+    publicAssetOut,
     relayerFee,
     refund,
     feeLaneMoorFee,

@@ -1,22 +1,29 @@
 import {
   BLS12_381_R,
   DIVERSIFIER_BYTES,
-  FEE_SLOT,
+  FEE_OUTPUT_SLOT,
+  MAIN_OUTPUTS,
   assetIdOf,
   buildJoinSplit,
   diversifiedOwner,
   diversifierToField,
   dummyNote,
+  encodeV3Path,
   extDataHash,
   feeLaneMoorFeeFor,
   isFieldElement,
+  MAX_VALUE,
   moorFeeOf,
+  noteOwnerCommitment,
+  noteRcm,
   outputRho,
   signedPublicAmount,
   spendNullifier,
+  swapDataHash,
+  swapFeeOf,
   bytesToBigIntLE,
 } from '@moor/circuits';
-import type { ExtData, Note, SpendInput } from '@moor/circuits';
+import type { ExtData, JoinSplitRequest, Note, SpendInput, SwapData } from '@moor/circuits';
 import { poolAbi } from '@moor/contracts';
 import { randomBytes } from '@noble/hashes/utils';
 import { encodeFunctionData, getAddress, hexToBytes, isAddress, zeroAddress } from 'viem';
@@ -25,11 +32,13 @@ import type { Address, Hex } from 'viem';
 import { decodeAddress } from './address';
 import { toHex } from './bytes';
 import type { ChainRef } from './chain';
-import { ciphertextHash, encryptNote } from './encryption';
+import { ciphertextHash, encryptNote, encryptSurplusNote } from './encryption';
+import { followUpMemo } from './follow-up-memo';
 import { newPaymentAddress } from './keys';
 import type { PaymentAddress, ShieldedKeys } from './keys';
 import { encodeProof } from './proof';
 import type { Prover } from './proof';
+import { SURPLUS_OUTPUT_INDEX } from './scanner';
 import type { Scanner } from './scanner';
 import type { Holds, OwnedNote } from './store';
 
@@ -40,6 +49,8 @@ export interface PoolContext {
   domain: bigint;
   /** asset_id of the native coin, the fee lane's asset. */
   feeAsset: bigint;
+  /** The wrapped native coin the pool's router path names for the native coin (Pool.wrappedNative); swaps only. */
+  wrappedNative?: Address;
 }
 
 /** asset_id of a token on the pool's chain; the zero address is the native coin (Pool.assetId). */
@@ -58,10 +69,83 @@ export interface FeeLaneTerms {
   refund?: bigint;
 }
 
+/** One payment to a MOOR address; the recipient receives exactly `amount`. */
+export interface Payment {
+  to: PaymentAddress | string;
+  amount: bigint;
+  memo?: Uint8Array;
+}
+
+/** A payment whose address is decoded and checked for the pool's chain. */
+export interface PlannedPayment {
+  to: PaymentAddress;
+  amount: bigint;
+  memo?: Uint8Array;
+}
+
+/** Recipients one private send pays: every main output but the change (ADR-0030 P3: four main outputs). */
+export const PAYMENTS_PER_SEND = MAIN_OUTPUTS - 1;
+
+/** A Private Swap's terms (ADR-0030 P4 to P6, proposal 5.2 and 5.3). */
+export interface SwapParams {
+  /** `address(0)`: the native coin. */
+  tokenIn: Address;
+  tokenOut: Address;
+  /** The amount entered E, in tokenIn: the 0.20% swap fee comes out of it and the router receives the rest. */
+  amount: bigint;
+  /**
+   * The smallest output accepted, in tokenOut: the router's amountOutMinimum and the total of the proof's
+   * output-asset notes, which is public. How the app sets it from a quote and slippage is its own choice.
+   */
+  minOut: bigint;
+  /** The Uniswap v3 route: one pool fee tier per hop, and the tokens between tokenIn and tokenOut, if any. */
+  route: { fees: readonly number[]; via?: readonly Address[] };
+  /**
+   * Option A (ADR-0018 R8): MOOR addresses paid in tokenOut, each exactly the amount entered, at most minOut in all;
+   * whatever is not assigned stays in this account's own note. Those that fit are paid in the swap's proof, the rest
+   * by private sends right after it (ADR-0030 P4).
+   */
+  recipients?: readonly Payment[];
+  /** Through a relayer: its fee, from the fee lane in the native coin, with the fee lane's 0.10% (ADR-0030 P6). */
+  relay?: Omit<FeeLaneTerms, 'refund'>;
+}
+
+/** How a swap would spend notes and pay its recipients (TransactionBuilder.planSwap). */
+export interface SwapPlan extends SpendPlan {
+  amountIn: bigint;
+  swapFee: bigint;
+  /** Recipients paid inside the swap's proof, in the order entered. */
+  inProof: readonly PlannedPayment[];
+  /** Recipients paid by follow-up sends after the swap, in the order entered. */
+  followUps: readonly PlannedPayment[];
+  /** Follow-up sends needed, PAYMENTS_PER_SEND recipients each. */
+  followUpSends: number;
+  /** This account's own output-asset note in the proof: minOut minus what the in-proof recipients get. */
+  ownOut: bigint;
+  /** What comes back to this account in tokenIn. */
+  change: bigint;
+}
+
+/** What a prepared Private Swap binds beyond ExtData, and how its recipients are paid. */
+export interface PreparedSwap {
+  /** Pool.SwapData, hashed into ExtData.swapDataHash. */
+  data: SwapData;
+  /** The surplus note's ciphertext, logged by the pool only when the router pays above minOut. */
+  surplusCiphertext: Uint8Array;
+  tokenIn: Address;
+  tokenOut: Address;
+  amountEntered: bigint;
+  amountIn: bigint;
+  swapFee: bigint;
+  minOut: bigint;
+  recipients: readonly PlannedPayment[];
+  followUps: readonly PlannedPayment[];
+}
+
 export interface PreparedTransaction {
   /** A merge is a send to this account's own new address: on chain it looks like any private send. */
-  kind: 'deposit' | 'send' | 'withdraw' | 'merge';
-  /** Pool.transact call: send `data` to `to` with `value` wei. */
+  kind: 'deposit' | 'send' | 'withdraw' | 'merge' | 'swap';
+  /** Pool.transact (or, for a swap, Pool.swap) call: send `data` to `to` with `value` wei. */
   to: Address;
   data: Hex;
   value: bigint;
@@ -69,11 +153,14 @@ export interface PreparedTransaction {
   approval?: { token: Address; amount: bigint };
   extData: ExtData;
   nullifiers: readonly [bigint, bigint, bigint];
-  commitments: readonly [bigint, bigint, bigint];
+  /** Main outputs 0 to 3, then the fee output (ADR-0030: four main outputs). */
+  commitments: readonly [bigint, bigint, bigint, bigint, bigint];
   /** The notes this transaction spends; they show as spent once the scanner sees the nullifiers. */
   spends: readonly OwnedNote[];
-  /** MOOR fee in the main lane's asset (withdrawals) and in native coin on the fee lane. */
+  /** MOOR fee in the main lane's asset (the 0.10% on a withdrawal, the 0.20% on a swap) and in native coin on the fee lane. */
   fees: { moorFee: bigint; feeLaneMoorFee: bigint; relayerFee: bigint; refund: bigint };
+  /** Set on a Private Swap. */
+  swap?: PreparedSwap;
 }
 
 /**
@@ -87,6 +174,14 @@ export interface TransactionSubmitter {
 
 export class InsufficientFundsError extends Error {
   override name = 'InsufficientFundsError';
+}
+
+/**
+ * No single native-coin note outside the main lane's inputs covers the fee lane (the relayer fee and the fee lane's
+ * 0.10%, ADR-0030 P6), even if the native balance as a whole does.
+ */
+export class FeeNoteError extends InsufficientFundsError {
+  override name = 'FeeNoteError';
 }
 
 /**
@@ -105,14 +200,32 @@ interface OutputPlan {
   value: bigint;
   recipient: PaymentAddress;
   memo?: Uint8Array;
+  /** 'out': a note in the swap's output asset (the circuit's private selector). Default 'in'. */
+  asset?: 'in' | 'out';
+}
+
+interface SwapTerms {
+  tokenIn: Address;
+  tokenOut: Address;
+  assetOut: bigint;
+  amountEntered: bigint;
+  minOut: bigint;
+  path: Uint8Array;
+  recipients: readonly PlannedPayment[];
+  followUps: readonly PlannedPayment[];
 }
 
 interface Plan {
   kind: PreparedTransaction['kind'];
   assetId: bigint;
   mainInputs: OwnedNote[];
-  mainOutputs: [OutputPlan, OutputPlan];
-  ext: Omit<ExtData, 'relayer' | 'deadline' | 'ciphertextHashes' | 'feeLaneMoorFee'>;
+  /** At most MAIN_OUTPUTS; the builder pads the rest with zero-value notes to this account. */
+  mainOutputs: OutputPlan[];
+  ext: Omit<
+    ExtData,
+    'relayer' | 'deadline' | 'ciphertextHashes' | 'feeLaneMoorFee' | 'swapDataHash'
+  >;
+  swap?: SwapTerms;
 }
 
 export interface TransactionBuilderOptions {
@@ -192,27 +305,39 @@ export class TransactionBuilder {
     memo?: Uint8Array;
     relay?: FeeLaneTerms;
   }): Promise<PreparedTransaction> {
-    assertAmount(params.amount);
-    const { chain } = this.options.pool;
-    const to = typeof params.to === 'string' ? decodeAddress(params.to, chain) : params.to;
-    // An address decoded without an expected chain (or built for another one) would commit a note here that only the
-    // recipient's keys for that other chain could open: the payment would be stranded.
-    if (to.chain.chainFamily !== chain.chainFamily || to.chain.chainId !== chain.chainId) {
-      throw new Error(
-        `the address is for chain ${to.chain.chainId}, not the pool's chain ${chain.chainId}`,
-      );
+    const { to, amount, memo, ...rest } = params;
+    return this.sendMany({ ...rest, payments: [{ to, amount, ...(memo ? { memo } : {}) }] });
+  }
+
+  /**
+   * Pays up to PAYMENTS_PER_SEND MOOR addresses in one private send, each exactly its amount; the change returns to a
+   * fresh address of this account. `followUpOf` marks the send as a follow-up of the swap at that position: the tag
+   * goes in the change note's memo, which only this account reads (follow-up-memo.ts).
+   */
+  async sendMany(params: {
+    payments: readonly Payment[];
+    token: Address;
+    relay?: FeeLaneTerms;
+    followUpOf?: number;
+  }): Promise<PreparedTransaction> {
+    const { payments } = params;
+    if (payments.length === 0 || payments.length > PAYMENTS_PER_SEND) {
+      throw new RangeError(`a send pays 1 to ${PAYMENTS_PER_SEND} addresses`);
     }
+    const planned = payments.map((p) => this.planPayment(p));
+    const total = planned.reduce((t, p) => t + p.amount, 0n);
+    assertAmount(total);
     const assetId = this.assetOf(getAddress(params.token));
-    const inputs = this.selectNotes(assetId, params.amount);
-    const change = sum(inputs) - params.amount;
+    const inputs = this.selectNotes(assetId, total);
+    const change = this.toSelf(
+      sum(inputs) - total,
+      params.followUpOf === undefined ? undefined : followUpMemo(params.followUpOf),
+    );
     return this.build({
       kind: 'send',
       assetId,
       mainInputs: inputs,
-      mainOutputs: [
-        { value: params.amount, recipient: to, ...(params.memo ? { memo: params.memo } : {}) },
-        this.toSelf(change),
-      ],
+      mainOutputs: [...planned.map(paymentOutput), change],
       ext: {
         recipient: 0n,
         extAmount: 0n,
@@ -222,6 +347,159 @@ export class TransactionBuilder {
         token: 0n,
       },
     });
+  }
+
+  /**
+   * How a Private Swap would spend this account's notes and pay its recipients, without proving anything. Throws
+   * InsufficientFundsError when the notes cannot cover the amount entered, FeeNoteError when a relayed swap has no
+   * separate native-coin note for its fee lane, and RangeError for terms the pool or ADR-0030 refuses.
+   */
+  planSwap(params: SwapParams): SwapPlan {
+    const terms = this.swapTerms(params);
+    const assetIn = this.assetOf(terms.tokenIn);
+    const covering = this.covering(assetIn, terms.amountEntered);
+    const change = sum(covering.slice(0, MAX_MAIN_INPUTS)) - terms.amountEntered;
+    const layout = layoutSwap(
+      change > 0n || covering.length > MAX_MAIN_INPUTS,
+      terms.recipients,
+      terms.minOut,
+    );
+    if (params.relay !== undefined && params.relay.relayerFee > 0n) {
+      const relayerFee = params.relay.relayerFee;
+      const feeLaneMoorFee = feeLaneMoorFeeFor({
+        extAmount: -terms.amountIn,
+        token: addressInt(terms.tokenIn),
+        relayerFee,
+        refund: 0n,
+        swapDataHash: 1n,
+      });
+      // Every note that covers the amount stays out of the fee lane's reach, as swap() leaves its main inputs out.
+      this.selectFeeNote(relayerFee + feeLaneMoorFee, covering);
+    }
+    return {
+      notes: covering.length,
+      merges: Math.max(0, covering.length - MAX_MAIN_INPUTS),
+      amountIn: terms.amountIn,
+      swapFee: terms.swapFee,
+      inProof: layout.inProof,
+      followUps: layout.followUps,
+      followUpSends: Math.ceil(layout.followUps.length / PAYMENTS_PER_SEND),
+      ownOut: layout.ownOut,
+      change: change > 0n ? change : 0n,
+    };
+  }
+
+  /**
+   * A Private Swap in one transaction (ADR-0030 P5): the proof spends notes of tokenIn worth the amount entered E, the
+   * pool keeps the 0.20% swap fee f = swapFeeOf(E) and sends E - f through the router, and the output comes back as
+   * notes. The proof's output-asset notes hold exactly minOut: the in-proof recipients and this account's own note;
+   * whatever the router pays above minOut becomes the surplus note the pool makes on chain from this account's P.
+   * Recipients that do not fit are returned in `swap.followUps`, to be paid by `payFollowUps` once the swap is seen.
+   */
+  async swap(params: SwapParams): Promise<PreparedTransaction> {
+    const terms = this.swapTerms(params);
+    const assetIn = this.assetOf(terms.tokenIn);
+    const inputs = this.selectNotes(assetIn, terms.amountEntered);
+    const change = sum(inputs) - terms.amountEntered;
+    const layout = layoutSwap(change > 0n, terms.recipients, terms.minOut);
+    const outputs: OutputPlan[] = [
+      ...(change > 0n ? [this.toSelf(change)] : []),
+      ...(layout.ownOut > 0n ? [{ ...this.toSelf(layout.ownOut), asset: 'out' as const }] : []),
+      ...layout.inProof.map((p) => ({ ...paymentOutput(p), asset: 'out' as const })),
+    ];
+    return this.build({
+      kind: 'swap',
+      assetId: assetIn,
+      mainInputs: inputs,
+      // The selectors are private, so the slot order shows nothing on chain; shuffling it keeps a recipient, who
+      // learns its own slot, from learning which other slots hold change or other recipients.
+      mainOutputs: shuffle([
+        ...outputs,
+        ...Array.from({ length: MAIN_OUTPUTS - outputs.length }, () => this.toSelf(0n)),
+      ]),
+      ext: {
+        recipient: 0n,
+        extAmount: -terms.amountIn,
+        relayerFee: params.relay?.relayerFee ?? 0n,
+        refund: 0n,
+        moorFee: terms.swapFee,
+        token: addressInt(terms.tokenIn),
+      },
+      swap: {
+        tokenIn: terms.tokenIn,
+        tokenOut: terms.tokenOut,
+        assetOut: this.assetOf(terms.tokenOut),
+        amountEntered: terms.amountEntered,
+        minOut: terms.minOut,
+        path: terms.path,
+        recipients: layout.inProof,
+        followUps: layout.followUps,
+      },
+    });
+  }
+
+  /** Checks a swap's terms and derives the fee, amountIn and the router path. */
+  private swapTerms(params: SwapParams) {
+    assertAmount(params.amount);
+    if (params.minOut <= 0n || params.minOut > MAX_VALUE) {
+      throw new RangeError('minOut must be positive and below 2^128');
+    }
+    if ((params.relay as FeeLaneTerms | undefined)?.refund) {
+      throw new RangeError('a swap pays no refund');
+    }
+    const tokenIn = getAddress(params.tokenIn);
+    const tokenOut = getAddress(params.tokenOut);
+    const routerIn = this.routerToken(tokenIn);
+    const routerOut = this.routerToken(tokenOut);
+    if (routerIn === routerOut) throw new RangeError('a swap needs two different tokens');
+    const swapFee = swapFeeOf(params.amount);
+    const amountIn = params.amount - swapFee;
+    if (amountIn <= 0n) throw new RangeError('the amount does not cover the swap fee');
+    const via = (params.route.via ?? []).map((t) => getAddress(t));
+    const path = encodeV3Path([routerIn, ...via, routerOut].map(addressInt), params.route.fees);
+    return {
+      tokenIn,
+      tokenOut,
+      amountEntered: params.amount,
+      amountIn,
+      swapFee,
+      minOut: params.minOut,
+      path,
+      recipients: (params.recipients ?? []).map((p) => this.planPayment(p)),
+    };
+  }
+
+  private routerToken(token: Address): Address {
+    if (token !== zeroAddress) return token;
+    const { wrappedNative } = this.options.pool;
+    if (!wrappedNative)
+      throw new Error('the pool context has no wrapped native coin for a native swap leg');
+    return getAddress(wrappedNative);
+  }
+
+  private planPayment(payment: Payment): PlannedPayment {
+    assertAmount(payment.amount);
+    return {
+      to: this.recipientAddress(payment.to),
+      amount: payment.amount,
+      ...(payment.memo ? { memo: payment.memo } : {}),
+    };
+  }
+
+  private recipientAddress(to: PaymentAddress | string): PaymentAddress {
+    const { chain } = this.options.pool;
+    const address = typeof to === 'string' ? decodeAddress(to, chain) : to;
+    // An address decoded without an expected chain (or built for another one) would commit a note here that only the
+    // recipient's keys for that other chain could open: the payment would be stranded.
+    if (
+      address.chain.chainFamily !== chain.chainFamily ||
+      address.chain.chainId !== chain.chainId
+    ) {
+      throw new Error(
+        `the address is for chain ${address.chain.chainId}, not the pool's chain ${chain.chainId}`,
+      );
+    }
+    return address;
   }
 
   /**
@@ -390,7 +668,9 @@ export class TransactionBuilder {
   private async build(plan: Plan): Promise<PreparedTransaction> {
     const { keys, pool, scanner, prover } = this.options;
     const { relayerFee, refund } = plan.ext;
-    const feeLaneMoorFee = feeLaneMoorFeeFor(plan.ext);
+    // Only whether the transaction is a swap matters to the fee lane's MOOR fee (ADR-0030 P6); the real hash needs the
+    // nullifiers, which depend on the fee note this fee selects.
+    const feeLaneMoorFee = feeLaneMoorFeeFor({ ...plan.ext, swapDataHash: plan.swap ? 1n : 0n });
     const feeLaneOut = relayerFee + refund + feeLaneMoorFee;
 
     let feeInput: SpendInput;
@@ -419,10 +699,19 @@ export class TransactionBuilder {
     const nullifiers = spends.map((s) =>
       spendNullifier(pool.domain, keys.spending.nk, s.note, BigInt(s.position)),
     ) as [bigint, bigint, bigint];
-    const outputPlans = [...plan.mainOutputs, feeOutput];
+    // Four main outputs in every transaction (ADR-0030 P3); the slots a plan does not use carry zero-value notes.
+    if (plan.mainOutputs.length > MAIN_OUTPUTS)
+      throw new Error('too many outputs for one transaction');
+    const mainOutputPlans = [
+      ...plan.mainOutputs,
+      ...Array.from({ length: MAIN_OUTPUTS - plan.mainOutputs.length }, () => this.toSelf(0n)),
+    ];
+    const outputPlans = [...mainOutputPlans, feeOutput];
+    const assetOut = plan.swap?.assetOut ?? 0n;
     const outputs: Note[] = outputPlans.map((out, j) => ({
       value: out.value,
-      assetId: j === FEE_SLOT ? pool.feeAsset : plan.assetId,
+      assetId:
+        j === FEE_OUTPUT_SLOT ? pool.feeAsset : out.asset === 'out' ? assetOut : plan.assetId,
       owner: out.recipient.ownerD,
       rho: outputRho(nullifiers, j),
       rseed: randomBytes(32),
@@ -437,34 +726,51 @@ export class TransactionBuilder {
       }),
     );
 
+    const swap = plan.swap && this.surplus(plan.swap, nullifiers);
+
     const ext: ExtData = {
       ...plan.ext,
       relayer: 0n,
       feeLaneMoorFee,
       deadline: this.now() + (this.options.validFor ?? 3600n),
-      ciphertextHashes: ciphertexts.map(ciphertextHash) as [bigint, bigint, bigint],
+      ciphertextHashes: ciphertexts.map(ciphertextHash) as unknown as ExtData['ciphertextHashes'],
+      swapDataHash: swap ? swapDataHash(swap.data) : 0n,
     };
     const publicAmount = signedPublicAmount(ext);
+    const mainNotes = outputs.slice(0, FEE_OUTPUT_SLOT);
     checkBalance(
       mainInputs.map((s) => s.note.value),
       publicAmount,
-      outputs.slice(0, FEE_SLOT).map((n) => n.value),
+      mainNotes.filter((_, j) => mainOutputPlans[j]!.asset !== 'out').map((n) => n.value),
       'main lane',
     );
-    checkBalance([feeInput.note.value], -feeLaneOut, [outputs[FEE_SLOT]!.value], 'fee lane');
+    const publicAmountOut = plan.swap?.minOut ?? 0n;
+    checkBalance(
+      [],
+      publicAmountOut,
+      mainNotes.filter((_, j) => mainOutputPlans[j]!.asset === 'out').map((n) => n.value),
+      'output asset',
+    );
+    checkBalance([feeInput.note.value], -feeLaneOut, [outputs[FEE_OUTPUT_SLOT]!.value], 'fee lane');
 
     const witness = buildJoinSplit({
       domain: pool.domain,
       tree: scanner.tree,
       key: keys.spending,
       assetId: plan.assetId,
+      assetOut,
       feeAsset: pool.feeAsset,
       mainInputs,
       feeInput,
-      mainOutputs: [outputSpec(outputs[0]!), outputSpec(outputs[1]!)],
-      feeOutput: outputSpec(outputs[FEE_SLOT]!),
+      mainOutputs: mainNotes.map((note, j) => ({
+        ...outputSpec(note),
+        asset: mainOutputPlans[j]!.asset ?? 'in',
+      })) as unknown as JoinSplitRequest['mainOutputs'],
+      feeOutput: outputSpec(outputs[FEE_OUTPUT_SLOT]!),
       publicAmount,
       publicAsset: publicAmount === 0n ? 0n : plan.assetId,
+      publicAmountOut,
+      publicAssetOut: publicAmountOut === 0n ? 0n : assetOut,
       relayerFee,
       refund,
       feeLaneMoorFee,
@@ -478,31 +784,49 @@ export class TransactionBuilder {
     if (publicSignals.join() !== witness.publicSignals.join()) {
       throw new Error('the prover returned other public signals than the witness');
     }
-    const data = encodeFunctionData({
-      abi: poolAbi,
-      functionName: 'transact',
-      args: [
-        {
-          proof: encodeProof(proof),
-          root: witness.publicSignals[0]!,
-          nullifiers: witness.nullifiers,
-          commitments: witness.commitments,
-        },
-        {
-          recipient: addressOf(ext.recipient),
-          relayer: addressOf(ext.relayer),
-          extAmount: ext.extAmount,
-          relayerFee: ext.relayerFee,
-          refund: ext.refund,
-          moorFee: ext.moorFee,
-          feeLaneMoorFee: ext.feeLaneMoorFee,
-          deadline: ext.deadline,
-          token: addressOf(ext.token),
-          ciphertextHashes: ext.ciphertextHashes.map(word) as [Hex, Hex, Hex],
-        },
-        ciphertexts.map(toHex) as [Hex, Hex, Hex],
-      ],
-    });
+    const txnArg = {
+      proof: encodeProof(proof),
+      root: witness.publicSignals[0]!,
+      nullifiers: witness.nullifiers,
+      commitments: witness.commitments,
+    };
+    const extArg = {
+      recipient: addressOf(ext.recipient),
+      relayer: addressOf(ext.relayer),
+      extAmount: ext.extAmount,
+      relayerFee: ext.relayerFee,
+      refund: ext.refund,
+      moorFee: ext.moorFee,
+      feeLaneMoorFee: ext.feeLaneMoorFee,
+      deadline: ext.deadline,
+      token: addressOf(ext.token),
+      ciphertextHashes: ext.ciphertextHashes.map(word) as unknown as [Hex, Hex, Hex, Hex, Hex],
+      swapDataHash: word(ext.swapDataHash),
+    };
+    const ciphertextArgs = ciphertexts.map(toHex) as [Hex, Hex, Hex, Hex, Hex];
+    const data = swap
+      ? encodeFunctionData({
+          abi: poolAbi,
+          functionName: 'swap',
+          args: [
+            txnArg,
+            extArg,
+            {
+              tokenOut: addressOf(swap.data.tokenOut),
+              minOut: swap.data.minOut,
+              path: toHex(swap.data.path),
+              surplusP: swap.data.surplusP,
+              surplusCiphertextHash: word(swap.data.surplusCiphertextHash),
+            },
+            ciphertextArgs,
+            toHex(swap.surplusCiphertext),
+          ],
+        })
+      : encodeFunctionData({
+          abi: poolAbi,
+          functionName: 'transact',
+          args: [txnArg, extArg, ciphertextArgs],
+        });
 
     for (const note of [...plan.mainInputs, ...feeSpend])
       this.pending.set(note.nullifier, ext.deadline);
@@ -521,7 +845,49 @@ export class TransactionBuilder {
       commitments: witness.commitments,
       spends: [...plan.mainInputs, ...feeSpend],
       fees: { moorFee: ext.moorFee, feeLaneMoorFee, relayerFee, refund },
+      ...(plan.swap &&
+        swap && {
+          swap: {
+            data: swap.data,
+            surplusCiphertext: swap.surplusCiphertext,
+            tokenIn: plan.swap.tokenIn,
+            tokenOut: plan.swap.tokenOut,
+            amountEntered: plan.swap.amountEntered,
+            amountIn: -ext.extAmount,
+            swapFee: ext.moorFee,
+            minOut: plan.swap.minOut,
+            recipients: plan.swap.recipients,
+            followUps: plan.swap.followUps,
+          },
+        }),
     };
+  }
+
+  /**
+   * The surplus note's owner part and ciphertext, made before the swap (proposal 5.2): rho_s is the rho of output
+   * index 5, rcm_s comes from a fresh rseed, and P_s = H(note-owner; owner, rho_s, rcm_s) goes into SwapData. The
+   * pool finishes the note with the surplus it measures. The circuit cannot check rho_s; a wrong one only hurts this
+   * account, since nullifiers are bound to positions.
+   */
+  private surplus(terms: SwapTerms, nullifiers: readonly [bigint, bigint, bigint]) {
+    const { keys, pool } = this.options;
+    const recipient = newPaymentAddress(keys);
+    const rho = outputRho(nullifiers, SURPLUS_OUTPUT_INDEX);
+    const rseed = randomBytes(32);
+    const surplusCiphertext = encryptSurplusNote({
+      note: { assetId: terms.assetOut, owner: recipient.ownerD, rho, rseed },
+      recipient,
+      domain: pool.domain,
+      ovk: keys.ovk,
+    });
+    const data: SwapData = {
+      tokenOut: addressInt(terms.tokenOut),
+      minOut: terms.minOut,
+      path: terms.path,
+      surplusP: noteOwnerCommitment(recipient.ownerD, rho, noteRcm(rseed, rho)),
+      surplusCiphertextHash: ciphertextHash(surplusCiphertext),
+    };
+    return { data, surplusCiphertext };
   }
 
   /** Frees the notes of a transaction that was never submitted, or whose submission failed. */
@@ -570,9 +936,7 @@ export class TransactionBuilder {
       )
       .sort((a, b) => (a.note.value === b.note.value ? 0 : a.note.value < b.note.value ? -1 : 1));
     if (fit[0] === undefined) {
-      throw new InsufficientFundsError(
-        `no single native-coin note covers the fee lane's ${amount} wei`,
-      );
+      throw new FeeNoteError(`no single native-coin note covers the fee lane's ${amount} wei`);
     }
     return fit[0];
   }
@@ -583,6 +947,51 @@ function withdrawalFromNotes(token: Address, amount: bigint, relay?: FeeLaneTerm
   const fromFeeLane =
     getAddress(token) === zeroAddress ? (relay?.relayerFee ?? 0n) + (relay?.refund ?? 0n) : 0n;
   return amount - fromFeeLane;
+}
+
+/**
+ * Option A slots (proposal 5.3, ADR-0030 P3 and P4). Four main outputs: the input-asset change, if any, takes one;
+ * the rest may hold output-asset notes. This account always keeps its own output-asset note in the proof, holding
+ * minOut minus the in-proof recipients, except when that is zero and two or more recipients are paid, so no single
+ * in-proof note's value equals the public minOut. Recipients that do not fit are paid by follow-up sends from that own
+ * note, in the order entered.
+ */
+function layoutSwap(hasChange: boolean, recipients: readonly PlannedPayment[], minOut: bigint) {
+  const total = recipients.reduce((t, p) => t + p.amount, 0n);
+  if (total > minOut) {
+    throw new RangeError(`the recipients get ${total} in all, more than minOut (${minOut})`);
+  }
+  if (recipients.length === 1 && total === minOut) {
+    // Its amount would equal the public minOut. Lower it, or add another recipient.
+    throw new RangeError(
+      'a single recipient cannot receive all of minOut: its amount would be public',
+    );
+  }
+  const outSlots = MAIN_OUTPUTS - (hasChange ? 1 : 0);
+  const needsOwn = total < minOut || recipients.length < 2;
+  const fitsAll = recipients.length + (needsOwn ? 1 : 0) <= outSlots;
+  const inProof = fitsAll ? recipients : recipients.slice(0, outSlots - 1);
+  const followUps = fitsAll ? [] : recipients.slice(outSlots - 1);
+  const ownOut = minOut - inProof.reduce((t, p) => t + p.amount, 0n);
+  return { inProof, followUps, ownOut };
+}
+
+function paymentOutput(payment: PlannedPayment): OutputPlan {
+  return {
+    value: payment.amount,
+    recipient: payment.to,
+    ...(payment.memo ? { memo: payment.memo } : {}),
+  };
+}
+
+/** Fisher-Yates over 32-bit draws; with at most four slots the modulo bias is below 2^-29. */
+function shuffle<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Number(bytesToBigIntLE(randomBytes(4)) % BigInt(i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
 }
 
 function outputSpec(note: Note) {

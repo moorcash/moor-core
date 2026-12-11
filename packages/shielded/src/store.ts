@@ -1,4 +1,5 @@
 import type { Note } from '@moor/circuits';
+import type { Address } from 'viem';
 
 /** A note this account can spend, as found by the scanner. */
 export interface OwnedNote {
@@ -13,6 +14,12 @@ export interface OwnedNote {
   memo: Uint8Array;
   blockNumber: bigint;
   spent: boolean;
+  /**
+   * Set when someone else built the transaction that made this note: a payment to this account, not its own change,
+   * deposit or swap output. `time` is that block's timestamp in seconds, when the event source reads it.
+   */
+  received?: boolean;
+  time?: bigint;
 }
 
 /**
@@ -31,6 +38,38 @@ export interface SentPayment {
   blockNumber: bigint;
   /** Block timestamp in seconds, when the event source can read it. */
   time?: bigint;
+  /**
+   * Set when the payment belongs to one of this account's Private Swaps: the swap's `position` (SwapRecord). The
+   * recipients that fit in the swap's proof are paid in the swap itself; the rest by follow-up sends right after it
+   * (ADR-0030 P4), which carry `followUp: true`.
+   */
+  swap?: number;
+  followUp?: boolean;
+}
+
+/**
+ * A Private Swap this account made, from the pool's SwapExecuted event (all public) and the account's own outputs.
+ * Payments it made are SentPayments with `swap` set to this `position`.
+ */
+export interface SwapRecord {
+  /** Leaf index of the swap's first proof output; identifies the swap. */
+  position: number;
+  /** Commitment of that first output, so a wallet can match the swap it prepared. */
+  commitment: bigint;
+  /** `address(0)` is the native coin. */
+  tokenIn: Address;
+  tokenOut: Address;
+  /** What the router received, in tokenIn; the amount entered is amountIn + swapFee. */
+  amountIn: bigint;
+  swapFee: bigint;
+  /** What the router paid, in tokenOut; at least minOut. */
+  amountOut: bigint;
+  /** The total of the proof's output-asset notes, public; amountOut - minOut became the surplus note. */
+  minOut: bigint;
+  /** What came back to this account's own notes in tokenOut: its in-proof note plus the surplus note. */
+  kept: bigint;
+  blockNumber: bigint;
+  time?: bigint;
 }
 
 export interface ScanState {
@@ -40,6 +79,7 @@ export interface ScanState {
   leaves: readonly bigint[];
   notes: readonly OwnedNote[];
   sent: readonly SentPayment[];
+  swaps: readonly SwapRecord[];
 }
 
 /** What one scanned page adds; a store applies it all or nothing. */
@@ -50,6 +90,7 @@ export interface ScanUpdate {
   /** Nullifiers of this account's notes that were spent in the page. */
   spent: readonly bigint[];
   sent: readonly SentPayment[];
+  swaps: readonly SwapRecord[];
 }
 
 /** Nullifier -> ExtData.deadline of each note a built transaction holds until the scanner sees it spent. */
@@ -69,7 +110,14 @@ export interface ShieldedStore {
 
 export class MemoryStore implements ShieldedStore {
   private state:
-    { nextBlock: bigint; leaves: bigint[]; notes: OwnedNote[]; sent: SentPayment[] } | undefined;
+    | {
+        nextBlock: bigint;
+        leaves: bigint[];
+        notes: OwnedNote[];
+        sent: SentPayment[];
+        swaps: SwapRecord[];
+      }
+    | undefined;
   private holds = new Map<bigint, bigint>();
 
   load(): Promise<ScanState | undefined> {
@@ -80,16 +128,18 @@ export class MemoryStore implements ShieldedStore {
         leaves: [...state.leaves],
         notes: state.notes.map((n) => ({ ...n })),
         sent: state.sent.map((p) => ({ ...p })),
+        swaps: state.swaps.map((s) => ({ ...s })),
       },
     );
   }
 
   apply(update: ScanUpdate): Promise<void> {
-    const state = (this.state ??= { nextBlock: 0n, leaves: [], notes: [], sent: [] });
+    const state = (this.state ??= { nextBlock: 0n, leaves: [], notes: [], sent: [], swaps: [] });
     state.nextBlock = update.nextBlock;
     for (const leaf of update.leaves) state.leaves.push(leaf);
     for (const note of update.notes) state.notes.push({ ...note });
     for (const payment of update.sent) state.sent.push({ ...payment });
+    for (const swap of update.swaps) state.swaps.push({ ...swap });
     const spent = new Set(update.spent);
     for (const note of state.notes) if (spent.has(note.nullifier)) note.spent = true;
     return Promise.resolve();

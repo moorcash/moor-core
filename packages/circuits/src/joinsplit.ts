@@ -12,12 +12,14 @@ import {
 } from './note';
 import type { Note, SpendingKey } from './note';
 
-/** Slot of the fee lane in every per-note array of the circuit; slots 0 and 1 are the main lane. */
-export const FEE_SLOT = 2;
+/** Per-note slots of the circuit: main inputs 0 and 1, the fee-lane input 2; main outputs 0 to 3, fee-lane output 4. */
+export const FEE_INPUT_SLOT = 2;
+export const MAIN_OUTPUTS = 4;
+export const FEE_OUTPUT_SLOT = 4;
 
 /**
  * Names of the circuit's public inputs in their order in the proof, which is the order of the verifier's
- * public-signal array.
+ * public-signal array. Provisional: ADR-0030 leaves the order to be recorded when the circuit is frozen.
  */
 export const PUBLIC_INPUTS = [
   'root',
@@ -27,8 +29,12 @@ export const PUBLIC_INPUTS = [
   'commitment[0]',
   'commitment[1]',
   'commitment[2]',
+  'commitment[3]',
+  'commitment[4]',
   'publicAmount',
   'publicAsset',
+  'publicAmountOut',
+  'publicAssetOut',
   'relayerFee',
   'refund',
   'feeLaneMoorFee',
@@ -52,22 +58,38 @@ export interface OutputSpec {
   rseed: Uint8Array;
 }
 
+export interface MainOutputSpec extends OutputSpec {
+  /**
+   * 'in' (the default) makes a note in the main lane's input asset, 'out' a note in `assetOut`, the output asset
+   * of a swap. The choice is a private selector bit in the circuit.
+   */
+  asset?: 'in' | 'out';
+}
+
+type Four<T> = readonly [T, T, T, T];
+
 export interface JoinSplitRequest {
   domain: bigint;
   tree: IncrementalMerkleTree;
   key: SpendingKey;
-  /** The main lane's asset; every main-lane note is of this asset. */
+  /** The main lane's input asset: both main inputs, and every main output marked 'in', are of this asset. */
   assetId: bigint;
+  /** A swap's output asset, for the main outputs marked 'out'. Defaults to 0; any value works when nothing is out. */
+  assetOut?: bigint;
   /** The chain's native coin; both fee-lane notes are of this asset. */
   feeAsset: bigint;
   mainInputs: readonly [SpendInput, SpendInput];
   feeInput: SpendInput;
-  mainOutputs: readonly [OutputSpec, OutputSpec];
+  mainOutputs: Four<MainOutputSpec>;
   feeOutput: OutputSpec;
-  /** Signed: + deposit, - withdrawal, 0 for a send inside the pool. */
+  /** Signed, in the input asset: + deposit, - withdrawal or swap input, 0 for a send inside the pool. */
   publicAmount: bigint;
   /** The asset the public amount moves; ignored by the circuit when the public amount is 0. */
   publicAsset: bigint;
+  /** The total of the main outputs marked 'out': a swap's minimum output, 0 (the default) for every other action. */
+  publicAmountOut?: bigint;
+  /** The asset of publicAmountOut; ignored by the circuit when publicAmountOut is 0. Defaults to 0. */
+  publicAssetOut?: bigint;
   relayerFee: bigint;
   refund: bigint;
   /** The MOOR fee the fee lane pays on its native coin (`feeLaneMoorFeeFor` in ext-data.ts). */
@@ -77,14 +99,16 @@ export interface JoinSplitRequest {
 
 export type CircuitInput = Record<string, bigint | bigint[] | bigint[][]>;
 
+type Five<T> = [T, T, T, T, T];
+
 export interface JoinSplitWitness {
   input: CircuitInput;
   /** The public signals the verifier expects, in PUBLIC_INPUTS order. */
   publicSignals: bigint[];
   nullifiers: [bigint, bigint, bigint];
-  /** The created notes (main outputs, then the fee output), with their rho and asset filled in. */
-  outputs: [Note, Note, Note];
-  commitments: [bigint, bigint, bigint];
+  /** The created notes (main outputs 0 to 3, then the fee output), with their rho and asset filled in. */
+  outputs: Five<Note>;
+  commitments: Five<bigint>;
 }
 
 function pathFor(tree: IncrementalMerkleTree, position: number) {
@@ -108,25 +132,24 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
   const { domain, tree, key } = request;
   if (tree.depth !== TREE_DEPTH)
     throw new RangeError(`the circuit takes a depth-${TREE_DEPTH} tree`);
+  const assetOut = request.assetOut ?? 0n;
   const spends = [...request.mainInputs, request.feeInput];
   const paths = spends.map((s) => pathFor(tree, s.position));
   const nullifiers = spends.map((s) =>
     spendNullifier(domain, key.nk, s.note, BigInt(s.position)),
   ) as [bigint, bigint, bigint];
 
+  const selectors = request.mainOutputs.map((spec) => ((spec.asset ?? 'in') === 'out' ? 1n : 0n));
   const specs = [...request.mainOutputs, request.feeOutput];
   const outputs = specs.map((spec, j) => ({
     value: spec.value,
-    assetId: j === FEE_SLOT ? request.feeAsset : request.assetId,
+    assetId:
+      j === FEE_OUTPUT_SLOT ? request.feeAsset : selectors[j] === 1n ? assetOut : request.assetId,
     owner: spec.owner,
     rho: outputRho(nullifiers, j),
     rseed: spec.rseed,
-  })) as [Note, Note, Note];
-  const commitments = outputs.map((note) => noteCommitment(domain, note)) as [
-    bigint,
-    bigint,
-    bigint,
-  ];
+  })) as Five<Note>;
+  const commitments = outputs.map((note) => noteCommitment(domain, note)) as Five<bigint>;
 
   const input: CircuitInput = {
     root: tree.root,
@@ -134,6 +157,8 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     commitment: commitments,
     publicAmount: publicAmountField(request.publicAmount),
     publicAsset: assertFieldElement(request.publicAsset, 'publicAsset'),
+    publicAmountOut: assertFieldElement(request.publicAmountOut ?? 0n, 'publicAmountOut'),
+    publicAssetOut: assertFieldElement(request.publicAssetOut ?? 0n, 'publicAssetOut'),
     relayerFee: assertFieldElement(request.relayerFee, 'relayerFee'),
     refund: assertFieldElement(request.refund, 'refund'),
     feeLaneMoorFee: assertFieldElement(request.feeLaneMoorFee, 'feeLaneMoorFee'),
@@ -143,6 +168,7 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     ask: key.ask,
     nk: key.nk,
     assetId: request.assetId,
+    assetOut: assertFieldElement(assetOut, 'assetOut'),
     publicAmountNegative: request.publicAmount < 0n ? 1n : 0n,
     inValue: spends.map((s) => s.note.value),
     inRho: spends.map((s) => s.note.rho),
@@ -153,6 +179,7 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     outValue: outputs.map((n) => n.value),
     outOwner: outputs.map((n) => n.owner),
     outRcm: outputs.map((n) => noteRcm(n.rseed, n.rho)),
+    outSelector: selectors,
   };
   return { input, publicSignals: publicSignalsOf(input), nullifiers, outputs, commitments };
 }

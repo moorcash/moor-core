@@ -89,6 +89,53 @@ describe('sent history', () => {
     expect(reopened.sent()).toEqual(scanner.sent());
   });
 
+  it('marks a note as received only when someone else built its transaction, and keeps the mark in the store', async () => {
+    const pool = new FakeChain();
+    pool.fund(alice, [
+      [400n, usdcAsset],
+      [10n ** 18n, feeAsset],
+    ]);
+    const store = new MemoryStore();
+    const scanner = await scannerFor(alice, pool, store);
+    const builder = new TransactionBuilder({
+      keys: alice,
+      pool: poolContext,
+      scanner,
+      prover: stubProver,
+    });
+    pool.include(await builder.deposit({ token: USDC, amount: 5n }));
+    pool.include(
+      await builder.send({ to: encodeAddress(newPaymentAddress(bob)), token: USDC, amount: 100n }),
+    );
+    await scanner.sync();
+
+    // The funding came from outside; the deposit and the change are alice's own.
+    const received = scanner.notes({ includeSpent: true }).filter((n) => n.received);
+    expect(received.map((n) => n.note.value).sort()).toEqual([400n, 10n ** 18n].sort());
+    expect(received.every((n) => n.time !== undefined)).toBe(true);
+    expect(
+      scanner
+        .notes()
+        .filter((n) => !n.received)
+        .map((n) => n.note.value)
+        .sort(),
+    ).toEqual([5n, 300n].sort());
+
+    const bobStore = new MemoryStore();
+    const bobScanner = await scannerFor(bob, pool, bobStore);
+    expect(bobScanner.notes()).toMatchObject([
+      { received: true, time: FakeChain.timeOf(pool.block), note: { value: 100n } },
+    ]);
+    const reopened = await Scanner.open({
+      confirmations: 0n,
+      keys: bob,
+      domain,
+      source: pool,
+      store: bobStore,
+    });
+    expect(reopened.notes()).toEqual(bobScanner.notes());
+  });
+
   it('asks the chain the same things for a sender as for a stranger', async () => {
     const pool = new FakeChain();
     pool.fund(alice, [

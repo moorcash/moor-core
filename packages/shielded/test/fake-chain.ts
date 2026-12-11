@@ -1,4 +1,5 @@
-import { decodeFunctionData, getAddress, hexToBytes } from 'viem';
+import { decodeFunctionData, getAddress, hexToBytes, zeroAddress } from 'viem';
+import type { Address, Hex } from 'viem';
 
 import {
   BLS12_381_R,
@@ -6,6 +7,7 @@ import {
   domainValue,
   nativeAssetId,
   noteCommitment,
+  noteCommitmentFromOwner,
   outputRho,
   publicSignalsOf,
 } from '@moor/circuits';
@@ -24,10 +26,19 @@ import type {
 export const chain = evmChain(31337n);
 export const POOL = getAddress('0x00000000000000000000000000000000000000aa');
 export const USDC = getAddress('0x00000000000000000000000000000000000000cc');
+export const DAI = getAddress('0x00000000000000000000000000000000000000dd');
+export const WETH = getAddress('0x00000000000000000000000000000000000000ee');
 export const domain = domainValue(1, 31337n, new Uint8Array(32).fill(1));
 export const feeAsset = nativeAssetId(1, 31337n);
 export const usdcAsset = tokenAssetId(chain, USDC);
-export const poolContext: PoolContext = { address: POOL, chain, domain, feeAsset };
+export const daiAsset = tokenAssetId(chain, DAI);
+export const poolContext: PoolContext = {
+  address: POOL,
+  chain,
+  domain,
+  feeAsset,
+  wrappedNative: WETH,
+};
 
 /** Proves nothing: returns the witness's public signals, so the builder's own checks and encoding run. */
 export const stubProver: Prover = {
@@ -51,9 +62,13 @@ const randomField = () =>
   BigInt(`0x${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')}`) %
   BLS12_381_R;
 
+const assetOf = (token: Address) =>
+  getAddress(token) === zeroAddress ? feeAsset : tokenAssetId(chain, token);
+
 /**
- * A pool that logs what Pool.transact would: three nullifiers then three commitments per transaction, one block each.
- * `fund` mints notes out of thin air; `include` lands a PreparedTransaction exactly as built.
+ * A pool that logs what Pool.transact and Pool.swap would: three nullifiers, SwapExecuted on a swap, five commitments,
+ * and the surplus note when a swap pays above minOut; one block per transaction. `fund` mints notes out of thin air;
+ * `include` lands a PreparedTransaction exactly as built, a swap at `swapRate` (output per input, as a fraction).
  */
 export class FakeChain implements PoolEventSource {
   readonly log: PoolEvent[] = [];
@@ -64,12 +79,13 @@ export class FakeChain implements PoolEventSource {
   /** Every call the scanner made, in order, as a wallet's RPC provider would see it. */
   readonly calls: string[] = [];
   private readonly roots = new Set<bigint>();
+  swapRate: [bigint, bigint] = [1n, 1n];
 
   fund(keys: ViewingKeys, notes: [bigint, bigint][]): void {
-    for (let i = 0; i < notes.length; i += 3) {
+    for (let i = 0; i < notes.length; i += 5) {
       const nullifiers: [bigint, bigint, bigint] = [randomField(), randomField(), randomField()];
-      const outputs = notes.slice(i, i + 3);
-      while (outputs.length < 3) outputs.push([0n, feeAsset]);
+      const outputs = notes.slice(i, i + 5);
+      while (outputs.length < 5) outputs.push([0n, feeAsset]);
       const ciphertexts: Uint8Array[] = [];
       const commitments = outputs.map(([value, assetId], j) => {
         const to = newPaymentAddress(keys);
@@ -88,7 +104,39 @@ export class FakeChain implements PoolEventSource {
   }
 
   include(tx: PreparedTransaction): void {
-    const { args } = decodeFunctionData({ abi: poolAbi, data: tx.data });
+    const { functionName, args } = decodeFunctionData({ abi: poolAbi, data: tx.data });
+    if (functionName === 'swap') {
+      const [proof, ext, swapData, ciphertexts, surplusCiphertext] = args;
+      const amountIn = -ext.extAmount;
+      const amountOut = (amountIn * this.swapRate[0]) / this.swapRate[1];
+      if (amountOut < swapData.minOut) throw new Error('Too little received');
+      const surplus = amountOut - swapData.minOut;
+      const assetOut = assetOf(swapData.tokenOut);
+      this.append(
+        proof.nullifiers,
+        proof.commitments,
+        ciphertexts.map((c) => hexToBytes(c)),
+        {
+          swap: {
+            tokenIn: ext.token,
+            tokenOut: swapData.tokenOut,
+            amountIn,
+            amountOut,
+            minOut: swapData.minOut,
+            swapFee: ext.moorFee,
+          },
+          ...(surplus > 0n && {
+            surplus: {
+              value: surplus,
+              assetId: assetOut,
+              commitment: noteCommitmentFromOwner(domain, surplus, assetOut, swapData.surplusP),
+              ciphertext: surplusCiphertext,
+            },
+          }),
+        },
+      );
+      return;
+    }
     const [proof, , ciphertexts] = args as unknown as [
       { nullifiers: readonly bigint[]; commitments: readonly bigint[] },
       unknown,
@@ -105,6 +153,17 @@ export class FakeChain implements PoolEventSource {
     nullifiers: readonly bigint[],
     commitments: readonly bigint[],
     ciphertexts: Uint8Array[],
+    swap?: {
+      swap: {
+        tokenIn: Address;
+        tokenOut: Address;
+        amountIn: bigint;
+        amountOut: bigint;
+        minOut: bigint;
+        swapFee: bigint;
+      };
+      surplus?: { value: bigint; assetId: bigint; commitment: bigint; ciphertext: Hex };
+    },
   ): void {
     this.block += 1n;
     const blockTimestamp = FakeChain.timeOf(this.block);
@@ -118,6 +177,15 @@ export class FakeChain implements PoolEventSource {
         nullifier,
       });
     }
+    if (swap) {
+      this.log.push({
+        type: 'swap',
+        blockNumber: this.block,
+        blockTimestamp,
+        logIndex: logIndex++,
+        ...swap.swap,
+      });
+    }
     commitments.forEach((commitment, j) => {
       this.log.push({
         type: 'commitment',
@@ -129,6 +197,20 @@ export class FakeChain implements PoolEventSource {
         ciphertext: ciphertexts[j]!,
       });
     });
+    if (swap?.surplus) {
+      const { value, assetId, commitment, ciphertext } = swap.surplus;
+      this.log.push({
+        type: 'surplus',
+        blockNumber: this.block,
+        blockTimestamp,
+        logIndex: logIndex++,
+        leafIndex: this.tree.insert(commitment),
+        commitment,
+        value,
+        assetId,
+        ciphertext: hexToBytes(ciphertext),
+      });
+    }
     this.roots.add(this.tree.root);
   }
 

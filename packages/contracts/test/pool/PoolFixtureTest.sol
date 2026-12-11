@@ -5,14 +5,19 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {IJoinSplitVerifier} from "../../src/interfaces/IJoinSplitVerifier.sol";
+import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
+import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Pool} from "../../src/pool/Pool.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
+import {MockSwapRouter02, MockWETH9} from "../mocks/PrivateSwapMocks.sol";
 
 /// @notice Loads the real proofs of `test/fixtures/pool-transactions.json` (UNSAFE test keys, written by
 ///         the `sol:fixtures` script of packages/circuits) and deploys a fresh Pool where they were proved: the
-///         fixture's chain id and pool address, with the USDC stand-in at the fixture's token address.
+///         fixture's chain id and pool address, with the USDC and DAI stand-ins and the WETH9 mock at the fixture's
+///         token addresses (swap paths name them). The mock router is pre-funded and quotes the fixture's reference
+///         rates, so each swap fixture pays its `referenceAmountOut` unless a test changes the rate.
 abstract contract PoolFixtureTest is Test {
     using stdJson for string;
 
@@ -22,10 +27,18 @@ abstract contract PoolFixtureTest is Test {
         uint256 value;
         Pool.Transaction txn;
         Pool.ExtData ext;
-        bytes[3] ciphertexts;
+        bytes[5] ciphertexts;
         uint256[] publicSignals;
         uint256 firstLeafIndex;
         uint256 rootAfter;
+    }
+
+    struct SwapFixture {
+        Fixture f;
+        Pool.SwapData data;
+        bytes surplusCiphertext;
+        uint256 referenceAmountOut;
+        uint256 surplusCommitment;
     }
 
     uint256 internal constant DEPOSIT_USDC = 0;
@@ -34,11 +47,24 @@ abstract contract PoolFixtureTest is Test {
     uint256 internal constant SELF_ETH_WITHDRAWAL = 3;
     uint256 internal constant RELAYED_USDC_WITHDRAWAL = 4;
     uint256 internal constant RELAYED_ETH_WITHDRAWAL = 5;
+    /// @dev The P1 flow: the six transactions above.
     uint256 internal constant FIXTURE_COUNT = 6;
-    uint256 internal constant PUBLIC_INPUTS = 15;
+    uint256 internal constant DEPOSIT_USDC_SPLIT = 6;
+    uint256 internal constant DEPOSIT_ETH_SPLIT = 7;
+    /// @dev Every swap fixture was proved against the root after the first eight transactions and spends only their
+    ///      notes, so after `_submitUpTo(SWAP_SETUP)` the swaps can be submitted in any order.
+    uint256 internal constant SWAP_SETUP = 8;
+    uint256 internal constant SWAP_USDC_DAI = 8;
+    uint256 internal constant SWAP_ETH_USDC = 9;
+    uint256 internal constant SWAP_USDC_ETH = 10;
+    uint256 internal constant SWAP_MULTI_HOP = 11;
+    uint256 internal constant OUTPUTS = 5;
+    uint256 internal constant PUBLIC_INPUTS = 19;
 
     uint256 internal constant USDC_CAP = 10_000e6;
     uint256 internal constant NATIVE_CAP = 10 ether;
+    /// @dev Far below the swaps' DAI output: a swap's output is not a deposit and is not capped (ADR-0030 P7).
+    uint256 internal constant DAI_CAP = 1e18;
     uint256 internal constant MAX_RELAYER_FEE = 0.01 ether;
     uint256 internal constant MAX_REFUND = 0.001 ether;
 
@@ -46,6 +72,8 @@ abstract contract PoolFixtureTest is Test {
     uint256 internal chainId;
     address internal poolAddress;
     address internal usdcAddress;
+    address internal daiAddress;
+    address internal wethAddress;
     address internal alice;
     address internal relayer;
     address internal recipient;
@@ -55,7 +83,11 @@ abstract contract PoolFixtureTest is Test {
     uint256 internal beforeDeployment;
     Pool internal pool;
     MockERC20 internal usdc;
+    MockERC20 internal dai;
+    MockWETH9 internal weth;
+    MockSwapRouter02 internal router;
     Vault internal usdcVault;
+    Vault internal daiVault;
     Vault internal nativeVault;
 
     function setUp() public virtual {
@@ -63,6 +95,8 @@ abstract contract PoolFixtureTest is Test {
         chainId = json.readUint(".chainId");
         poolAddress = json.readAddress(".pool");
         usdcAddress = json.readAddress(".usdc");
+        daiAddress = json.readAddress(".dai");
+        wethAddress = json.readAddress(".weth");
         alice = json.readAddress(".alice");
         relayer = json.readAddress(".relayer");
         recipient = json.readAddress(".recipient");
@@ -71,6 +105,7 @@ abstract contract PoolFixtureTest is Test {
         verifier = new JoinSplitVerifier_UNSAFE_TEST_KEYS();
         beforeDeployment = vm.snapshotState();
         _deployToken("MockTokens.sol:MockERC20");
+        _deploySwapSide();
         _deployPool(poolAddress, USDC_CAP, NATIVE_CAP);
         _fundAlice();
     }
@@ -80,6 +115,7 @@ abstract contract PoolFixtureTest is Test {
         vm.revertToState(beforeDeployment);
         beforeDeployment = vm.snapshotState();
         _deployToken(artifact);
+        _deploySwapSide();
         _deployPool(poolAddress, usdcCap, nativeCap);
         _fundAlice();
     }
@@ -89,14 +125,48 @@ abstract contract PoolFixtureTest is Test {
         usdc = MockERC20(usdcAddress);
     }
 
+    /// @dev DAI and WETH at the fixture addresses, and a router funded in every output token at the fixture's
+    ///      reference rates: 1 USDC = 1 DAI, 1 ETH = 2,000 USDC.
+    function _deploySwapSide() internal {
+        deployCodeTo("MockTokens.sol:MockERC20", daiAddress);
+        dai = MockERC20(daiAddress);
+        deployCodeTo("PrivateSwapMocks.sol:MockWETH9", wethAddress);
+        weth = MockWETH9(payable(wethAddress));
+        router = new MockSwapRouter02();
+        router.setWrappedNative(wethAddress);
+        router.setRate(usdcAddress, daiAddress, 1e12, 1);
+        router.setRate(wethAddress, usdcAddress, 2_000e6, 1e18);
+        router.setRate(usdcAddress, wethAddress, 1e18, 2_000e6);
+        dai.mint(address(router), 1_000_000e18);
+        usdc.mint(address(router), 1_000_000e6);
+        vm.deal(address(this), 100 ether);
+        weth.deposit{value: 100 ether}();
+        weth.transfer(address(router), 100 ether);
+    }
+
+    function _swapRouter() internal view returns (ISwapRouter02) {
+        return ISwapRouter02(address(router));
+    }
+
+    function _wrappedNative() internal view returns (IWETH9) {
+        return IWETH9(address(weth));
+    }
+
     function _deployPool(address at, uint256 usdcCap, uint256 nativeCap) internal {
-        address[] memory tokens = new address[](1);
+        address[] memory tokens = new address[](2);
         tokens[0] = usdcAddress;
-        uint256[] memory caps = new uint256[](1);
+        tokens[1] = daiAddress;
+        uint256[] memory caps = new uint256[](2);
         caps[0] = usdcCap;
-        deployCodeTo("Pool.sol:Pool", abi.encode(verifier, nativeCap, tokens, caps, MAX_RELAYER_FEE, MAX_REFUND), at);
+        caps[1] = DAI_CAP;
+        deployCodeTo(
+            "Pool.sol:Pool",
+            abi.encode(verifier, nativeCap, tokens, caps, MAX_RELAYER_FEE, MAX_REFUND, router, weth),
+            at
+        );
         pool = Pool(at);
         usdcVault = pool.vaultOf(usdcAddress);
+        daiVault = pool.vaultOf(daiAddress);
         nativeVault = pool.nativeVault();
     }
 
@@ -119,6 +189,8 @@ abstract contract PoolFixtureTest is Test {
         bytes[] memory ciphertexts = json.readBytesArray(string.concat(key, ".ciphertexts"));
         for (uint256 j; j < 3; ++j) {
             f.txn.nullifiers[j] = nullifiers[j];
+        }
+        for (uint256 j; j < OUTPUTS; ++j) {
             f.txn.commitments[j] = commitments[j];
             f.ciphertexts[j] = ciphertexts[j];
         }
@@ -139,9 +211,34 @@ abstract contract PoolFixtureTest is Test {
         ext.deadline = vm.parseUint(json.readString(string.concat(key, ".deadline")));
         ext.token = json.readAddress(string.concat(key, ".token"));
         bytes32[] memory hashes = json.readBytes32Array(string.concat(key, ".ciphertextHashes"));
-        for (uint256 j; j < 3; ++j) {
+        for (uint256 j; j < OUTPUTS; ++j) {
             ext.ciphertextHashes[j] = hashes[j];
         }
+        ext.swapDataHash = json.readBytes32(string.concat(key, ".swapDataHash"));
+    }
+
+    function _loadSwap(uint256 i) internal view returns (SwapFixture memory s) {
+        s.f = _load(i);
+        string memory key = string.concat(".transactions[", vm.toString(i), "].swap");
+        s.data.tokenOut = json.readAddress(string.concat(key, ".tokenOut"));
+        s.data.minOut = uint128(vm.parseUint(json.readString(string.concat(key, ".minOut"))));
+        s.data.path = json.readBytes(string.concat(key, ".path"));
+        s.data.surplusP = json.readUint(string.concat(key, ".surplusP"));
+        s.data.surplusCiphertextHash = json.readBytes32(string.concat(key, ".surplusCiphertextHash"));
+        s.surplusCiphertext = json.readBytes(string.concat(key, ".surplusCiphertext"));
+        s.referenceAmountOut = vm.parseUint(json.readString(string.concat(key, ".referenceAmountOut")));
+        s.surplusCommitment = json.readUint(string.concat(key, ".surplusCommitment"));
+    }
+
+    function _submitSwap(SwapFixture memory s) internal {
+        vm.prank(s.f.sender);
+        pool.swap(s.f.txn, s.f.ext, s.data, s.f.ciphertexts, s.surplusCiphertext);
+    }
+
+    function _expectSwapRevert(SwapFixture memory s, bytes memory reason) internal {
+        vm.prank(s.f.sender);
+        vm.expectRevert(reason);
+        pool.swap(s.f.txn, s.f.ext, s.data, s.f.ciphertexts, s.surplusCiphertext);
     }
 
     function _submit(Fixture memory f) internal {

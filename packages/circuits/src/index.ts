@@ -33,6 +33,7 @@ export {
   ESK_EXPAND_DOMAIN,
   MAX_VALUE,
   NOTE_COMMITMENT_TAG,
+  NOTE_OWNER_TAG,
   NULLIFIER_TAG,
   OWNER_D_TAG,
   OWNER_KEY_TAG,
@@ -52,6 +53,8 @@ export {
   dummyNullifier,
   nativeAssetId,
   noteCommitment,
+  noteCommitmentFromOwner,
+  noteOwnerCommitment,
   noteRcm,
   nullifier,
   outputRho,
@@ -71,11 +74,22 @@ export {
   signedPublicAmount,
 } from './ext-data';
 export type { ExtData } from './ext-data';
-export { FEE_SLOT, PUBLIC_INPUTS, buildJoinSplit, dummyNote, publicSignalsOf } from './joinsplit';
+export { encodeSwapData, encodeV3Path, swapDataHash, swapFeeOf, swapFeeOnTop } from './swap-data';
+export type { SwapData } from './swap-data';
+export {
+  FEE_INPUT_SLOT,
+  FEE_OUTPUT_SLOT,
+  MAIN_OUTPUTS,
+  PUBLIC_INPUTS,
+  buildJoinSplit,
+  dummyNote,
+  publicSignalsOf,
+} from './joinsplit';
 export type {
   CircuitInput,
   JoinSplitRequest,
   JoinSplitWitness,
+  MainOutputSpec,
   OutputSpec,
   SpendInput,
 } from './joinsplit';

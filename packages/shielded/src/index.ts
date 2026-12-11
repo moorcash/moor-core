@@ -16,10 +16,14 @@ export {
   decryptNote,
   decryptOutgoing,
   encryptNote,
+  encryptSurplusNote,
   ephemeralSecret,
 } from './encryption';
 export type { DecryptedNote, DecryptedOutgoing, EncryptNoteParams } from './encryption';
 export { f4jumble, f4jumbleInverse } from './f4jumble';
+export { FollowUpError, payFollowUps } from './follow-up';
+export type { FollowUpOptions, SubmitPrepared } from './follow-up';
+export { FOLLOW_UP_MEMO_TAG, followUpMemo, parseFollowUpMemo } from './follow-up-memo';
 export { DIVERSIFIED_BASE_DST, GROUP_ORDER, diversifiedBase } from './group';
 export {
   KEY_ROOT_NOTICE,
@@ -77,19 +81,39 @@ export { readPoolContext, rpcEventSource } from './rpc';
 export {
   DEFAULT_CONFIRMATIONS,
   OUTPUTS_PER_TRANSACTION,
+  SURPLUS_OUTPUT_INDEX,
   ScanIntegrityError,
   Scanner,
   StaleStoreError,
 } from './scanner';
 export type { PoolEvent, PoolEventSource, ScannerOptions, SyncResult } from './scanner';
 export { MemoryStore } from './store';
-export type { Holds, OwnedNote, ScanState, ScanUpdate, SentPayment, ShieldedStore } from './store';
+export type {
+  Holds,
+  OwnedNote,
+  ScanState,
+  ScanUpdate,
+  SentPayment,
+  ShieldedStore,
+  SwapRecord,
+} from './store';
 export { IndexedDbStore, STORE_SCHEMA_VERSION, StoreConflictError, StoreError } from './store-idb';
 export type { IndexedDbStoreOptions } from './store-idb';
 export { TransactionRevertedError, walletSubmitter } from './submit';
-export { InsufficientFundsError, TransactionBuilder, tokenAssetId } from './tx';
+export {
+  FeeNoteError,
+  InsufficientFundsError,
+  PAYMENTS_PER_SEND,
+  TransactionBuilder,
+  tokenAssetId,
+} from './tx';
 export type {
   FeeLaneTerms,
+  Payment,
+  PlannedPayment,
+  PreparedSwap,
+  SwapParams,
+  SwapPlan,
   SpendPlan,
   PoolContext,
   PreparedTransaction,

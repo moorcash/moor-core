@@ -31,7 +31,10 @@ const randomField = () =>
   BigInt(`0x${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')}`) %
   BLS12_381_R;
 
-/** A synthetic chain: each transaction logs three nullifiers then three commitments, as Pool.transact does. */
+/**
+ * A synthetic chain: each transaction logs three nullifiers then five commitments, as Pool.transact does; outputs a
+ * test leaves out are zero-value notes to Bob.
+ */
 class FakePool implements PoolEventSource {
   readonly log: PoolEvent[] = [];
   readonly tree = new IncrementalMerkleTree();
@@ -52,7 +55,9 @@ class FakePool implements PoolEventSource {
         nullifier,
       });
     }
-    outputs.forEach(([to, value, assetId], j) => {
+    const padded = [...outputs];
+    while (padded.length < 5) padded.push([newPaymentAddress(bob), 0n, ETH]);
+    padded.forEach(([to, value, assetId], j) => {
       const note = {
         value,
         assetId,
@@ -125,14 +130,14 @@ describe('scanner', () => {
     const result = await scanner.sync();
     expect(result.found).toHaveLength(2);
     expect(scanner.tree.root).toBe(pool.tree.root);
-    expect(scanner.tree.size).toBe(9);
+    expect(scanner.tree.size).toBe(15);
     expect(scanner.balances()).toEqual(
       new Map([
         [USDC, 5_000n],
         [ETH, 2n * 10n ** 18n],
       ]),
     );
-    expect(scanner.notes().map((n) => n.position)).toEqual([0, 4]);
+    expect(scanner.notes().map((n) => n.position)).toEqual([0, 6]);
 
     const bobScanner = await Scanner.open({
       confirmations: 0n,
@@ -319,7 +324,7 @@ describe('scanner', () => {
 
     const saved = await store.load();
     expect(saved?.nextBlock).toBe(102n);
-    expect(saved?.leaves).toHaveLength(3);
+    expect(saved?.leaves).toHaveLength(5);
 
     const reopened = await Scanner.open({ confirmations: 0n, ...options, source: flaky });
     await reopened.sync();

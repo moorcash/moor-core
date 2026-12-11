@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
-import { encodeFunctionData, getAddress, zeroAddress } from 'viem';
+import { encodeFunctionData, getAddress, zeroAddress, zeroHash } from 'viem';
 import type { Hex } from 'viem';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -48,11 +48,14 @@ function prepared(
     feeLaneMoorFee: relayerFee / 1000n,
     deadline: 2_000_000_000n,
     token: zeroAddress,
-    ciphertextHashes: [`0x${'01'.repeat(32)}`, `0x${'02'.repeat(32)}`, `0x${'03'.repeat(32)}`] as [
-      Hex,
-      Hex,
-      Hex,
-    ],
+    ciphertextHashes: [
+      `0x${'01'.repeat(32)}`,
+      `0x${'02'.repeat(32)}`,
+      `0x${'03'.repeat(32)}`,
+      `0x${'04'.repeat(32)}`,
+      `0x${'05'.repeat(32)}`,
+    ] as [Hex, Hex, Hex, Hex, Hex],
+    swapDataHash: zeroHash,
   };
   const data = encodeFunctionData({
     abi: poolAbi,
@@ -62,10 +65,10 @@ function prepared(
         proof: `0x${'11'.repeat(512)}`,
         root: 7n,
         nullifiers,
-        commitments: [4n, 5n, 6n],
+        commitments: [4n, 5n, 6n, 7n, 8n],
       },
       extData,
-      ['0xaa', '0xbb', '0xcc'],
+      ['0xaa', '0xbb', '0xcc', '0xdd', '0xee'],
     ],
   });
   return {
@@ -78,10 +81,11 @@ function prepared(
       recipient: 0n,
       relayer: 0n,
       token: 0n,
-      ciphertextHashes: [1n, 2n, 3n],
+      ciphertextHashes: [1n, 2n, 3n, 4n, 5n],
+      swapDataHash: 0n,
     },
     nullifiers,
-    commitments: [4n, 5n, 6n],
+    commitments: [4n, 5n, 6n, 7n, 8n],
     spends: [],
     fees: { moorFee: 0n, feeLaneMoorFee: relayerFee / 1000n, relayerFee, refund: 0n },
   };
@@ -456,9 +460,13 @@ describe('relayBody', () => {
     expect(body).toMatchObject({
       chainId: CHAIN,
       pool: POOL,
-      transaction: { root: '7', nullifiers: ['1', '2', '3'], commitments: ['4', '5', '6'] },
+      transaction: {
+        root: '7',
+        nullifiers: ['1', '2', '3'],
+        commitments: ['4', '5', '6', '7', '8'],
+      },
       extData: { relayer: zeroAddress, extAmount: '0', relayerFee: '5', deadline: '2000000000' },
-      ciphertexts: ['0xaa', '0xbb', '0xcc'],
+      ciphertexts: ['0xaa', '0xbb', '0xcc', '0xdd', '0xee'],
     });
     expect(body.transaction.proof).toHaveLength(2 + 1024);
     expect(JSON.parse(JSON.stringify(body))).toEqual(body);

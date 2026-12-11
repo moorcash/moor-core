@@ -562,6 +562,8 @@ export const poolAbi = [
       { name: 'tokenDepositCaps', type: 'uint256[]', internalType: 'uint256[]' },
       { name: 'maxRelayerFee_', type: 'uint256', internalType: 'uint256' },
       { name: 'maxRefund_', type: 'uint256', internalType: 'uint256' },
+      { name: 'swapRouter_', type: 'address', internalType: 'contract ISwapRouter02' },
+      { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
     ],
     stateMutability: 'nonpayable',
   },
@@ -582,6 +584,13 @@ export const poolAbi = [
   {
     type: 'function',
     name: 'MOOR_FEE_BPS',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'SWAP_FEE_BPS',
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
     stateMutability: 'view',
@@ -672,6 +681,71 @@ export const poolAbi = [
   },
   {
     type: 'function',
+    name: 'swap',
+    inputs: [
+      {
+        name: 'txn',
+        type: 'tuple',
+        internalType: 'struct Pool.Transaction',
+        components: [
+          { name: 'proof', type: 'bytes', internalType: 'bytes' },
+          { name: 'root', type: 'uint256', internalType: 'uint256' },
+          { name: 'nullifiers', type: 'uint256[3]', internalType: 'uint256[3]' },
+          { name: 'commitments', type: 'uint256[5]', internalType: 'uint256[5]' },
+        ],
+      },
+      {
+        name: 'extData',
+        type: 'tuple',
+        internalType: 'struct Pool.ExtData',
+        components: [
+          { name: 'recipient', type: 'address', internalType: 'address' },
+          { name: 'relayer', type: 'address', internalType: 'address' },
+          { name: 'extAmount', type: 'int256', internalType: 'int256' },
+          { name: 'relayerFee', type: 'uint256', internalType: 'uint256' },
+          { name: 'refund', type: 'uint256', internalType: 'uint256' },
+          { name: 'moorFee', type: 'uint256', internalType: 'uint256' },
+          { name: 'feeLaneMoorFee', type: 'uint256', internalType: 'uint256' },
+          { name: 'deadline', type: 'uint256', internalType: 'uint256' },
+          { name: 'token', type: 'address', internalType: 'address' },
+          { name: 'ciphertextHashes', type: 'bytes32[5]', internalType: 'bytes32[5]' },
+          { name: 'swapDataHash', type: 'bytes32', internalType: 'bytes32' },
+        ],
+      },
+      {
+        name: 'swapData',
+        type: 'tuple',
+        internalType: 'struct Pool.SwapData',
+        components: [
+          { name: 'tokenOut', type: 'address', internalType: 'address' },
+          { name: 'minOut', type: 'uint128', internalType: 'uint128' },
+          { name: 'path', type: 'bytes', internalType: 'bytes' },
+          { name: 'surplusP', type: 'uint256', internalType: 'uint256' },
+          { name: 'surplusCiphertextHash', type: 'bytes32', internalType: 'bytes32' },
+        ],
+      },
+      { name: 'ciphertexts', type: 'bytes[5]', internalType: 'bytes[5]' },
+      { name: 'surplusCiphertext', type: 'bytes', internalType: 'bytes' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'swapFee',
+    inputs: [{ name: 'amountEntered', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'pure',
+  },
+  {
+    type: 'function',
+    name: 'swapRouter',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract ISwapRouter02' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
     name: 'tokens',
     inputs: [],
     outputs: [{ name: '', type: 'address[]', internalType: 'address[]' }],
@@ -689,7 +763,7 @@ export const poolAbi = [
           { name: 'proof', type: 'bytes', internalType: 'bytes' },
           { name: 'root', type: 'uint256', internalType: 'uint256' },
           { name: 'nullifiers', type: 'uint256[3]', internalType: 'uint256[3]' },
-          { name: 'commitments', type: 'uint256[3]', internalType: 'uint256[3]' },
+          { name: 'commitments', type: 'uint256[5]', internalType: 'uint256[5]' },
         ],
       },
       {
@@ -706,10 +780,11 @@ export const poolAbi = [
           { name: 'feeLaneMoorFee', type: 'uint256', internalType: 'uint256' },
           { name: 'deadline', type: 'uint256', internalType: 'uint256' },
           { name: 'token', type: 'address', internalType: 'address' },
-          { name: 'ciphertextHashes', type: 'bytes32[3]', internalType: 'bytes32[3]' },
+          { name: 'ciphertextHashes', type: 'bytes32[5]', internalType: 'bytes32[5]' },
+          { name: 'swapDataHash', type: 'bytes32', internalType: 'bytes32' },
         ],
       },
-      { name: 'ciphertexts', type: 'bytes[3]', internalType: 'bytes[3]' },
+      { name: 'ciphertexts', type: 'bytes[5]', internalType: 'bytes[5]' },
     ],
     outputs: [],
     stateMutability: 'payable',
@@ -729,6 +804,13 @@ export const poolAbi = [
     stateMutability: 'view',
   },
   {
+    type: 'function',
+    name: 'wrappedNative',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IWETH9' }],
+    stateMutability: 'view',
+  },
+  {
     type: 'event',
     name: 'NoteCommitted',
     inputs: [
@@ -742,6 +824,31 @@ export const poolAbi = [
     type: 'event',
     name: 'NullifierSpent',
     inputs: [{ name: 'nullifier', type: 'uint256', indexed: true, internalType: 'uint256' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'SurplusNoteCommitted',
+    inputs: [
+      { name: 'leafIndex', type: 'uint256', indexed: true, internalType: 'uint256' },
+      { name: 'commitment', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'value', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'assetId', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'ciphertext', type: 'bytes', indexed: false, internalType: 'bytes' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'SwapExecuted',
+    inputs: [
+      { name: 'tokenIn', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'tokenOut', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amountIn', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'amountOut', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'minOut', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'swapFee', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
     anonymous: false,
   },
   { type: 'error', name: 'AmountOutOfRange', inputs: [] },
@@ -782,13 +889,24 @@ export const poolAbi = [
       { name: 'given', type: 'uint256', internalType: 'uint256' },
     ],
   },
+  { type: 'error', name: 'InvalidPath', inputs: [] },
   { type: 'error', name: 'InvalidProof', inputs: [] },
+  {
+    type: 'error',
+    name: 'InvalidSwapFee',
+    inputs: [
+      { name: 'expected', type: 'uint256', internalType: 'uint256' },
+      { name: 'given', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'InvalidSwapRouter', inputs: [] },
   {
     type: 'error',
     name: 'InvalidToken',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
   },
   { type: 'error', name: 'InvalidVerifier', inputs: [] },
+  { type: 'error', name: 'InvalidWrappedNative', inputs: [] },
   { type: 'error', name: 'LengthMismatch', inputs: [] },
   { type: 'error', name: 'MissingRecipient', inputs: [] },
   {
@@ -814,6 +932,22 @@ export const poolAbi = [
     name: 'NullifierAlreadySpent',
     inputs: [{ name: 'nullifier', type: 'uint256', internalType: 'uint256' }],
   },
+  {
+    type: 'error',
+    name: 'PathEndMismatch',
+    inputs: [
+      { name: 'expected', type: 'address', internalType: 'address' },
+      { name: 'given', type: 'address', internalType: 'address' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'PathStartMismatch',
+    inputs: [
+      { name: 'expected', type: 'address', internalType: 'address' },
+      { name: 'given', type: 'address', internalType: 'address' },
+    ],
+  },
   { type: 'error', name: 'Reentrancy', inputs: [] },
   {
     type: 'error',
@@ -833,9 +967,20 @@ export const poolAbi = [
     ],
   },
   { type: 'error', name: 'RelayerMustBeZero', inputs: [] },
+  { type: 'error', name: 'SameToken', inputs: [] },
+  {
+    type: 'error',
+    name: 'SurplusOutOfRange',
+    inputs: [{ name: 'surplus', type: 'uint256', internalType: 'uint256' }],
+  },
+  { type: 'error', name: 'SurplusPOutOfField', inputs: [] },
+  { type: 'error', name: 'SwapAmountNotNegative', inputs: [] },
+  { type: 'error', name: 'SwapDataMismatch', inputs: [] },
+  { type: 'error', name: 'SwapRefundNotAllowed', inputs: [] },
   { type: 'error', name: 'TokenWithZeroAmount', inputs: [] },
   { type: 'error', name: 'TreeFull', inputs: [] },
   { type: 'error', name: 'UnexpectedRecipient', inputs: [] },
+  { type: 'error', name: 'UnexpectedSwapData', inputs: [] },
   {
     type: 'error',
     name: 'UnknownRoot',
@@ -847,6 +992,7 @@ export const poolAbi = [
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
   },
   { type: 'error', name: 'ZeroCap', inputs: [] },
+  { type: 'error', name: 'ZeroMinOut', inputs: [] },
 ] as const;
 
 export const vaultAbi = [
@@ -855,9 +1001,12 @@ export const vaultAbi = [
     inputs: [
       { name: 'token_', type: 'address', internalType: 'address' },
       { name: 'depositCap_', type: 'uint256', internalType: 'uint256' },
+      { name: 'swapRouter_', type: 'address', internalType: 'contract ISwapRouter02' },
+      { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
     ],
     stateMutability: 'nonpayable',
   },
+  { type: 'receive', stateMutability: 'payable' },
   {
     type: 'function',
     name: 'MOOR_FEE_RECIPIENT',
@@ -885,6 +1034,13 @@ export const vaultAbi = [
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
     stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'creditSwap',
+    inputs: [{ name: 'minOut', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: 'amountOut', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'nonpayable',
   },
   {
     type: 'function',
@@ -929,6 +1085,32 @@ export const vaultAbi = [
   },
   {
     type: 'function',
+    name: 'prepareSwapCredit',
+    inputs: [],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'swapOut',
+    inputs: [
+      { name: 'amountIn', type: 'uint256', internalType: 'uint256' },
+      { name: 'path', type: 'bytes', internalType: 'bytes' },
+      { name: 'minOut', type: 'uint256', internalType: 'uint256' },
+      { name: 'recipient', type: 'address', internalType: 'address' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'swapRouter',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract ISwapRouter02' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
     name: 'sweepFees',
     inputs: [],
     outputs: [{ name: 'amount', type: 'uint256', internalType: 'uint256' }],
@@ -939,6 +1121,13 @@ export const vaultAbi = [
     name: 'token',
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'wrappedNative',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IWETH9' }],
     stateMutability: 'view',
   },
   {
@@ -971,6 +1160,21 @@ export const vaultAbi = [
     inputs: [
       { name: 'to', type: 'address', indexed: true, internalType: 'address' },
       { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'SwapCredited',
+    inputs: [{ name: 'amountOut', type: 'uint256', indexed: false, internalType: 'uint256' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'SwapSent',
+    inputs: [
+      { name: 'recipient', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'amountIn', type: 'uint256', indexed: false, internalType: 'uint256' },
     ],
     anonymous: false,
   },
@@ -1008,19 +1212,42 @@ export const vaultAbi = [
   },
   {
     type: 'error',
+    name: 'InputOverspent',
+    inputs: [
+      { name: 'minBalance', type: 'uint256', internalType: 'uint256' },
+      { name: 'balance', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'InsufficientOutput',
+    inputs: [
+      { name: 'amountOut', type: 'uint256', internalType: 'uint256' },
+      { name: 'minOut', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
     name: 'NativeTransferFailed',
     inputs: [{ name: 'to', type: 'address', internalType: 'address' }],
   },
+  { type: 'error', name: 'NoSwapPending', inputs: [] },
   {
     type: 'error',
     name: 'NotPool',
     inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
   },
+  { type: 'error', name: 'PathTooShort', inputs: [] },
   { type: 'error', name: 'Reentrancy', inputs: [] },
   {
     type: 'error',
     name: 'TokenCallFailed',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'UnexpectedNative',
+    inputs: [{ name: 'from', type: 'address', internalType: 'address' }],
   },
   { type: 'error', name: 'WrongAssetKind', inputs: [] },
   { type: 'error', name: 'ZeroAmount', inputs: [] },
@@ -1032,7 +1259,7 @@ export const iJoinSplitVerifierAbi = [
     name: 'verifyProof',
     inputs: [
       { name: 'proof', type: 'bytes', internalType: 'bytes' },
-      { name: 'input', type: 'uint256[15]', internalType: 'uint256[15]' },
+      { name: 'input', type: 'uint256[19]', internalType: 'uint256[19]' },
     ],
     outputs: [{ name: '', type: 'bool', internalType: 'bool' }],
     stateMutability: 'view',

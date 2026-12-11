@@ -80,7 +80,8 @@ export function rerenderVerifierSha256(
   scratch: string,
 ): string {
   mkdirSync(scratch, { recursive: true });
-  const path = join(scratch, `${contract}.sol`);
+  // Absolute, because forge runs from the contracts package.
+  const path = resolve(scratch, `${contract}.sol`);
   writeFileSync(
     path,
     renderVerifier(vk, { contractName: contract, unsafeTestKeys: dryRun, source }),

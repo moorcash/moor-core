@@ -7,6 +7,8 @@ import { JUBJUB_ORDER, spendValidatingKey } from './jubjub';
 
 /** Domain tags of the join-split (hash-and-tree.md 5.2 registry; owner-d from private-address.md 3.4). */
 export const NOTE_COMMITMENT_TAG = tag('MOOR/v1/note-cm');
+/** Provisional label: ADR-0030 P2 names the tag "note-owner"; the 5.2 registry does not list it yet. */
+export const NOTE_OWNER_TAG = tag('MOOR/v1/note-owner');
 export const NULLIFIER_TAG = tag('MOOR/v1/nf');
 export const OWNER_KEY_TAG = tag('MOOR/v1/owner');
 export const OWNER_D_TAG = tag('MOOR/v1/owner-d');
@@ -221,16 +223,42 @@ function assertValue(value: bigint): bigint {
   return value;
 }
 
-/** cm = H(MOOR/v1/note-cm; D, value, asset_id, owner, rho, rcm) (proposal T3). */
-export function noteCommitment(domain: bigint, note: Note): bigint {
+/**
+ * P = H(MOOR/v1/note-owner; owner, rho, rcm) (ADR-0030 P2): the part of a note commitment that hides its owner. A
+ * contract that is given P can finish the note with a value it learns later (the swap surplus note) without
+ * learning the owner.
+ */
+export function noteOwnerCommitment(owner: bigint, rho: bigint, rcm: bigint): bigint {
+  return hash(NOTE_OWNER_TAG, [
+    assertFieldElement(owner, 'owner'),
+    assertFieldElement(rho, 'rho'),
+    assertFieldElement(rcm, 'rcm'),
+  ]);
+}
+
+/** cm = H(MOOR/v1/note-cm; D, value, asset_id, P), from P as noteOwnerCommitment computes it. */
+export function noteCommitmentFromOwner(
+  domain: bigint,
+  value: bigint,
+  assetId: bigint,
+  ownerCommitment: bigint,
+): bigint {
   return hash(NOTE_COMMITMENT_TAG, [
     assertFieldElement(domain, 'domain'),
-    assertValue(note.value),
-    assertFieldElement(note.assetId, 'assetId'),
-    assertFieldElement(note.owner, 'owner'),
-    assertFieldElement(note.rho, 'rho'),
-    noteRcm(note.rseed, note.rho),
+    assertValue(value),
+    assertFieldElement(assetId, 'assetId'),
+    assertFieldElement(ownerCommitment, 'ownerCommitment'),
   ]);
+}
+
+/** cm = H(MOOR/v1/note-cm; D, value, asset_id, H(MOOR/v1/note-owner; owner, rho, rcm)) (ADR-0030 P2). */
+export function noteCommitment(domain: bigint, note: Note): bigint {
+  return noteCommitmentFromOwner(
+    domain,
+    note.value,
+    note.assetId,
+    noteOwnerCommitment(note.owner, note.rho, noteRcm(note.rseed, note.rho)),
+  );
 }
 
 function nullifierAt(domain: bigint, nk: bigint, rho: bigint, position: bigint): bigint {
@@ -273,8 +301,8 @@ export function spendNullifier(
 }
 
 /**
- * rho of output j = H(MOOR/v1/rho; nf_1, nf_2, nf_fee, j). The proposal's H(nf_1, nf_2, j) extended with the fee
- * lane's nullifier; four inputs cost the same two permutations as three.
+ * rho of output j = H(MOOR/v1/rho; nf_1, nf_2, nf_fee, j), j = 0 to 4 for the outputs of a proof. The proposal's
+ * H(nf_1, nf_2, j) extended with the fee lane's nullifier; four inputs cost the same two permutations as three.
  */
 export function outputRho(nullifiers: readonly [bigint, bigint, bigint], index: number): bigint {
   return hash(RHO_TAG, [

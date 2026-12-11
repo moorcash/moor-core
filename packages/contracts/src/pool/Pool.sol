@@ -3,16 +3,21 @@
 pragma solidity 0.8.28;
 
 import {IJoinSplitVerifier} from "../interfaces/IJoinSplitVerifier.sol";
+import {ISwapRouter02} from "../interfaces/ISwapRouter02.sol";
+import {IWETH9} from "../interfaces/IWETH9.sol";
 import {IncrementalMerkleTree} from "../libraries/IncrementalMerkleTree.sol";
 import {MerkleZeros} from "../libraries/MerkleZeros.sol";
+import {Poseidon2T3} from "../libraries/Poseidon2T3.sol";
 import {Vault} from "./Vault.sol";
 
-/// @title Pool: the one shielded pool of a chain (P1: deposit, private send, withdrawal)
+/// @title Pool: the one shielded pool of a chain (deposit, private send, withdrawal, Private Swap)
 /// @notice Checks every join-split proof and keeps the shared state: one depth-32 note tree, every root it ever had,
 ///         and the set of spent nullifiers. It holds no funds. Each asset sits in its own `Vault`, deployed by this
 ///         Pool's constructor, and only this Pool can tell a vault to take a deposit or pay out.
 ///
-///         One circuit for every action (ADR-0022 D7). The main lane moves one asset; the native-coin fee lane pays
+///         One circuit for every action (ADR-0022 D7, ADR-0030 P1): 2 main inputs, 4 main outputs and the fee lane's
+///         1 input and 1 output, so every transaction inserts five notes. The main lane moves one asset (a swap: one
+///         asset in, one out); the native-coin fee lane pays
 ///         the relayer fee to whoever submits the transaction (binding ANY, ADR-0017) and the refund to the recipient,
 ///         both from the native-coin vault (ADR-0022 D8).
 ///
@@ -26,41 +31,70 @@ import {Vault} from "./Vault.sol";
 ///         its relayer fee. Fees are not sent out here: each vault keeps them in `accruedFees` until anyone calls its
 ///         `sweepFees`, so a frozen fee recipient cannot block a withdrawal.
 ///
+///         Private Swap (`swap`, ADR-0030 P5 to P9): one transaction in which the proof spends E of the input asset,
+///         the input vault accrues the 0.20% swap fee and sends the rest through the one router fixed at deployment,
+///         the output vault measures what comes back, the proof's own notes hold `minOut` of the output asset, and the
+///         Pool makes one more note for the surplus from the owner-hidden partial commitment the user bound in the
+///         swap data. The relayer fee and its 0.10% fee-lane fee come from the fee lane, also on a native-coin input.
+///
 ///         Not private by itself: deposits and withdrawals show their asset, amount and address; a relayed send shows
-///         its relayer fee. A Pool on the UNSAFE test verifier must never hold value.
+///         its relayer fee; a swap shows both tokens, the path, amountIn, the swap fee, amountOut, minOut and the
+///         surplus. A Pool on the UNSAFE test verifier must never hold value.
 /// @dev No owner, admin, pause, freeze, seizure, upgrade or recovery path (master spec Part II section 5, ADR-0002).
-///      The verifier, the vault list, every deposit cap, the fee-lane caps, the domain and the fee rule are fixed at
-///      deployment; a new version is a new deployment. The circuit's public inputs (PUBLIC_INPUTS in
+///      The verifier, the vault list, every deposit cap, the fee-lane caps, the swap router, the wrapped native coin,
+///      the domain and the fee rules are fixed at deployment; a new version is a new deployment. The circuit's public inputs (PUBLIC_INPUTS in
 ///      `packages/circuits/src/joinsplit.ts`) are built here: `publicAmount` from ExtData by the fee rule,
-///      `publicAsset` from the vault's token, `feeAsset` and `domain` from this deployment, `extDataHash` =
+///      `publicAsset` from the vault's token, `publicAmountOut` and `publicAssetOut` (zero outside a swap) from the
+///      swap data, `feeAsset` and `domain` from this deployment, `extDataHash` =
 ///      keccak256(abi.encode(extData)) mod r; `relayerFee`, `refund` and `feeLaneMoorFee` are copied from ExtData
 ///      after the checks below.
 contract Pool {
     using IncrementalMerkleTree for IncrementalMerkleTree.Tree;
 
     /// @notice Data the proof binds through `extDataHash` (ADR-0024 C4). Field order is the order of `ExtData` in
-    ///         `packages/circuits/src/ext-data.ts`; every field is static, so abi.encode gives 12 words.
+    ///         `packages/circuits/src/ext-data.ts`; every field is static, so abi.encode gives 15 words. The layout,
+    ///         `swapDataHash` last, is provisional until the circuit is frozen (ADR-0030 leaves it open).
     struct ExtData {
         /// Withdrawal recipient; zero for a deposit or a private send.
         address recipient;
         /// Always zero: whoever submits the transaction receives the relayer fee (ADR-0017).
         address relayer;
-        /// Positive: deposit. Negative: amount the recipient receives. Zero: private send.
+        /// Positive: deposit. Negative: amount the recipient receives, or a swap's amountIn. Zero: private send.
         int256 extAmount;
         /// Native coin, from the fee lane, to `msg.sender`.
         uint256 relayerFee;
         /// Native coin, from the fee lane, to `recipient`; withdrawals only.
         uint256 refund;
-        /// MOOR fee in the main lane's asset, from the main lane; zero unless withdrawing.
+        /// MOOR fee in the main lane's asset, from the main lane: the 0.10% on a withdrawal, the 0.20% swap fee on a
+        /// swap, zero otherwise.
         uint256 moorFee;
-        /// MOOR fee in the native coin on `relayerFee + refund`, from the fee lane; zero on a native-coin withdrawal.
+        /// MOOR fee in the native coin on `relayerFee + refund`, from the fee lane; zero on a native-coin withdrawal
+        /// (never waived on a swap).
         uint256 feeLaneMoorFee;
         /// Last block timestamp at which the transaction is accepted.
         uint256 deadline;
         /// Token of the main lane's vault, `address(0)` for the native coin; must be zero for a private send.
         address token;
-        /// keccak256 of each output ciphertext: main outputs, then the fee output.
-        bytes32[3] ciphertextHashes;
+        /// keccak256 of each output ciphertext: main outputs 0 to 3, then the fee output.
+        bytes32[5] ciphertextHashes;
+        /// keccak256(abi.encode(SwapData)) on a swap; must be zero for deposit, send and withdrawal.
+        bytes32 swapDataHash;
+    }
+
+    /// @notice What a swap binds beyond ExtData, through `ExtData.swapDataHash` (`SwapData` in
+    ///         `packages/circuits/src/swap-data.ts`). Layout provisional, like ExtData's.
+    struct SwapData {
+        /// Token of the output vault, `address(0)` for the native coin.
+        address tokenOut;
+        /// The total of the proof's output-asset notes (`publicAmountOut`) and the router's `amountOutMinimum`.
+        uint128 minOut;
+        /// Uniswap v3 path from the input token to the output token; the wrapped native coin stands for the native
+        /// coin at either end.
+        bytes path;
+        /// P = H(note-owner; owner, rho, rcm) of the user's surplus note, below the field size.
+        uint256 surplusP;
+        /// keccak256 of the surplus note's ciphertext.
+        bytes32 surplusCiphertextHash;
     }
 
     /// @notice One join-split. `proof` is A | B | C in EIP-2537 encoding (512 bytes).
@@ -68,7 +102,7 @@ contract Pool {
         bytes proof;
         uint256 root;
         uint256[3] nullifiers;
-        uint256[3] commitments;
+        uint256[5] commitments;
     }
 
     /// @notice Order r of the BLS12-381 scalar field.
@@ -77,9 +111,17 @@ contract Pool {
     uint256 public constant MAX_AMOUNT = type(uint128).max;
     /// @notice 0.10% of the amount entered (ADR-0017, ADR-0019 R1).
     uint256 public constant MOOR_FEE_BPS = 10;
+    /// @notice 0.20% of the amount entered, on a Private Swap's input (ADR-0018 R7, ADR-0030 P6).
+    uint256 public constant SWAP_FEE_BPS = 20;
     uint256 private constant BPS = 10_000;
     uint8 private constant CHAIN_FAMILY_EVM = 1;
     uint256 private constant LOW_248_BITS = (1 << 248) - 1;
+    uint256 private constant OUTPUTS = 5;
+    /// @dev Sponge capacity of the note commitment, tag("MOOR/v1/note-cm") + 4 * 2^248 (4 inputs), as `hash` in
+    ///      `packages/circuits/src/hash.ts` sets it.
+    uint256 private constant NOTE_CM_CAPACITY = uint256(uint120(bytes15("MOOR/v1/note-cm"))) + (4 << 248);
+    /// @dev A Uniswap v3 path: a 20-byte token, then a 3-byte fee and a 20-byte token per hop.
+    uint256 private constant PATH_HOP = 23;
 
     IJoinSplitVerifier public immutable verifier;
     Vault public immutable nativeVault;
@@ -97,6 +139,10 @@ contract Pool {
     /// @notice Largest refund one withdrawal may pay, in wei (gas money for a fresh recipient address). Zero turns
     ///         refunds off, as an explicit deployment choice.
     uint256 public immutable maxRefund;
+    /// @notice The chain's Uniswap SwapRouter02, fixed at deployment (ADR-0030 P8).
+    ISwapRouter02 public immutable swapRouter;
+    /// @notice The chain's wrapped native coin (WETH9), fixed at deployment (ADR-0030 P9).
+    IWETH9 public immutable wrappedNative;
 
     mapping(address token => Vault) private _vaults;
     address[] private _tokens;
@@ -104,12 +150,26 @@ contract Pool {
     mapping(uint256 nullifier => bool) public isSpent;
     IncrementalMerkleTree.Tree private _tree;
 
-    /// @dev Transient (EIP-1153): set only for the duration of `transact`.
+    /// @dev Transient (EIP-1153): set only for the duration of `transact` or `swap`.
     bool private transient _entered;
 
     event NullifierSpent(uint256 indexed nullifier);
-    /// @notice One per output note, in output order: main outputs, then the fee output.
+    /// @notice One per output note of the proof, in output order: main outputs, then the fee output.
     event NoteCommitted(uint256 indexed leafIndex, uint256 commitment, bytes ciphertext);
+    /// @notice The surplus note a swap's Pool made on chain, right after the proof's notes. Its owner is inside the
+    ///         commitment; its value and asset are public. The wallet that bound `surplusP` finds it here.
+    event SurplusNoteCommitted(
+        uint256 indexed leafIndex, uint256 commitment, uint256 value, uint256 assetId, bytes ciphertext
+    );
+    /// @notice One per swap. `swapFee` is in `tokenIn`; `amountOut - minOut` is the surplus.
+    event SwapExecuted(
+        address indexed tokenIn,
+        address indexed tokenOut,
+        uint256 amountIn,
+        uint256 amountOut,
+        uint256 minOut,
+        uint256 swapFee
+    );
 
     error Reentrancy();
     error InvalidVerifier();
@@ -134,6 +194,20 @@ contract Pool {
     error InvalidFeeLaneMoorFee(uint256 expected, uint256 given);
     error NativeValueMismatch(uint256 expected, uint256 sent);
     error InvalidProof();
+    error InvalidSwapRouter();
+    error InvalidWrappedNative();
+    error UnexpectedSwapData();
+    error SwapAmountNotNegative();
+    error SwapRefundNotAllowed();
+    error SwapDataMismatch();
+    error SameToken();
+    error ZeroMinOut();
+    error InvalidPath();
+    error PathStartMismatch(address expected, address given);
+    error PathEndMismatch(address expected, address given);
+    error SurplusPOutOfField();
+    error InvalidSwapFee(uint256 expected, uint256 given);
+    error SurplusOutOfRange(uint256 surplus);
 
     modifier nonReentrant() {
         if (_entered) revert Reentrancy();
@@ -148,15 +222,23 @@ contract Pool {
     /// @param tokenDepositCaps Largest single deposit of each token, in its base units.
     /// @param maxRelayerFee_ Largest relayer fee per transaction, in wei; must be nonzero.
     /// @param maxRefund_ Largest refund per withdrawal, in wei; zero turns refunds off.
+    /// @param swapRouter_ The chain's Uniswap SwapRouter02 (checked on chain before deployment, ADR-0030 P8).
+    /// @param wrappedNative_ The chain's wrapped native coin (WETH9).
     constructor(
         IJoinSplitVerifier verifier_,
         uint256 nativeDepositCap,
         address[] memory tokens,
         uint256[] memory tokenDepositCaps,
         uint256 maxRelayerFee_,
-        uint256 maxRefund_
+        uint256 maxRefund_,
+        ISwapRouter02 swapRouter_,
+        IWETH9 wrappedNative_
     ) {
         if (address(verifier_).code.length == 0) revert InvalidVerifier();
+        if (address(swapRouter_).code.length == 0) revert InvalidSwapRouter();
+        if (address(wrappedNative_).code.length == 0) revert InvalidWrappedNative();
+        swapRouter = swapRouter_;
+        wrappedNative = wrappedNative_;
         if (tokens.length != tokenDepositCaps.length) revert LengthMismatch();
         if (maxRelayerFee_ == 0) revert ZeroCap();
         if (maxRelayerFee_ > MAX_AMOUNT || maxRefund_ > MAX_AMOUNT) revert AmountOutOfRange();
@@ -168,7 +250,7 @@ contract Pool {
         feeAsset = _assetIdOf(block.chainid, address(0));
 
         if (nativeDepositCap == 0) revert ZeroCap();
-        Vault native = new Vault(address(0), nativeDepositCap);
+        Vault native = new Vault(address(0), nativeDepositCap, swapRouter_, wrappedNative_);
         nativeVault = native;
         _vaults[address(0)] = native;
         for (uint256 i; i < tokens.length; ++i) {
@@ -176,7 +258,7 @@ contract Pool {
             if (token == address(0) || token.code.length == 0) revert InvalidToken(token);
             if (address(_vaults[token]) != address(0)) revert DuplicateToken(token);
             if (tokenDepositCaps[i] == 0) revert ZeroCap();
-            _vaults[token] = new Vault(token, tokenDepositCaps[i]);
+            _vaults[token] = new Vault(token, tokenDepositCaps[i], swapRouter_, wrappedNative_);
             _tokens.push(token);
         }
 
@@ -187,50 +269,97 @@ contract Pool {
     /// @notice Deposit, private send or withdrawal, by one join-split proof. Anyone may submit it; the submitter gets
     ///         `extData.relayerFee`. A deposit pulls `extData.extAmount` from `msg.sender` (who approved the token's
     ///         vault) or takes it as `msg.value` for the native coin.
-    /// @param ciphertexts The three output ciphertexts, logged for the recipients; their hashes are in `extData`.
-    function transact(Transaction calldata txn, ExtData calldata extData, bytes[3] calldata ciphertexts)
+    /// @param ciphertexts The five output ciphertexts, logged for the recipients; their hashes are in `extData`.
+    function transact(Transaction calldata txn, ExtData calldata extData, bytes[5] calldata ciphertexts)
         external
         payable
         nonReentrant
     {
-        if (extData.relayer != address(0)) revert RelayerMustBeZero();
-        if (extData.relayerFee > maxRelayerFee) revert RelayerFeeAboveCap(maxRelayerFee, extData.relayerFee);
-        if (extData.refund > maxRefund) revert RefundAboveCap(maxRefund, extData.refund);
-        if (block.timestamp > extData.deadline) revert Expired(extData.deadline);
-        for (uint256 i; i < 3; ++i) {
-            if (keccak256(ciphertexts[i]) != extData.ciphertextHashes[i]) revert CiphertextMismatch(i);
-        }
-        if (!isKnownRoot[txn.root]) revert UnknownRoot(txn.root);
+        // A swap's proof binds a non-zero swapDataHash and only `swap` may accept it (ADR-0030 P5).
+        if (extData.swapDataHash != 0) revert UnexpectedSwapData();
+        _checkEnvelope(txn, extData, ciphertexts);
         (uint256 publicAmount, uint256 publicAsset, Vault vault) = _publicAmount(extData);
-        _checkFeeLaneMoorFee(extData);
-
-        if (!verifier.verifyProof(txn.proof, _publicInputs(txn, extData, publicAmount, publicAsset))) {
-            revert InvalidProof();
-        }
-
-        for (uint256 i; i < 3; ++i) {
-            uint256 nullifier = txn.nullifiers[i];
-            if (isSpent[nullifier]) revert NullifierAlreadySpent(nullifier);
-            isSpent[nullifier] = true;
-            emit NullifierSpent(nullifier);
-        }
-        uint256[] memory leaves = new uint256[](3);
-        for (uint256 i; i < 3; ++i) {
-            leaves[i] = txn.commitments[i];
-        }
-        (uint256 firstIndex, uint256 root) = _tree.insert(leaves);
-        isKnownRoot[root] = true;
-        for (uint256 i; i < 3; ++i) {
-            emit NoteCommitted(firstIndex + i, leaves[i], ciphertexts[i]);
-        }
-
+        _checkFeeLaneMoorFee(extData, extData.extAmount < 0 && extData.token == address(0));
+        _verify(txn, extData, [publicAmount, publicAsset, 0, 0]);
+        _spend(txn);
+        _insertProofNotes(txn, ciphertexts, 0);
         _settle(extData, vault);
+    }
+
+    /// @notice Private Swap of one vault's asset into another's, by one join-split proof, in one transaction
+    ///         (ADR-0030 P5). Anyone may submit it; the submitter gets `extData.relayerFee`. ExtData carries the input
+    ///         side: `token` is the input token, `extAmount = -amountIn`, `moorFee` the 0.20% swap fee f with
+    ///         E = amountIn + f, `recipient` and `refund` zero. The proof's output-asset notes sum to
+    ///         `swapData.minOut`; whatever the router pays above it becomes the surplus note, made here from
+    ///         `swapData.surplusP`. Reverts as a whole, with no nullifier spent, if the router pays less than
+    ///         `minOut`, the deadline has passed or any check fails.
+    /// @param ciphertexts The five ciphertexts of the proof's outputs; their hashes are in `extData`.
+    /// @param surplusCiphertext The surplus note's ciphertext; its hash is in `swapData`. Logged only when there is a
+    ///        surplus.
+    function swap(
+        Transaction calldata txn,
+        ExtData calldata extData,
+        SwapData calldata swapData,
+        bytes[5] calldata ciphertexts,
+        bytes calldata surplusCiphertext
+    ) external nonReentrant {
+        _checkEnvelope(txn, extData, ciphertexts);
+        (Vault vaultIn, Vault vaultOut, uint256 publicAmount) = _swapAmounts(extData, swapData);
+        if (keccak256(surplusCiphertext) != swapData.surplusCiphertextHash) revert CiphertextMismatch(OUTPUTS);
+        _checkFeeLaneMoorFee(extData, false);
+        uint256 assetOut = _assetOf(swapData.tokenOut);
+        _verify(txn, extData, [publicAmount, _assetOf(extData.token), swapData.minOut, assetOut]);
+        _spend(txn);
+        uint256 surplus = _executeSwap(extData, swapData, vaultIn, vaultOut);
+        _commitSwapNotes(txn, ciphertexts, surplus, assetOut, swapData.surplusP, surplusCiphertext);
+        _payFeeLane(extData);
+    }
+
+    /// @dev Accrues the swap fee in the input vault, has it send amountIn through the router to the output vault, and
+    ///      has the output vault credit what it measured. Returns the surplus over minOut.
+    function _executeSwap(ExtData calldata extData, SwapData calldata swapData, Vault vaultIn, Vault vaultOut)
+        private
+        returns (uint256 surplus)
+    {
+        uint256 amountIn = uint256(-extData.extAmount);
+        if (extData.moorFee != 0) vaultIn.accrueFee(extData.moorFee);
+        vaultOut.prepareSwapCredit();
+        vaultIn.swapOut(amountIn, swapData.path, swapData.minOut, address(vaultOut));
+        uint256 amountOut = vaultOut.creditSwap(swapData.minOut);
+        surplus = amountOut - swapData.minOut;
+        // Provisional, not ruled in ADR-0030: a surplus note is a note, so its value must fit the circuit's u128 for
+        // it to be spendable. A larger surplus reverts the swap rather than make an unspendable note.
+        if (surplus > MAX_AMOUNT) revert SurplusOutOfRange(surplus);
+        emit SwapExecuted(extData.token, swapData.tokenOut, amountIn, amountOut, swapData.minOut, extData.moorFee);
+    }
+
+    /// @dev Inserts the proof's five notes and, when there is a surplus, the surplus note built here from surplusP,
+    ///      in one batch.
+    function _commitSwapNotes(
+        Transaction calldata txn,
+        bytes[5] calldata ciphertexts,
+        uint256 surplus,
+        uint256 assetOut,
+        uint256 surplusP,
+        bytes calldata surplusCiphertext
+    ) private {
+        uint256 surplusCommitment = surplus == 0 ? 0 : _noteCommitment(surplus, assetOut, surplusP);
+        uint256 firstIndex = _insertProofNotes(txn, ciphertexts, surplusCommitment);
+        if (surplus != 0) {
+            emit SurplusNoteCommitted(firstIndex + OUTPUTS, surplusCommitment, surplus, assetOut, surplusCiphertext);
+        }
     }
 
     /// @notice The MOOR fee on an amount entered E: 0.10% of E rounded to the nearest base unit, halves rounded up.
     ///         E includes the fee itself, so a valid fee f satisfies f == moorFee(paid out + f).
     function moorFee(uint256 amountEntered) public pure returns (uint256) {
         return (amountEntered * MOOR_FEE_BPS + BPS / 2) / BPS;
+    }
+
+    /// @notice The 0.20% swap fee on an amount entered E, rounded to the nearest base unit, halves rounded up. E includes
+    ///         the fee, so a valid fee f satisfies f == swapFee(amountIn + f).
+    function swapFee(uint256 amountEntered) public pure returns (uint256) {
+        return (amountEntered * SWAP_FEE_BPS + BPS / 2) / BPS;
     }
 
     /// @notice asset_id of `token` on this pool's chain (`assetIdOf` in `packages/circuits/src/note.ts`);
@@ -258,6 +387,79 @@ contract Pool {
         return _tree.nextIndex;
     }
 
+    /// @dev Checks shared by `transact` and `swap` that do not depend on the amount rules.
+    function _checkEnvelope(Transaction calldata txn, ExtData calldata extData, bytes[5] calldata ciphertexts)
+        private
+        view
+    {
+        if (extData.relayer != address(0)) revert RelayerMustBeZero();
+        if (extData.relayerFee > maxRelayerFee) revert RelayerFeeAboveCap(maxRelayerFee, extData.relayerFee);
+        if (extData.refund > maxRefund) revert RefundAboveCap(maxRefund, extData.refund);
+        if (block.timestamp > extData.deadline) revert Expired(extData.deadline);
+        for (uint256 i; i < OUTPUTS; ++i) {
+            if (keccak256(ciphertexts[i]) != extData.ciphertextHashes[i]) revert CiphertextMismatch(i);
+        }
+        if (!isKnownRoot[txn.root]) revert UnknownRoot(txn.root);
+    }
+
+    /// @dev The swap's rules on ExtData and SwapData (ADR-0030 P5, P6): a negative extAmount, no recipient, refund or
+    ///      native value, the swap data hash, two different tokens with vaults, a path between them, a non-zero
+    ///      minOut, a surplusP in the field and the exact swap fee. Returns both vaults and the field-encoded
+    ///      publicAmount, r - E.
+    function _swapAmounts(ExtData calldata extData, SwapData calldata swapData)
+        private
+        view
+        returns (Vault vaultIn, Vault vaultOut, uint256 publicAmount)
+    {
+        int256 extAmount = extData.extAmount;
+        if (extAmount >= 0) revert SwapAmountNotNegative();
+        if (extAmount < -int256(MAX_AMOUNT)) revert AmountOutOfRange();
+        if (extData.moorFee > MAX_AMOUNT || extData.feeLaneMoorFee > MAX_AMOUNT) revert AmountOutOfRange();
+        if (extData.recipient != address(0)) revert UnexpectedRecipient();
+        if (extData.refund != 0) revert SwapRefundNotAllowed();
+        if (extData.swapDataHash != keccak256(abi.encode(swapData))) revert SwapDataMismatch();
+
+        address tokenIn = extData.token;
+        address tokenOut = swapData.tokenOut;
+        vaultIn = _vaults[tokenIn];
+        if (address(vaultIn) == address(0)) revert UnknownToken(tokenIn);
+        vaultOut = _vaults[tokenOut];
+        if (address(vaultOut) == address(0)) revert UnknownToken(tokenOut);
+        address routerIn = _routerToken(tokenIn);
+        address routerOut = _routerToken(tokenOut);
+        // Provisional, not ruled in ADR-0030: also refuses the native coin against a vault of the wrapped native
+        // coin, since the router would see one token.
+        if (routerIn == routerOut) revert SameToken();
+        _checkPath(swapData.path, routerIn, routerOut);
+        if (swapData.minOut == 0) revert ZeroMinOut();
+        if (swapData.surplusP >= FIELD_SIZE) revert SurplusPOutOfField();
+
+        uint256 entered = uint256(-extAmount) + extData.moorFee;
+        uint256 expectedFee = swapFee(entered);
+        if (extData.moorFee != expectedFee) revert InvalidSwapFee(expectedFee, extData.moorFee);
+        if (entered > MAX_AMOUNT) revert AmountOutOfRange();
+        publicAmount = FIELD_SIZE - entered;
+    }
+
+    /// @dev A Uniswap v3 path of at least one hop, from `tokenIn` to `tokenOut`. Intermediate tokens and fee tiers
+    ///      are the user's choice and are bound by the proof through the swap data hash.
+    function _checkPath(bytes calldata path, address tokenIn, address tokenOut) private pure {
+        uint256 length = path.length;
+        if (length < 20 + PATH_HOP || (length - 20) % PATH_HOP != 0) revert InvalidPath();
+        address first = address(bytes20(path[:20]));
+        if (first != tokenIn) revert PathStartMismatch(tokenIn, first);
+        address last = address(bytes20(path[length - 20:]));
+        if (last != tokenOut) revert PathEndMismatch(tokenOut, last);
+    }
+
+    function _routerToken(address token) private view returns (address) {
+        return token == address(0) ? address(wrappedNative) : token;
+    }
+
+    function _assetOf(address token) private view returns (uint256) {
+        return token == address(0) ? feeAsset : _assetIdOf(deploymentChainId, token);
+    }
+
     /// @dev Applies the rules on ExtData that the circuit cannot see and returns the main lane's public amount
     ///      (field-encoded: x, or r - x for -x), the asset it moves and the vault that moves it.
     function _publicAmount(ExtData calldata extData)
@@ -276,13 +478,13 @@ contract Pool {
             if (extData.moorFee != 0) revert InvalidMoorFee(0, extData.moorFee);
             if (extData.refund != 0) revert RefundWithoutWithdrawal();
             if (msg.value != 0) revert NativeValueMismatch(0, msg.value);
-            return (0, 0, Vault(address(0)));
+            return (0, 0, Vault(payable(address(0))));
         }
 
         address token = extData.token;
         vault = _vaults[token];
         if (address(vault) == address(0)) revert UnknownToken(token);
-        publicAsset = token == address(0) ? feeAsset : _assetIdOf(deploymentChainId, token);
+        publicAsset = _assetOf(token);
 
         if (extAmount > 0) {
             if (extData.recipient != address(0)) revert UnexpectedRecipient();
@@ -309,34 +511,79 @@ contract Pool {
 
     /// @dev The fee lane pays 0.10% on the native coin it sends to 0x addresses (relayer fee and refund), on
     ///      E_fee = relayerFee + refund + feeLaneMoorFee. A native-coin withdrawal already charged those coins in the
-    ///      main lane's E, so its fee lane must pay nothing. The circuit makes the fee-lane notes pay the amount.
-    function _checkFeeLaneMoorFee(ExtData calldata extData) private pure {
+    ///      main lane's E, so its fee lane must pay nothing (`waived`). A swap never waives it, also when its input is
+    ///      the native coin (ADR-0030 P6). The circuit makes the fee-lane notes pay the amount.
+    function _checkFeeLaneMoorFee(ExtData calldata extData, bool waived) private pure {
         uint256 expected;
-        if (extData.extAmount >= 0 || extData.token != address(0)) {
-            expected = moorFee(extData.relayerFee + extData.refund + extData.feeLaneMoorFee);
-        }
+        if (!waived) expected = moorFee(extData.relayerFee + extData.refund + extData.feeLaneMoorFee);
         if (extData.feeLaneMoorFee != expected) revert InvalidFeeLaneMoorFee(expected, extData.feeLaneMoorFee);
     }
 
-    function _publicInputs(
-        Transaction calldata txn,
-        ExtData calldata extData,
-        uint256 publicAmount,
-        uint256 publicAsset
-    ) private view returns (uint256[15] memory inputs) {
+    /// @dev Builds the 19 public inputs in circuit order (`IJoinSplitVerifier`; order provisional, ADR-0030) and
+    ///      verifies the proof. `amounts` is publicAmount, publicAsset, publicAmountOut, publicAssetOut; the last two
+    ///      are zero outside a swap.
+    function _verify(Transaction calldata txn, ExtData calldata extData, uint256[4] memory amounts) private view {
+        if (!verifier.verifyProof(txn.proof, _publicInputs(txn, extData, amounts))) revert InvalidProof();
+    }
+
+    function _publicInputs(Transaction calldata txn, ExtData calldata extData, uint256[4] memory amounts)
+        private
+        view
+        returns (uint256[19] memory inputs)
+    {
         inputs[0] = txn.root;
         for (uint256 i; i < 3; ++i) {
             inputs[1 + i] = txn.nullifiers[i];
+        }
+        for (uint256 i; i < OUTPUTS; ++i) {
             inputs[4 + i] = txn.commitments[i];
         }
-        inputs[7] = publicAmount;
-        inputs[8] = publicAsset;
-        inputs[9] = extData.relayerFee;
-        inputs[10] = extData.refund;
-        inputs[11] = extData.feeLaneMoorFee;
-        inputs[12] = feeAsset;
-        inputs[13] = uint256(keccak256(abi.encode(extData))) % FIELD_SIZE;
-        inputs[14] = domain;
+        for (uint256 i; i < 4; ++i) {
+            inputs[9 + i] = amounts[i];
+        }
+        inputs[13] = extData.relayerFee;
+        inputs[14] = extData.refund;
+        inputs[15] = extData.feeLaneMoorFee;
+        inputs[16] = feeAsset;
+        inputs[17] = uint256(keccak256(abi.encode(extData))) % FIELD_SIZE;
+        inputs[18] = domain;
+    }
+
+    function _spend(Transaction calldata txn) private {
+        for (uint256 i; i < 3; ++i) {
+            uint256 nullifier = txn.nullifiers[i];
+            if (isSpent[nullifier]) revert NullifierAlreadySpent(nullifier);
+            isSpent[nullifier] = true;
+            emit NullifierSpent(nullifier);
+        }
+    }
+
+    /// @dev Inserts the proof's five notes, and `extraLeaf` after them when it is non-zero (a swap's surplus note), as
+    ///      one batch.
+    /// @return firstIndex The leaf index of the proof's first output.
+    function _insertProofNotes(Transaction calldata txn, bytes[5] calldata ciphertexts, uint256 extraLeaf)
+        private
+        returns (uint256 firstIndex)
+    {
+        uint256[] memory leaves = new uint256[](extraLeaf == 0 ? OUTPUTS : OUTPUTS + 1);
+        for (uint256 i; i < OUTPUTS; ++i) {
+            leaves[i] = txn.commitments[i];
+        }
+        if (extraLeaf != 0) leaves[OUTPUTS] = extraLeaf;
+        uint256 root;
+        (firstIndex, root) = _tree.insert(leaves);
+        isKnownRoot[root] = true;
+        for (uint256 i; i < OUTPUTS; ++i) {
+            emit NoteCommitted(firstIndex + i, leaves[i], ciphertexts[i]);
+        }
+    }
+
+    /// @dev cm = H(MOOR/v1/note-cm; D, value, asset_id, P), the 4-input sponge of `packages/circuits/src/hash.ts`
+    ///      over Poseidon2: two permutations, rate 2, output cell 1 (ADR-0030 P2). The owner stays inside P.
+    function _noteCommitment(uint256 value, uint256 asset, uint256 ownerCommitment) private view returns (uint256) {
+        (uint256 s0, uint256 s1, uint256 s2) = Poseidon2T3.permute(NOTE_CM_CAPACITY, domain, value);
+        (, s1,) = Poseidon2T3.permute(s0, addmod(s1, asset, FIELD_SIZE), addmod(s2, ownerCommitment, FIELD_SIZE));
+        return s1;
     }
 
     /// @dev Moves the funds once every check and state change is done. A deposit goes into the main lane's vault; a
@@ -355,6 +602,12 @@ contract Pool {
             vault.pay(extData.recipient, uint256(-extAmount));
             if (extData.moorFee != 0) vault.accrueFee(extData.moorFee);
         }
+        _payFeeLane(extData);
+    }
+
+    /// @dev The fee lane's payouts, all from the native-coin vault: the relayer fee to the submitter, the refund to the
+    ///      recipient (never on a swap) and the fee-lane MOOR fee into `accruedFees`.
+    function _payFeeLane(ExtData calldata extData) private {
         if (extData.relayerFee != 0) nativeVault.pay(msg.sender, extData.relayerFee);
         if (extData.refund != 0) nativeVault.pay(extData.recipient, extData.refund);
         if (extData.feeLaneMoorFee != 0) nativeVault.accrueFee(extData.feeLaneMoorFee);

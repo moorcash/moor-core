@@ -1,13 +1,29 @@
-import { IncrementalMerkleTree, nullifier as noteNullifier, outputRho } from '@moor/circuits';
+import {
+  FEE_OUTPUT_SLOT,
+  IncrementalMerkleTree,
+  assetIdOf,
+  nativeAssetId,
+  nullifier as noteNullifier,
+  outputRho,
+} from '@moor/circuits';
+import { getAddress, hexToBytes, zeroAddress } from 'viem';
+import type { Address } from 'viem';
 
 import { encodeAddress } from './address';
 import { decryptNote, decryptOutgoing } from './encryption';
+import { parseFollowUpMemo } from './follow-up-memo';
 import { isOwnAddress } from './keys';
 import type { ViewingKeys } from './keys';
-import type { OwnedNote, ScanUpdate, SentPayment, ShieldedStore } from './store';
+import type { OwnedNote, ScanUpdate, SentPayment, ShieldedStore, SwapRecord } from './store';
 
-/** Pool.transact emits, in this order: NullifierSpent x3 (main inputs, fee input), then NoteCommitted x3. */
-export const OUTPUTS_PER_TRANSACTION = 3;
+/**
+ * Pool.transact and Pool.swap both log, in this order: NullifierSpent x3 (main inputs, fee input), then (swap only)
+ * SwapExecuted, then NoteCommitted x5 (main outputs 0 to 3, the fee output), then (swap with a surplus only)
+ * SurplusNoteCommitted, the sixth leaf of the transaction.
+ */
+export const OUTPUTS_PER_TRANSACTION = 5;
+/** Output index of a swap's surplus note: its rho is outputRho(nullifiers, 5) (proposal 5.2). */
+export const SURPLUS_OUTPUT_INDEX = 5;
 
 interface EventPosition {
   blockNumber: bigint;
@@ -23,12 +39,51 @@ export type PoolEvent =
       leafIndex: number;
       commitment: bigint;
       ciphertext: Uint8Array;
+    })
+  | (EventPosition & {
+      type: 'swap';
+      tokenIn: Address;
+      tokenOut: Address;
+      amountIn: bigint;
+      amountOut: bigint;
+      minOut: bigint;
+      swapFee: bigint;
+    })
+  | (EventPosition & {
+      type: 'surplus';
+      leafIndex: number;
+      commitment: bigint;
+      value: bigint;
+      assetId: bigint;
+      ciphertext: Uint8Array;
     });
+
+type SwapEvent = Extract<PoolEvent, { type: 'swap' }>;
+
+/** One transaction being read from the log: its nullifiers fix the rho of each output. */
+interface TransactionScan {
+  nullifiers: [bigint, bigint, bigint];
+  nextOutput: number;
+  firstPosition: number;
+  firstCommitment: bigint;
+  blockNumber: bigint;
+  blockTimestamp?: bigint;
+  swap?: SwapEvent;
+  /** Some output opened with this account's outgoing key: the account built the transaction. */
+  mine: boolean;
+  /** For a swap: the value that came back to this account's own notes in the output asset. */
+  kept: bigint;
+  /** Set by an own output whose memo carries the follow-up tag (follow-up-memo.ts). */
+  followUpOf?: number;
+  payments: SentPayment[];
+  /** This account's notes among the outputs, marked `received` at the end when someone else built the transaction. */
+  owned: OwnedNote[];
+}
 
 /** The scanner's view of the chain; `rpcEventSource` in rpc.ts reads it over JSON-RPC. */
 export interface PoolEventSource {
   latestBlock(): Promise<bigint>;
-  /** The pool's NullifierSpent and NoteCommitted events in [fromBlock, toBlock]. */
+  /** The pool's NullifierSpent, SwapExecuted, NoteCommitted and SurplusNoteCommitted events in [fromBlock, toBlock]. */
   events(fromBlock: bigint, toBlock: bigint): Promise<PoolEvent[]>;
   /** When present, the scanner checks its mirror's root against the pool before saving each page. */
   isKnownRoot?(root: bigint): Promise<boolean>;
@@ -59,6 +114,7 @@ export interface SyncResult {
   found: OwnedNote[];
   spent: OwnedNote[];
   sent: SentPayment[];
+  swaps: SwapRecord[];
 }
 
 export class ScanIntegrityError extends Error {
@@ -81,6 +137,7 @@ export class Scanner {
   private readonly owned: OwnedNote[] = [];
   private readonly byNullifier = new Map<bigint, OwnedNote>();
   private readonly sentPayments: SentPayment[] = [];
+  private readonly swapRecords: SwapRecord[] = [];
   private nextBlock: bigint;
   /** Set once a page fails: the in-memory tree and notes may hold that page, the store does not. */
   private failed = false;
@@ -100,6 +157,7 @@ export class Scanner {
     for (const leaf of state?.leaves ?? []) scanner.tree.insert(leaf);
     for (const note of state?.notes ?? []) scanner.track({ ...note });
     for (const payment of state?.sent ?? []) scanner.sentPayments.push({ ...payment });
+    for (const swap of state?.swaps ?? []) scanner.swapRecords.push({ ...swap });
     return scanner;
   }
 
@@ -132,6 +190,7 @@ export class Scanner {
       found: [],
       spent: [],
       sent: [],
+      swaps: [],
     };
     while (this.nextBlock <= last) {
       const pageEnd = this.nextBlock + pageSize - 1n < last ? this.nextBlock + pageSize - 1n : last;
@@ -160,7 +219,9 @@ export class Scanner {
       result.found.push(...update.notes);
       result.spent.push(...update.spent.map((nf) => this.byNullifier.get(nf)!));
       result.sent.push(...update.sent);
+      result.swaps.push(...update.swaps);
       this.sentPayments.push(...update.sent);
+      this.swapRecords.push(...update.swaps);
       this.nextBlock = pageEnd + 1n;
     }
     return result;
@@ -192,6 +253,11 @@ export class Scanner {
     return this.sentPayments.map((p) => ({ ...p }));
   }
 
+  /** This account's Private Swaps, oldest first. */
+  swaps(): SwapRecord[] {
+    return this.swapRecords.map((s) => ({ ...s }));
+  }
+
   /** Unspent value per asset id. */
   balances(): Map<bigint, bigint> {
     const totals = new Map<bigint, bigint>();
@@ -217,11 +283,66 @@ export class Scanner {
     const notes: OwnedNote[] = [];
     const spent: bigint[] = [];
     const sent: SentPayment[] = [];
+    const swaps: SwapRecord[] = [];
     let pending: bigint[] = [];
-    let transactionNullifiers: bigint[] = [];
+    let pendingSwap: SwapEvent | undefined;
+    let current: TransactionScan | undefined;
+
+    const finish = () => {
+      if (current === undefined) return;
+      const txn = current;
+      current = undefined;
+      if (!txn.mine) {
+        for (const note of txn.owned) {
+          note.received = true;
+          if (txn.blockTimestamp !== undefined) note.time = txn.blockTimestamp;
+        }
+      }
+      const swapPosition = txn.swap && txn.mine ? txn.firstPosition : undefined;
+      for (const payment of txn.payments) {
+        if (swapPosition !== undefined) payment.swap = swapPosition;
+        else if (txn.followUpOf !== undefined) {
+          payment.swap = txn.followUpOf;
+          payment.followUp = true;
+        }
+        sent.push(payment);
+      }
+      if (txn.swap === undefined || !txn.mine) return;
+      const { tokenIn, tokenOut, amountIn, amountOut, minOut, swapFee } = txn.swap;
+      swaps.push({
+        position: txn.firstPosition,
+        commitment: txn.firstCommitment,
+        tokenIn,
+        tokenOut,
+        amountIn,
+        swapFee,
+        amountOut,
+        minOut,
+        kept: txn.kept,
+        blockNumber: txn.blockNumber,
+        ...(txn.blockTimestamp !== undefined && { time: txn.blockTimestamp }),
+      });
+    };
+
+    const insertLeaf = (leafIndex: number, commitment: bigint): number => {
+      if (leafIndex !== this.tree.size) {
+        throw new ScanIntegrityError(
+          `expected leaf ${this.tree.size}, the pool logged leaf ${leafIndex}`,
+        );
+      }
+      leaves.push(commitment);
+      return this.tree.insert(commitment);
+    };
 
     for (const event of ordered) {
       if (event.type === 'nullifier') {
+        if (current !== undefined && current.nextOutput < OUTPUTS_PER_TRANSACTION) {
+          throw new ScanIntegrityError('a nullifier was logged among the outputs of a transaction');
+        }
+        finish();
+        if (pendingSwap !== undefined) {
+          throw new ScanIntegrityError('a swap was logged without its outputs');
+        }
         pending.push(event.nullifier);
         const mine = this.byNullifier.get(event.nullifier);
         if (mine !== undefined && !mine.spent) {
@@ -230,78 +351,162 @@ export class Scanner {
         }
         continue;
       }
-      if (event.leafIndex !== this.tree.size) {
-        throw new ScanIntegrityError(
-          `expected leaf ${this.tree.size}, the pool logged leaf ${event.leafIndex}`,
-        );
+      if (event.type === 'swap') {
+        if (pending.length !== 3 || pendingSwap !== undefined) {
+          throw new ScanIntegrityError('a swap was logged without its three nullifiers');
+        }
+        pendingSwap = event;
+        continue;
       }
-      const outputIndex = event.leafIndex % OUTPUTS_PER_TRANSACTION;
-      if (outputIndex === 0) {
-        if (pending.length !== OUTPUTS_PER_TRANSACTION) {
+      if (event.type === 'surplus') {
+        if (
+          current?.swap === undefined ||
+          pending.length !== 0 ||
+          current.nextOutput !== OUTPUTS_PER_TRANSACTION
+        ) {
           throw new ScanIntegrityError(
-            `leaf ${event.leafIndex} does not follow its transaction's three nullifiers`,
+            `surplus leaf ${event.leafIndex} does not follow a swap's five outputs`,
           );
         }
-        transactionNullifiers = pending;
-        pending = [];
+        if (event.assetId !== this.assetOfToken(current.swap.tokenOut)) {
+          throw new ScanIntegrityError(
+            'a surplus note in another asset than the output of its swap',
+          );
+        }
+        current.nextOutput = SURPLUS_OUTPUT_INDEX + 1;
+        const position = insertLeaf(event.leafIndex, event.commitment);
+        const rho = outputRho(current.nullifiers, SURPLUS_OUTPUT_INDEX);
+        const opened = decryptNote(event.ciphertext, this.options.keys, {
+          domain: this.options.domain,
+          rho,
+          commitment: event.commitment,
+          value: event.value,
+        });
+        if (opened !== undefined) {
+          current.mine = true;
+          current.kept += opened.note.value;
+          notes.push(this.own(opened, rho, position, event));
+          current.owned.push(notes[notes.length - 1]!);
+        }
+        finish();
+        continue;
       }
-      const position = this.tree.insert(event.commitment);
-      leaves.push(event.commitment);
 
-      const rho = outputRho(transactionNullifiers as [bigint, bigint, bigint], outputIndex);
-      const context = { domain: this.options.domain, rho, commitment: event.commitment };
-      const payment = this.openSent(event.ciphertext, context, position, event.blockNumber);
-      if (payment) {
-        // Never a per-payment block lookup: which blocks a wallet asks about would tell the RPC which sends are its own.
-        if (event.blockTimestamp !== undefined) payment.time = event.blockTimestamp;
-        sent.push(payment);
+      if (pending.length === 3) {
+        finish();
+        current = {
+          nullifiers: pending as [bigint, bigint, bigint],
+          nextOutput: 0,
+          firstPosition: event.leafIndex,
+          firstCommitment: event.commitment,
+          blockNumber: event.blockNumber,
+          ...(event.blockTimestamp !== undefined && { blockTimestamp: event.blockTimestamp }),
+          ...(pendingSwap !== undefined && { swap: pendingSwap }),
+          mine: false,
+          kept: 0n,
+          payments: [],
+          owned: [],
+        };
+        pending = [];
+        pendingSwap = undefined;
+      } else if (
+        pending.length !== 0 ||
+        current === undefined ||
+        current.nextOutput >= OUTPUTS_PER_TRANSACTION
+      ) {
+        throw new ScanIntegrityError(
+          `leaf ${event.leafIndex} does not follow its transaction's three nullifiers`,
+        );
       }
+      const outputIndex = current.nextOutput++;
+      const position = insertLeaf(event.leafIndex, event.commitment);
+      const rho = outputRho(current.nullifiers, outputIndex);
+      const context = { domain: this.options.domain, rho, commitment: event.commitment };
+      this.readOwnOutput(current, event, context, position, outputIndex);
       const opened = decryptNote(event.ciphertext, this.options.keys, context);
       // Zero-value outputs are the change slots and dummies every proof carries; they cannot pay for anything.
       if (opened === undefined || opened.note.value === 0n) continue;
-      const owned: OwnedNote = {
-        note: opened.note,
-        diversifier: opened.diversifier,
-        position,
-        commitment: event.commitment,
-        nullifier: noteNullifier(this.options.domain, this.options.keys.nk, rho, BigInt(position)),
-        memo: opened.memo,
-        blockNumber: event.blockNumber,
-        spent: false,
-      };
-      this.track(owned);
+      const owned = this.own(opened, rho, position, event);
       notes.push(owned);
+      current.owned.push(owned);
     }
-    if (pending.length !== 0) {
+    if (pending.length !== 0 || pendingSwap !== undefined) {
       throw new ScanIntegrityError('a page ended with nullifiers that no commitment followed');
     }
-    return { nextBlock, leaves, notes, spent, sent };
+    if (current !== undefined && current.nextOutput < OUTPUTS_PER_TRANSACTION) {
+      throw new ScanIntegrityError('a page ended inside a transaction');
+    }
+    finish();
+    return { nextBlock, leaves, notes, spent, sent, swaps };
+  }
+
+  private own(
+    opened: NonNullable<ReturnType<typeof decryptNote>>,
+    rho: bigint,
+    position: number,
+    event: { commitment: bigint; blockNumber: bigint },
+  ): OwnedNote {
+    const owned: OwnedNote = {
+      note: opened.note,
+      diversifier: opened.diversifier,
+      position,
+      commitment: event.commitment,
+      nullifier: noteNullifier(this.options.domain, this.options.keys.nk, rho, BigInt(position)),
+      memo: opened.memo,
+      blockNumber: event.blockNumber,
+      spent: false,
+    };
+    this.track(owned);
+    return owned;
   }
 
   /**
-   * An output this account encrypted to another address. Its own change and merges open too but go to its own
-   * addresses, and the zero-value slots carry nothing, so neither is a payment.
+   * Opens an output with the outgoing viewing key. One that opens was made by this account: a payment to another
+   * address, or its own change, whose memo may carry the follow-up tag. Zero-value slots carry nothing to list.
    */
-  private openSent(
-    ciphertext: Uint8Array,
+  private readOwnOutput(
+    txn: TransactionScan,
+    event: { ciphertext: Uint8Array; blockNumber: bigint; blockTimestamp?: bigint },
     context: { domain: bigint; rho: bigint; commitment: bigint },
     position: number,
-    blockNumber: bigint,
-  ): SentPayment | undefined {
+    outputIndex: number,
+  ): void {
     const { keys } = this.options;
-    const out = decryptOutgoing(ciphertext, keys, context);
-    if (out === undefined || out.note.value === 0n || isOwnAddress(keys, out.recipient)) {
-      return undefined;
+    const out = decryptOutgoing(event.ciphertext, keys, context);
+    if (out === undefined) return;
+    txn.mine = true;
+    if (isOwnAddress(keys, out.recipient)) {
+      // The fee-lane change is always native and always ours, so it would count as proceeds of a swap into the native coin.
+      if (
+        txn.swap &&
+        outputIndex !== FEE_OUTPUT_SLOT &&
+        out.note.assetId === this.assetOfToken(txn.swap.tokenOut)
+      ) {
+        txn.kept += out.note.value;
+      }
+      const followUpOf = parseFollowUpMemo(out.memo);
+      if (followUpOf !== undefined) txn.followUpOf ??= followUpOf;
+      return;
     }
-    return {
+    if (out.note.value === 0n) return;
+    txn.payments.push({
       position,
       commitment: context.commitment,
       recipient: encodeAddress(out.recipient),
       value: out.note.value,
       assetId: out.note.assetId,
       memo: out.memo,
-      blockNumber,
-    };
+      blockNumber: event.blockNumber,
+      // Never a per-payment block lookup: which blocks a wallet asks about would tell the RPC which sends are its own.
+      ...(event.blockTimestamp !== undefined && { time: event.blockTimestamp }),
+    });
+  }
+
+  private assetOfToken(token: Address): bigint {
+    const { chainFamily, chainId } = this.options.keys.chain;
+    return getAddress(token) === zeroAddress
+      ? nativeAssetId(chainFamily, chainId)
+      : assetIdOf(chainFamily, chainId, hexToBytes(getAddress(token)));
   }
 
   private track(note: OwnedNote): void {
