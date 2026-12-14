@@ -1,0 +1,35 @@
+name: Heavy proofs
+
+# The 2^16 JoinSplit Groth16 test (prove, verify, tamper every public input) needs well over an hour on a hosted
+# runner, mostly to build the UNSAFE test powers of tau, so it runs weekly and on demand instead of on every push.
+on:
+  schedule:
+    - cron: '41 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+
+jobs:
+  joinsplit-groth16:
+    name: JoinSplit Groth16 at 2^16
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      MOOR_HEAVY_PROOFS: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: packages/circuits/build/unsafe-test-keys/*_final.ptau
+          key: unsafe-ptau-heavy-${{ hashFiles('packages/circuits/test/unsafe-ptau.ts', 'packages/circuits/test/groth16*.test.ts') }}
+      - run: pnpm --filter @moor/circuits exec vitest run test/groth16-joinsplit.test.ts

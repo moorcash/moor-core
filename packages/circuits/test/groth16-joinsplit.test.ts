@@ -34,7 +34,12 @@ async function prove(
   return snarkjs.groth16.fullProve(input, circuit.wasm, zkey);
 }
 
-describe('Groth16 on JoinSplit(32) with UNSAFE test keys', () => {
+// Building the 2^16 test powers of tau and proving takes over an hour on a two-core CI runner, so on CI this test
+// runs only in the weekly Heavy proofs workflow (MOOR_HEAVY_PROOFS=1). Every push still checks real proofs of this
+// circuit through the forge fixture tests and runs the 2^13 Groth16 test.
+const heavyProofs = !process.env.CI || process.env.MOOR_HEAVY_PROOFS === '1';
+
+describe.skipIf(!heavyProofs)('Groth16 on JoinSplit(32) with UNSAFE test keys', () => {
   it('proves a withdrawal and a swap and rejects any changed public input', async () => {
     const circuit = await compileCircuit(
       join(CIRCUITS_DIR, 'main', 'joinsplit_32.circom'),
@@ -58,5 +63,5 @@ describe('Groth16 on JoinSplit(32) with UNSAFE test keys', () => {
         expect(await snarkjs.groth16.verify(vkey, tampered, proof), name).toBe(false);
       }
     }
-  }, 3_600_000);
+  }, 10_800_000);
 });
