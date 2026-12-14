@@ -98,7 +98,10 @@ const bytesTail = (hex) => word(strip(hex).length / 2) + padRight(strip(hex));
 
 // Encodes a head of static words and dynamic `bytes` (given as { bytes: '0x..' }) with their tails.
 function encodeArgs(args) {
-  const headLength = args.reduce((sum, a) => sum + (typeof a === 'object' ? 32 : strip(a).length / 2), 0);
+  const headLength = args.reduce(
+    (sum, a) => sum + (typeof a === 'object' ? 32 : strip(a).length / 2),
+    0,
+  );
   let head = '';
   let tail = '';
   for (const arg of args) {
@@ -205,13 +208,27 @@ async function main() {
       const quoteOut = nativeOut ? weth : order.tokenOut;
       const best = await bestQuote(ethCall, quoter, order.tokenIn, quoteOut, forwarded);
       if (!best || best.amountOut < order.minAmountOut) {
-        console.log(`${tag} not at price: quote ${best?.amountOut ?? 0n}, maker needs ${order.minAmountOut}`);
+        console.log(
+          `${tag} not at price: quote ${best?.amountOut ?? 0n}, maker needs ${order.minAmountOut}`,
+        );
         continue;
       }
 
-      const venueData = routerCall(order, best.fee, forwarded, nativeOut, weth, limit, order.minAmountOut);
+      const venueData = routerCall(
+        order,
+        best.fee,
+        forwarded,
+        nativeOut,
+        weth,
+        limit,
+        order.minAmountOut,
+      );
       // Estimate with no keeper fee: the fee only moves output between keeper and maker, so gas barely changes.
-      const estimateTx = { from: from ?? '0x000000000000000000000000000000000000dead', to: limit, data: fillData(order, router, venueData, 0n) };
+      const estimateTx = {
+        from: from ?? '0x000000000000000000000000000000000000dead',
+        to: limit,
+        data: fillData(order, router, venueData, 0n),
+      };
       const gas = BigInt(await rpc(rpcUrl, 'eth_estimateGas', [estimateTx]));
       const gasPrice = BigInt(await rpc(rpcUrl, 'eth_gasPrice', []));
       const gasCostWei = (gas * gasPrice * gasMargin) / 100n;
@@ -226,7 +243,9 @@ async function main() {
 
       const keeperFee = gasCostOut < order.maxKeeperFee ? gasCostOut : order.maxKeeperFee;
       if (gasCostOut > order.maxKeeperFee && !acceptLoss) {
-        console.log(`${tag} maxKeeperFee ${order.maxKeeperFee} below gas cost ${gasCostOut}; skipped`);
+        console.log(
+          `${tag} maxKeeperFee ${order.maxKeeperFee} below gas cost ${gasCostOut}; skipped`,
+        );
         continue;
       }
       if (best.amountOut - keeperFee < order.minAmountOut) {
@@ -303,7 +322,14 @@ async function findOrders(rpcUrl, limit, toBlock) {
 async function bestQuote(ethCall, quoter, tokenIn, tokenOut, amountIn) {
   let best = null;
   for (const fee of FEE_TIERS) {
-    const data = call(SEL.quoteExactInputSingle, word(tokenIn), word(tokenOut), word(amountIn), word(fee), word(0));
+    const data = call(
+      SEL.quoteExactInputSingle,
+      word(tokenIn),
+      word(tokenOut),
+      word(amountIn),
+      word(fee),
+      word(0),
+    );
     try {
       const amountOut = BigInt(`0x${words(await ethCall(quoter, data))[0]}`);
       if (!best || amountOut > best.amountOut) best = { fee, amountOut };

@@ -5,5 +5,7 @@ export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
     exclude: ['test/e2e/**'],
+    // Several tests build real Groth16 proofs; on a shared CI runner one can take well over vitest's 5 s default.
+    testTimeout: 60_000,
   },
 });

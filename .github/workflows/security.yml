@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: read
       security-events: write
     steps:
@@ -24,7 +25,34 @@ jobs:
         with:
           languages: javascript-typescript
           queries: security-and-quality
+      # Code scanning is not enabled on this private repository, so the SARIF is kept as an artifact and the job
+      # fails on any finding from a security query (one that carries a security-severity) instead of uploading.
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          upload: never
+          output: codeql-results
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: codeql-results
+          path: codeql-results
+          retention-days: 14
+      - name: Fail on security findings
+        run: |
+          findings=$(jq -r '
+            .runs[]
+            | ([.tool.driver.rules[]?, .tool.extensions[]?.rules[]?]
+                | map(select(.properties["security-severity"] != null) | .id)) as $security
+            | .results[]
+            | select(.ruleId as $id | $security | index($id))
+            | "\(.ruleId)  \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"
+          ' codeql-results/*.sarif)
+          if [ -n "$findings" ]; then
+            echo "$findings"
+            echo "::error::CodeQL security findings (see the codeql-results artifact)"
+            exit 1
+          fi
+          echo "No CodeQL security findings."
 
   dependency-review:
     name: Dependency review
@@ -67,4 +95,4 @@ jobs:
       - name: gitleaks
         run: >
           docker run --rm --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0
-          git /repo --redact --verbose --exit-code 1
+          git /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1

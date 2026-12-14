@@ -28,3 +28,6 @@ minimumReleaseAgeExclude:
   - eslint-config-prettier@10.2.0
   - typescript-eslint@8.75.0
   - vite@8.4.2
+# snarkjs pulls underscore through bfj > jsonpath; versions up to 1.13.7 have a recursion DoS (GHSA-qpx9-hpmf-5gmw).
+overrides:
+  underscore: '>=1.13.8'
