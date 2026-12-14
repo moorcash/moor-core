@@ -11,10 +11,6 @@ const target = join(root, 'src', 'index.ts');
 const checkOnly = process.argv.includes('--check');
 
 const contracts = [
-  { name: 'FeeScheduleRegistry', mutating: [] },
-  { name: 'AssetAllowlist', mutating: [] },
-  { name: 'VerifierRegistry', mutating: ['register'] },
-  { name: 'BackingLedger', mutating: [] },
   {
     name: 'RelayerRegistry',
     mutating: ['register', 'stake', 'setUrl', 'requestUnstake', 'cancelUnstake', 'withdraw'],
@@ -39,8 +35,6 @@ const contracts = [
     receive: true,
   },
   { name: 'IJoinSplitVerifier', interface: true },
-  { name: 'IVerifier', interface: true },
-  { name: 'IShieldedPool', interface: true },
 ];
 
 function loadAbi(name) {

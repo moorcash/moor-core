@@ -9,7 +9,7 @@ deploy script's local-only guard has to be replaced through a reviewed change.
 
 | Network | Chain id | RPC | Deploys allowed |
 |---|---|---|---|
-| Anvil (local) | 31337 | `http://127.0.0.1:8545` | Yes, `script/Deploy.s.sol`; `script/DeployPool.s.sol` (run `anvil --hardfork prague`) |
+| Anvil (local) | 31337 | `http://127.0.0.1:8545` | Yes, `script/DeployPool.s.sol` (run `anvil --hardfork prague`) |
 | Base Sepolia (testnet) | 84532 | to be configured | `script/DeployPool.s.sol` only, with the UNSAFE test verifier: test value only |
 | Robinhood Chain testnet | to be confirmed | to be configured | No |
 | Robinhood Chain mainnet | to be confirmed | to be configured | No |

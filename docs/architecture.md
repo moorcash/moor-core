@@ -286,24 +286,17 @@ avoid recording; nothing past preview may rely on it. Their shape may still chan
 
 ## Contracts
 
-`packages/contracts` contains experimental contracts; use them at your own risk. The local deploy script
-refuses any chain other than a local Anvil chain. No contract has an owner, admin role, freeze, seize, pause,
-withdraw-only switch or upgrade path (ADR-0002), and `NoPrivilegedPowers.t.sol` probes for them.
+`packages/contracts` contains experimental contracts; use them at your own risk. No contract has an owner, admin
+role, freeze, seize, pause, withdraw-only switch or upgrade path (ADR-0002), and `NoPrivilegedPowers.t.sol` probes
+for them.
 
-- `ProtocolFeeSchedule` and `FeeScheduleRegistry`: the fixed fee rates as constants, readable onchain. No setters,
-  no funds.
-- `BackingLedger`: an abstract base for a future pool. It holds funds only through the contract that inherits it
-  and keeps the ADR-0002 `backed` and `claims` counters, checked on every change. Its movers are internal, so only
-  the inheriting pool can call them, and each one reverts unless the `nonReentrant` guard is active. Counters are
-  keyed by the chain id recorded at deployment (`HOME_CHAIN_ID`), so a later chain-id change cannot strand funds.
-  ADR-0005's per-version counters are met by one ledger-holding pool per `crypto_version`. No pool is built.
-- `AssetAllowlist`: a list of plain ERC-20 assets fixed in the constructor, with no owner and no setter.
-- `VerifierRegistry`: maps each `(crypto_version, circuit_id)` pair to one verifier, forever. Entries are never
-  replaced or removed. An immutable `registrar` may append new pairs only. Who may hold that role is an open
-  decision, so deployments pass `address(0)`, which makes the registry final; the local deploy script does the same
-  unless a local registrar address is given. The registry holds no funds.
-- `IShieldedPool` and `IVerifier`: interfaces only.
+- `Pool` and `Vault`: the shielded pool of a chain and one vault per asset (ADR-0025, ADR-0030). The pool checks
+  proofs and keeps the tree and nullifiers; vaults hold funds and keep the ADR-0002 `backed` counter. Verifier, vault
+  list, caps, router and wrapped native coin are fixed at deployment. The vault invariants are fuzzed.
+- `JoinSplitVerifier_UNSAFE_TEST_KEYS`: the generated Groth16 verifier with test keys, until the ceremony.
+- `RelayerRegistry`: relayer URLs and stakes, no admin, a fixed unstake delay.
+- `MoorSwap` and `MoorLimit`: public swaps and limit orders, parked by ADR-0031 (kept with their tests, not deployed).
 
-The ledger invariants are fuzzed with an independent model, including fee-on-transfer deposits, outflows after an
-external balance cut, re-entrant token callbacks and chain-id switches, all of which must revert or leave the
-counters unchanged. forge-std is pinned to a commit, not a tag (`packages/contracts/scripts/install-deps.mjs`).
+The Phase A prototypes (backing ledger, asset allowlist, verifier and fee registries, the `IShieldedPool` and
+`IVerifier` interfaces and their local deploy script) were removed on 2026-12-15; the pool never used them.
+forge-std is pinned to a commit, not a tag (`packages/contracts/scripts/install-deps.mjs`).
