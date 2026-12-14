@@ -10,6 +10,11 @@ Solidity contracts for MOOR, built with Foundry.
 > anything a pool built on it holds. It exists for tests, Anvil and Base Sepolia. No production key exists until the
 > multi-party ceremony, and no real funds go in before the P3 review (ADR-0021 R1).
 
+> **Parked (ADR-0031, 2026-12-14).** Public mode is parked by the team. `src/MoorSwap.sol`, `src/MoorLimit.sol`,
+> their deploy scripts (`script/DeploySwap.s.sol`, `script/DeployLimit.s.sol`) and `scripts/limit-keeper.mjs` stay
+> here with their tests, but they are not deployed on any chain, not reviewed and not used by the app. Bringing them
+> back needs a new team decision. ADR-0031 is in the protocol documentation repository.
+
 ## What is here
 
 | Path | What it is |
