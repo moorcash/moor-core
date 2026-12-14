@@ -1,0 +1,7 @@
+name: MOOR CodeQL config
+# js/missing-rate-limiting only recognises known rate-limit packages. The API limits every request with its own
+# limiter (apps/api/src/rate-limit.ts, registered in app.ts before the auth hook) and adds a stricter one to sign-in
+# (rateLimitHook on authRoutes), so these findings are false positives. Revisit if a route ever bypasses the hook.
+query-filters:
+  - exclude:
+      id: js/missing-rate-limiting

@@ -25,11 +25,13 @@ jobs:
         with:
           languages: javascript-typescript
           queries: security-and-quality
+          config-file: ./.github/codeql/codeql-config.yml
       # Code scanning is not enabled on this private repository, so the SARIF is kept as an artifact and the job
       # fails on any finding from a security query (one that carries a security-severity) instead of uploading.
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           upload: never
+          upload-database: false
           output: codeql-results
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

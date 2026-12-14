@@ -138,7 +138,7 @@ export class MoorApiClient {
     authorization,
     credentials = 'include',
   }: MoorApiClientOptions) {
-    this.#baseUrl = baseUrl.replace(/\/+$/, '');
+    this.#baseUrl = trimTrailingSlashes(baseUrl);
     this.#fetch = fetch ?? globalThis.fetch.bind(globalThis);
     this.#timeoutMs = timeoutMs;
     this.#authorization = authorization;
@@ -379,4 +379,11 @@ function toApiError(response: Response, payload: unknown): MoorApiError {
     `Request failed with status ${response.status}`,
     response.headers.get('x-request-id'),
   );
+}
+
+/** Drops trailing slashes with a linear scan (a `/\/+$/` regex is quadratic on long runs of slashes). */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
 }

@@ -12,19 +12,27 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const target = join(root, 'lib', 'forge-std');
 const stamp = join(target, '.moor-pinned-commit');
 
-const installed = existsSync(stamp) ? readFileSync(stamp, 'utf8').trim() : null;
+function readStamp() {
+  try {
+    return readFileSync(stamp, 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+// Read the stamp directly instead of checking for it first, so there is no gap between the check and the read.
+const installed = readStamp();
 
 if (installed === FORGE_STD.commit && existsSync(join(target, 'src', 'Test.sol'))) {
   console.warn(
     `forge-std ${FORGE_STD.tag} (${FORGE_STD.commit}) already present in lib/; skipping.`,
   );
 } else {
-  if (existsSync(target)) {
-    console.warn(
-      `lib/forge-std is not the pinned commit (found ${installed ?? 'no stamp'}); reinstalling.`,
-    );
-    rmSync(target, { recursive: true, force: true });
+  if (installed !== null) {
+    console.warn(`lib/forge-std is not the pinned commit (found ${installed}); reinstalling.`);
   }
+  // force: a missing directory is fine, so there is no existence check to race against.
+  rmSync(target, { recursive: true, force: true });
   execFileSync('forge', ['install', `foundry-rs/forge-std@${FORGE_STD.commit}`, '--no-git'], {
     cwd: root,
     stdio: 'inherit',

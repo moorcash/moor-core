@@ -53,8 +53,29 @@ jobs:
       - run: pnpm typecheck
       # The migration CLI against a real server: apply, seed, then undo everything and apply again.
       - run: pnpm db:migrate && pnpm db:seed && pnpm db:reset && pnpm db:status
-      - run: pnpm test
+      # The circuit tests run in their own job below: Groth16 in WebAssembly needs far more time than this one has.
+      - run: pnpm turbo run test --filter=!@moor/circuits
       - run: pnpm build
+
+  circuits:
+    name: Circuits (circom, Groth16)
+    runs-on: ubuntu-latest
+    # Generating the UNSAFE test powers of tau at 2^16 takes most of an hour on a hosted runner. It is cached below,
+    # so only the first run after test/unsafe-ptau.ts or a test's POWER changes pays for it.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: packages/circuits/build/unsafe-test-keys/*_final.ptau
+          key: unsafe-ptau-${{ hashFiles('packages/circuits/test/unsafe-ptau.ts', 'packages/circuits/test/groth16*.test.ts') }}
+      - run: pnpm --filter @moor/circuits test
 
   contracts:
     name: Contracts (Foundry)

@@ -673,7 +673,7 @@ export function endpoint(base: string, path: string, allowHttp = false): string 
   }
   url.search = '';
   url.hash = '';
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}${path}`;
+  url.pathname = `${trimTrailingSlashes(url.pathname)}${path}`;
   return url.toString();
 }
 
@@ -719,3 +719,10 @@ function isStatus(value: unknown): value is RelayStatus {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Drops trailing slashes with a linear scan (a `/\/+$/` regex is quadratic on long runs of slashes). */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
