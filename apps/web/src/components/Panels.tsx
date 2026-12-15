@@ -17,6 +17,7 @@ import {
   type Symbol,
 } from '../lib/market';
 import { useMask, useSession } from '../lib/session';
+import { sanctionsBlock, useSanctions } from '../lib/sanctions';
 import { usePoolLive } from '../lib/pool';
 import { shortMoor } from '../lib/address';
 import { Review } from './Review';
@@ -187,8 +188,13 @@ function MoveInButton({
 
 /** Moves a token from the connected wallet into the private balance. Public onchain, and free. */
 function MoveInForm({ onDone }: { onDone: (message: string) => void }) {
-  const { publicBalance, privateBalance, walletShort, chain, settings } = useSession();
+  const { publicBalance, privateBalance, walletShort, walletAddress, chain, settings } =
+    useSession();
   const [symbol, setSymbol] = useState<Symbol>(stableFor(chain));
+  const sanctions = sanctionsBlock(
+    useSanctions(chain, walletAddress, settings.rpc || undefined),
+    'wallet',
+  );
   const available = publicBalance[symbol];
   const [amount, setAmount] = useState('');
   const [reviewing, setReviewing] = useState(false);
@@ -211,6 +217,9 @@ function MoveInForm({ onDone }: { onDone: (message: string) => void }) {
     disabled = true;
   } else if (value > available) {
     label = 'Insufficient balance';
+    disabled = true;
+  } else if (sanctions) {
+    label = sanctions;
     disabled = true;
   }
 

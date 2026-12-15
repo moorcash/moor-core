@@ -13,6 +13,7 @@ import {
 } from '../lib/market';
 import { usePoolLive } from '../lib/pool';
 import { useMask, useSession } from '../lib/session';
+import { sanctionsBlock, useSanctions } from '../lib/sanctions';
 import { getAddress } from 'viem';
 import { EVM_ADDRESS_HINT, evmAddressProblem, shortHex } from '../lib/address';
 import { localToken, useLocalAction } from '../lib/localAction';
@@ -39,7 +40,7 @@ import {
  * destination, the token and the amount show; which private balance paid stays private.
  */
 export function PrivateWithdraw() {
-  const { privateBalance, chain, walletAddress, walletShort } = useSession();
+  const { privateBalance, chain, walletAddress, walletShort, settings } = useSession();
   const local = useLocalAction();
   const mask = useMask();
   const [token, setToken] = useState<Symbol>(stableFor(chain));
@@ -58,6 +59,10 @@ export function PrivateWithdraw() {
   // Checksummed, so the review, the toast and the withdrawal all show the address exactly as it is sent.
   const dest = destValid ? getAddress(typed) : typed;
   const ownWallet = destValid && dest.toLowerCase() === walletAddress.toLowerCase();
+  const sanctions = sanctionsBlock(
+    useSanctions(chain, destValid ? dest : '', settings.rpc || undefined),
+    'destination',
+  );
   const native = relay.native;
   const received = value - value * FEE.withdraw;
   const relayFee = relay.relay === 'network' ? relay.fee : 0;
@@ -90,6 +95,7 @@ export function PrivateWithdraw() {
     label = `Not enough private ${native} for the relayer fees`;
   else if (!dest) label = 'Add a destination address';
   else if (!destValid) label = 'Check the destination address';
+  else if (sanctions) label = sanctions;
   else if (received <= 0) label = 'Fees are more than the amount';
   else disabled = false;
 
