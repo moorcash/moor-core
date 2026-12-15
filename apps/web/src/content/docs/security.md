@@ -1,0 +1,56 @@
+---
+title: Security
+description: Where MOOR stands before real funds, what protects your money, and what MOOR depends on.
+slug: security
+group:
+order: 8
+updated: 2026-12-15
+---
+
+# Security
+
+## Where things stand
+
+MOOR is in development. Nothing is deployed on a main network. Before real funds go in, two things have to happen:
+
+- **The trusted setup ceremony.** Groth16 proofs need a one-time setup for MOOR's circuit. It waits until the circuit is final.
+- **An independent cryptographic review** of the circuit, the contracts and the wallet code.
+
+Neither has happened yet. The contracts and circuits have their own test suites, which do not replace either one.
+
+## What protects your funds
+
+- **No admin.** The contracts have no owner, no pause, no freeze, no seizure and no upgrade. Nobody, MOOR included, can change a deployed contract or touch the funds in it. The one exception is a token issuer using its own freeze powers.
+- **Fixes mean a new version.** A bug cannot be patched in place. A fix ships as a new deployment, and you move your funds over yourself. The old version keeps running.
+- **Per-deposit cap.** Each vault rejects a single deposit above a limit fixed at deployment, which limits how much one deposit puts at risk.
+- **Losses stay per token, mostly.** Each token's losses cannot exceed what that token's vault holds, and a bug in one token or a freeze by its issuer does not reach other tokens. A bug in the shared circuit or pool, though, could be used against every token on every chain. Nobody can step in.
+- **Fees cannot be redirected.** MOOR fees sit in each vault apart from user funds and can only go to one fixed address.
+
+More detail: [Contracts](/docs/technical/contracts).
+
+## Your keys
+
+- Your MOOR keys come from your wallet's signature of the "MOOR account key" message. They stay in the page's memory and are never stored or sent.
+- **Only sign that message in the MOOR app.** Anyone who has the signature can see and spend your private balance on that chain. A site that asks for it is trying to steal from you.
+- If you lose your wallet, you lose your private balance. There is no other recovery.
+- Auto-lock drops the keys from memory after 15 minutes by default. Lock by hand on a shared computer.
+
+More detail: [Wallet keys](/docs/technical/wallet-keys).
+
+## What MOOR depends on
+
+- **The chain.** Chain operators can delay or block transactions and upgrade their chains. On Robinhood Chain the sequencer screens transactions, and forcing a transaction in through the base layer is not a reliable way around it.
+- **Token issuers.** USDC, USDT and some other tokens can freeze addresses, including a MOOR vault. Tokens bridged by a custodian, such as Binance-Peg tokens on BNB Chain, also depend on that custodian.
+- **The cryptography.** Groth16 on BLS12-381, Poseidon2, ristretto255 and ChaCha20-Poly1305. The note encryption is not quantum-safe. See [Cryptography](/docs/technical/cryptography).
+- **The ceremony.** The setup is safe if at least one participant was honest and destroyed their secret.
+- **Relayers and RPC nodes.** At least one honest relayer, or your own wallet, is needed to get transactions through.
+
+## Check what you run
+
+- Use the app from the official address announced at https://github.com/moorcash, or build it yourself from the source.
+- Check that the contract addresses the app uses match the published ones.
+- Your wallet should never be asked to sign "MOOR account key v1" on any other site.
+
+## Reporting a vulnerability
+
+Do not open a public issue for a security bug. Use private vulnerability reporting on the MOOR repositories at https://github.com/moorcash.

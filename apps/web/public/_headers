@@ -1,0 +1,17 @@
+# Cloudflare Pages / Netlify headers.
+# connect-src allows any HTTPS host: a custom RPC saved in Settings can be any https:// URL, so a fixed list
+# would block it. The defaults are the six public RPCs (src/lib/onchain.ts), plus the price feed
+# (src/lib/prices.ts) and each staked relayer's fee list at its own registered URL (src/lib/registry.ts). Plain http and wss stay blocked.
+# img-src allows data: for the icons wallets announce over EIP-6963; src/lib/wallets.ts (safeIcon) only passes
+# data:image URLs, so nothing is loaded from another host.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; connect-src 'self' https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

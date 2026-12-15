@@ -117,18 +117,30 @@ importers:
 
   apps/web:
     dependencies:
-      '@moor/sdk':
+      '@fontsource-variable/albert-sans':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@moor/circuits':
         specifier: workspace:*
-        version: link:../../packages/sdk
+        version: link:../../packages/circuits
+      '@moor/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@moor/shielded':
+        specifier: workspace:*
+        version: link:../../packages/shielded
+      '@web3icons/react':
+        specifier: ^4.1.28
+        version: 4.1.28(react@19.3.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
+      viem:
+        specifier: ^2.58.10
+        version: 2.58.10(typescript@6.0.3)(zod@4.6.7)
     devDependencies:
       '@moor/config':
         specifier: workspace:*
@@ -751,6 +763,9 @@ packages:
   '@fastify/swagger@9.9.6':
     resolution: {integrity: sha512-VfQHBrB7RzzrrVK6ndXu6mQG4Peh+DW/TNb340r2TiRewsA0ZVwga0J/ubahMfcPgmK1VJ0Wtp7cUFZvMFn77w==}
 
+  '@fontsource-variable/albert-sans@5.3.1':
+    resolution: {integrity: sha512-2uNQ86CXh13+dDtSZZKYHGSFhzU1LUXJ2NEHS3kvHB3+HTh2LtvK/cnF7wJuSFHqFrKN92kIb7t+hzlpIeTwPQ==}
+
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
     engines: {node: '>=18.18.0'}
@@ -1127,6 +1142,14 @@ packages:
 
   '@wasmer/wasi@0.12.0':
     resolution: {integrity: sha512-FJhLZKAfLWm/yjQI7eCRHNbA8ezmb7LSpUYFkHruZXs2mXk2+DaQtSElEtOoNrVQ4vApTyVaAd5/b7uEu8w6wQ==}
+
+  '@web3icons/common@0.11.57':
+    resolution: {integrity: sha512-NfMBtchsM+W2ER/tvPl4oI5/ONB/zFgogIhPjr4d/ynkCDzGUnaDaLlrn3bqCASYBwghIFlijM49BoQnS3fF0A==}
+
+  '@web3icons/react@4.1.28':
+    resolution: {integrity: sha512-NxQin7myfDp2bsXrzALvRUaFZuocsYXojCKHUDl5LU1R8Ax2rH2oGxseFN7Dr4g/OUDCQmh/xWbiudwOozNNfw==}
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
 
   abitype@1.2.3:
     resolution: {integrity: sha512-Ofer5QUnuUdTFsBRwARMoWKOH1ND5ehwYhJ3OJ/BQO+StkwQjHw0XyVh4vDttzHB7QOFhPHa/o413PJ82gU/Tg==}
@@ -2729,6 +2752,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@fontsource-variable/albert-sans@5.3.1': {}
+
   '@humanfs/core@0.19.2':
     dependencies:
       '@humanfs/types': 0.15.0
@@ -3063,6 +3088,13 @@ snapshots:
       buffer-es6: 4.9.3
       path-browserify: 1.0.1
       randomfill: 1.0.4
+
+  '@web3icons/common@0.11.57': {}
+
+  '@web3icons/react@4.1.28(react@19.3.1)':
+    dependencies:
+      '@web3icons/common': 0.11.57
+      react: 19.3.1
 
   abitype@1.2.3(typescript@6.0.3)(zod@4.6.7):
     optionalDependencies:

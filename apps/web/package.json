@@ -3,10 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "MOOR web app. Minimal unstyled placeholder until the UX/UI design is approved.",
+  "description": "MOOR web app: a private balance per chain (deposit, Private Send, Private Swap, withdraw) where a MOOR pool is deployed.",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:chain": "node scripts/dev-chain.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint .",
@@ -15,10 +16,14 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@moor/sdk": "workspace:*",
+    "@fontsource-variable/albert-sans": "^5.3.1",
+    "@moor/circuits": "workspace:*",
+    "@moor/contracts": "workspace:*",
+    "@moor/shielded": "workspace:*",
+    "@web3icons/react": "^4.1.28",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "zod": "^4.6.7"
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@moor/config": "workspace:*",

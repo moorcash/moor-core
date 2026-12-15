@@ -1,14 +1,13 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/albert-sans';
+import './index.css';
+import App from './App';
+import { followSystemTheme } from './theme';
 
-import { App } from './App';
+followSystemTheme();
 
-const container = document.getElementById('root');
-if (!container) {
-  throw new Error('Missing #root element');
-}
-
-createRoot(container).render(
+createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
   </StrictMode>,

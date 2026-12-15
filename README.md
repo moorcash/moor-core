@@ -5,7 +5,7 @@
 MOOR is a multi-chain privacy protocol for onchain finance. It lets people hold, send, pay and swap digital assets
 without publishing their whole financial history. This repository, `moorcash/moor-core`, holds all of MOOR's
 production code: the backend, the smart contracts, the SDK, the wallet integrations, the cryptography interfaces
-and, once its design is approved, the web app.
+and the web app.
 
 > **Status: Phase A preview.** The app runs end to end on test data, but the cryptography behind it is a mock.
 > Nothing in this repository provides real privacy yet, and its contracts are experimental. Use them at your own risk.
@@ -32,12 +32,12 @@ and, once its design is approved, the web app.
 MOOR is organised around four product groups. The first MVP targets EVM chains, starting with Robinhood Chain;
 Solana follows in a later phase.
 
-| Product | What it does | Phase A state |
-|---|---|---|
-| Private Wallet | Private balances, deposit into and withdraw from the shielded pool, receive | Domain types and mock adapters; UI pending design approval |
-| Private Payments | Private send and payment requests | Fee computed; collection not available; UI pending design approval |
-| Private Exchange | Swaps executed in batches through existing Uniswap liquidity | Domain types only; UI pending design approval |
-| Private Trading | Positions and strategies such as limit and scheduled swaps | Not part of the MVP |
+| Product          | What it does                                                                | Phase A state                                                      |
+| ---------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Private Wallet   | Private balances, deposit into and withdraw from the shielded pool, receive | Domain types and mock adapters; UI pending design approval         |
+| Private Payments | Private send and payment requests                                           | Fee computed; collection not available; UI pending design approval |
+| Private Exchange | Swaps executed in batches through existing Uniswap liquidity                | Domain types only; UI pending design approval                      |
+| Private Trading  | Positions and strategies such as limit and scheduled swaps                  | Not part of the MVP                                                |
 
 ## Repository layout
 
@@ -46,7 +46,7 @@ which use Solidity and Foundry.
 
 ```
 apps/
-  web/          Web app placeholder (Vite, React, TypeScript); UI pending design approval
+  web/          Web app (Vite, React, TypeScript): the private balance, Private only (ADR-0031)
   api/          Backend API (Node, Fastify, zod, pino)
 packages/
   shared/       Domain types and zod schemas shared by web, api and sdk
@@ -65,8 +65,25 @@ Dependency direction: apps depend on packages; `shared` depends on nothing inter
 depend on `shared`; the API never imports `crypto` or `wallet`. ESLint enforces these rules. Details are in
 [docs/architecture.md](docs/architecture.md).
 
-The public website, the web app interface and the design system are being designed separately. `apps/web` stays an
-unstyled placeholder until that design is approved.
+`apps/web` is the MOOR app, moved here from the design prototype once the team approved its design. It is Private
+only (ADR-0031): deposit, Private Send to MOOR addresses, withdraw to a 0x wallet, Private Swap with an optional split
+of the output to MOOR addresses (ADR-0030), History, wallet balances and Settings, on Base, Robinhood Chain, Ethereum,
+Arbitrum, Optimism and BNB Chain. No real chain has a MOOR pool yet, so on each one every screen stays visible and its
+primary button reads "Coming soon". The app shows no sample balances, relayers or flows; the only working pool is the local test chain below.
+
+### The local test chain (developers only)
+
+```bash
+pnpm --filter @moor/circuits sol:fixtures   # first time only: builds the UNSAFE join-split proving key (~15 min)
+pnpm --filter @moor/web dev:chain [port]    # Anvil with a real Pool, mock USDC and DAI, a fixed-price test router
+pnpm --filter @moor/web dev                 # then pick "Local test chain" in the network menu
+```
+
+`dev:chain` needs Foundry (`anvil`, `forge`) on the PATH. It writes `apps/web/.env.development.local` while it runs
+and removes it when it stops. With `moor-relayer` checked out next to `moor-core` it also starts and registers a local
+relayer, so private sends and swaps go through a real relayer. The dev app offers Anvil's public test accounts as a
+test wallet. None of this reaches a production build: the local chain, the test wallet and the `/__moor` proving
+file routes exist only under `vite dev`.
 
 ## Getting started
 
@@ -92,14 +109,13 @@ cp .env.example .env     # placeholders only; no real keys are needed for Phase 
 pnpm db:start            # first run: creates a local Postgres in .local/postgres, then starts it
 pnpm db:migrate          # applies the schema migrations
 pnpm db:seed             # optional: a few mock transactions for the development subjects
-pnpm dev                 # starts the API and the web placeholder together
+pnpm dev                 # starts the API and the web app together
 ```
 
 The API listens on <http://localhost:8787> (`/health`, `/ready`, `/metrics`, `/openapi.json`, and the `/v1/*`
 routes). With the `.env` copy it stores quotes, transactions and activity in Postgres (`STORAGE_DRIVER=postgres`);
 set `STORAGE_DRIVER=memory` to run without a database on storage that forgets everything on restart. Both hold mock
-data only. The web placeholder runs on <http://localhost:5173> and only shows
-whether the API is reachable. Ports and origins come from `.env` (see `.env.example`). The `.env` copy also sets
+data only. The web app runs on <http://localhost:5173>; it does not call the API. Ports and origins come from `.env` (see `.env.example`). The `.env` copy also sets
 `MOOR_BUILD_TARGET=preview`: without it the API treats the build as production and refuses to start, both on its
 mock components and on the localhost, plain-http web origins (a production build needs public `https` values for
 `SIWE_DOMAIN`, `SIWE_URI` and `CORS_ORIGINS`).
@@ -175,10 +191,10 @@ body is exactly what the shared schemas allow, that every record is marked `mock
 onchain result, that another wallet cannot reach the user's records, and that `/openapi.json` documents every
 status the API answered with.
 
-`pnpm test:e2e` builds and starts the API on <http://127.0.0.1:8787> and a preview of the web placeholder on
-<http://127.0.0.1:4173>, then checks that the page loads and reports the live API as reachable. Install the browser
-once with `pnpm --filter @moor/web exec playwright install chromium`. Locally, servers already running on those
-ports are reused.
+`pnpm test:e2e` builds the web app as it ships and serves a preview on <http://127.0.0.1:4173>, then checks, at
+desktop and phone width with every outside request blocked, that a chain without a pool says it is not available,
+that there is no Public mode, and that the local test chain is not offered. Install the browser once with
+`pnpm --filter @moor/web exec playwright install chromium`. Locally, a server already running on that port is reused.
 
 For the contracts, `pnpm --filter @moor/contracts run abi:check` fails if the typed ABIs in
 `packages/contracts/src/index.ts` are stale or a deployable contract gained an unreviewed state-changing function.
@@ -192,7 +208,7 @@ memory storage and needs no database.
 ## Building
 
 ```bash
-pnpm build               # bundles the API (apps/api/dist) and the web placeholder (apps/web/dist)
+pnpm build               # bundles the API (apps/api/dist) and the web app (apps/web/dist)
 pnpm contracts:build     # compiles the contracts
 ```
 
@@ -204,7 +220,8 @@ not made here.
 
 **Real in Phase A:** the API with validation, logging, request ids and structured errors, the domain types and
 schemas, the typed SDK, the wallet adapter architecture, the cryptography interfaces, the CI pipeline, and the
-prototype contracts with their tests. The web app interface waits for design approval.
+prototype contracts with their tests, and the web app's screens. The web app's private balance works only on the
+local test chain, on UNSAFE test keys.
 
 **Mock in Phase A:** every cryptographic operation (proving, verifying, hashing, notes, commitments, owner
 derivation, nullifiers, spend authorization), the shielded pool, chain data, balances, transaction history and
@@ -227,13 +244,13 @@ No privacy property is claimed until it has an implementation and tests that sho
 
 Fee rates are fixed by the protocol:
 
-| Action | MOOR protocol fee |
-|---|---|
-| Private Swap | 0.20% |
-| Private Send / Transfer | 0.10% |
-| Private Receive | 0% |
-| Deposit | 0% |
-| Withdraw | 0% |
+| Action                  | MOOR protocol fee |
+| ----------------------- | ----------------- |
+| Private Swap            | 0.20%             |
+| Private Send / Transfer | 0.10%             |
+| Private Receive         | 0%                |
+| Deposit                 | 0%                |
+| Withdraw                | 0%                |
 
 Every fee quote carries three separate charges, which are never merged:
 

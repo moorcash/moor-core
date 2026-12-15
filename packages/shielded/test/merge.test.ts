@@ -2,6 +2,7 @@ import { zeroAddress } from 'viem';
 import { describe, expect, it } from 'vitest';
 
 import {
+  FeeNoteError,
   InsufficientFundsError,
   MemoryStore,
   Scanner,
@@ -90,6 +91,24 @@ describe('note merging', () => {
       merges: 1,
       mixesLabels: false,
     });
+  });
+
+  it('refuses to plan a relayed payment when every native note is needed for the amount', async () => {
+    const { builder } = await setup([], [ETH, ETH, ETH]);
+    const relay = { relayerFee: 10n ** 15n };
+    expect(builder.planSend({ token: zeroAddress, amount: 2n * ETH, relay })).toEqual({
+      notes: 2,
+      merges: 0,
+      mixesLabels: false,
+    });
+    expect(() =>
+      builder.planSend({ token: zeroAddress, amount: 3n * ETH - relay.relayerFee, relay }),
+    ).toThrow(FeeNoteError);
+    expect(() =>
+      builder.planWithdraw({ token: zeroAddress, amount: 3n * ETH - relay.relayerFee, relay }),
+    ).toThrow(FeeNoteError);
+    // Without a relayer the wallet pays gas, so the same amounts plan fine.
+    expect(builder.planSend({ token: zeroAddress, amount: 3n * ETH }).merges).toBe(1);
   });
 
   it('refuses a send that needs more than two notes, and a merge with nothing to merge', async () => {

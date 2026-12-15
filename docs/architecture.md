@@ -7,28 +7,30 @@ repository; this file only explains how the code follows them.
 ## Scope of this phase
 
 Phase A builds the repository, infrastructure, backend foundation and the code that does not depend on the user
-experience. The public website, the web app interface, the design system, motion and prototypes are designed
-separately, and production frontend work starts only after that design is approved.
+experience. The team approved the app's design and its move into this repository, so `apps/web` now holds the
+product screens, styled in its own stylesheet. The public website and the design system are still designed
+separately; do not create a `packages/ui` package until they are approved.
 
-Until then `apps/web` is a deliberately unstyled placeholder: one page that says the UI is pending design approval
-and calls the API health check. It exists so the workspace, the build and the end-to-end harness are in place. Do
-not add product screens, styling or a component library to it, and do not create a `packages/ui` package, before
-the design is approved.
+The app follows ADR-0031: Private only, with no Public mode, mode switch, MoorSwap or MoorLimit, and no Avalanche.
+On a chain without a deployed MOOR pool every screen stays visible, its primary button reads "Coming soon", and
+nothing on screen is simulated. The
+dev-only local test chain (`pnpm --filter @moor/web dev:chain`) is the one place its private balance works; it is
+compiled out of production builds.
 
 ## Modules
 
-| Module | Role | May depend on |
-|---|---|---|
-| `packages/config` | TypeScript and ESLint presets | nothing internal |
-| `packages/shared` | Domain types, zod schemas, fee schedule, mock policy | nothing internal |
-| `packages/crypto` | Cryptography interfaces, suite registry, `MOCK_NOT_PRIVATE` suite | `shared` |
-| `packages/circuits` | Circom circuits (Poseidon2, Merkle membership) and their TypeScript reference; keys are test-only | nothing internal |
-| `packages/shielded` | Shielded-pool client: keys from a wallet signature, MOOR addresses, note encryption, scanning, join-split transactions; UNSAFE test keys only | `circuits`, `contracts` |
-| `packages/wallet` | Wallet adapters (EIP-1193, mock) and client-only key management interfaces | `shared` |
-| `packages/sdk` | Typed, validated client for the API | `shared` |
-| `packages/contracts` | Foundry project: prototype contracts, tests, local-only deploy script | nothing internal |
-| `apps/api` | Fastify HTTP API: validation, request ids, structured errors, health and readiness | `shared` |
-| `apps/web` | Placeholder page; UI pending design approval | `sdk` |
+| Module               | Role                                                                                                                                          | May depend on                       |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `packages/config`    | TypeScript and ESLint presets                                                                                                                 | nothing internal                    |
+| `packages/shared`    | Domain types, zod schemas, fee schedule, mock policy                                                                                          | nothing internal                    |
+| `packages/crypto`    | Cryptography interfaces, suite registry, `MOCK_NOT_PRIVATE` suite                                                                             | `shared`                            |
+| `packages/circuits`  | Circom circuits (Poseidon2, Merkle membership) and their TypeScript reference; keys are test-only                                             | nothing internal                    |
+| `packages/shielded`  | Shielded-pool client: keys from a wallet signature, MOOR addresses, note encryption, scanning, join-split transactions; UNSAFE test keys only | `circuits`, `contracts`             |
+| `packages/wallet`    | Wallet adapters (EIP-1193, mock) and client-only key management interfaces                                                                    | `shared`                            |
+| `packages/sdk`       | Typed, validated client for the API                                                                                                           | `shared`                            |
+| `packages/contracts` | Foundry project: prototype contracts, tests, local-only deploy script                                                                         | nothing internal                    |
+| `apps/api`           | Fastify HTTP API: validation, request ids, structured errors, health and readiness                                                            | `shared`                            |
+| `apps/web`           | The MOOR app: private balance, Private Send, Private Swap, deposit and withdrawal (ADR-0031)                                                  | `shielded`, `circuits`, `contracts` |
 
 `config` is a development dependency of every TypeScript package and is not listed above. `apps/api` also has `sdk`
 as a development dependency: its integration tests run the app in-process and call it through the SDK, so the two
@@ -163,20 +165,20 @@ to the amount, or carries the wrong collection status or blocker for its kind.
 - Least privilege is not set up yet: locally (embedded, Docker) and in CI the API, the migrations and the seed all
   use the server's superuser. A deployment needs two roles: one that owns the schema and runs migrations
   (`MIGRATION_DATABASE_URL`), and one for the API (`DATABASE_URL`) with `USAGE` on the schema, `SELECT, INSERT,
-  UPDATE, DELETE` on the tables, `USAGE` on the sequences and `SELECT` on `kysely_migration` and
+UPDATE, DELETE` on the tables, `USAGE` on the sequences and `SELECT` on `kysely_migration` and
   `kysely_migration_lock` (the API checks for pending migrations at startup). It also needs a decided retention
   period for whatever the open question below allows the server to keep, and backups.
 
 ### What the API stores, and what it never stores
 
-| Table | Holds | Kept for |
-| --- | --- | --- |
-| `accounts` | the subject: `evm:<lowercase address>` for a wallet, `<name>` for a mock session, and when it was first seen | a wallet account is deleted by the cleanup job once it has no session and no transaction; mock accounts stay; deleting one removes its sessions and records |
-| `auth_challenges` | nonce, address, chain id, domain, URI, issue and expiry times, when it was used | deleted by the cleanup job once used or expired |
-| `sessions` | SHA-256 of the token, subject, chain id, created, last seen, expiry and revocation time | deleted by the cleanup job once revoked, expired or idle |
-| `quotes` | the fee quote shown to the user (no owner) | deleted by the next quote saved after it expires |
-| `transactions` | mock lifecycle record: kind, state, chain, asset, amount, swap target, quote id | not decided (preview builds only) |
-| `transaction_state_changes` | each state a transaction entered and when | with its transaction |
+| Table                       | Holds                                                                                                        | Kept for                                                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts`                  | the subject: `evm:<lowercase address>` for a wallet, `<name>` for a mock session, and when it was first seen | a wallet account is deleted by the cleanup job once it has no session and no transaction; mock accounts stay; deleting one removes its sessions and records |
+| `auth_challenges`           | nonce, address, chain id, domain, URI, issue and expiry times, when it was used                              | deleted by the cleanup job once used or expired                                                                                                             |
+| `sessions`                  | SHA-256 of the token, subject, chain id, created, last seen, expiry and revocation time                      | deleted by the cleanup job once revoked, expired or idle                                                                                                    |
+| `quotes`                    | the fee quote shown to the user (no owner)                                                                   | deleted by the next quote saved after it expires                                                                                                            |
+| `transactions`              | mock lifecycle record: kind, state, chain, asset, amount, swap target, quote id                              | not decided (preview builds only)                                                                                                                           |
+| `transaction_state_changes` | each state a transaction entered and when                                                                    | with its transaction                                                                                                                                        |
 
 Never stored: private keys, seed phrases, viewing keys, notes, nullifiers, proofs, recipients, wallet signatures,
 the SIWE message, the raw session token, IP addresses, user agents, ENS names or email addresses. Request logs keep

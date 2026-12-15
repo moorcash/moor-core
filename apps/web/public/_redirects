@@ -1,0 +1,4 @@
+# Netlify-style SPA fallback: every path that is not a built file serves the app, which routes it (/docs,
+# /privacy-policy, /terms-of-use) and shows its own 404. Cloudflare Pages already does this when there is no 404.html
+# and skips this rule as a loop, so it is harmless there.
+/*  /index.html  200

@@ -387,9 +387,7 @@ export class TransactionBuilder {
       this.selectFeeNote(params.relay.relayerFee, covering);
     }
     return {
-      notes: covering.length,
-      merges: Math.max(0, covering.length - MAX_MAIN_INPUTS),
-      mixesLabels: mixesLabels(covering),
+      ...planOf(covering),
       amountIn: terms.amountIn,
       swapFee: terms.swapFee,
       inProof: layout.inProof,
@@ -555,16 +553,26 @@ export class TransactionBuilder {
     });
   }
 
-  /** How a send of `amount` would spend this account's notes; throws InsufficientFundsError when they cannot cover it. */
-  planSend(params: { token: Address; amount: bigint }): SpendPlan {
+  /**
+   * How a send of `amount` would spend this account's notes. Throws InsufficientFundsError when they cannot cover it,
+   * and FeeNoteError when a relayed send has no separate native-coin note for its fee lane.
+   */
+  planSend(params: { token: Address; amount: bigint; relay?: FeeLaneTerms }): SpendPlan {
     assertAmount(params.amount);
-    return this.plan(this.assetOf(getAddress(params.token)), params.amount);
+    const covering = this.covering(this.assetOf(getAddress(params.token)), params.amount);
+    this.assertFeeNote(params.relay, covering);
+    return planOf(covering);
   }
 
-  /** As planSend, for a withdrawal of the amount entered (the relayer fee and refund come from the fee lane). */
-  planWithdraw(params: { token: Address; amount: bigint }): SpendPlan {
+  /**
+   * As planSend, for a withdrawal of the amount entered. The relayer fee and refund come from the fee lane, outside the
+   * amount (ADR-0033), so a relayed withdrawal also needs a native-coin note apart from the covering notes.
+   */
+  planWithdraw(params: { token: Address; amount: bigint; relay?: FeeLaneTerms }): SpendPlan {
     assertAmount(params.amount);
-    return this.plan(this.assetOf(getAddress(params.token)), params.amount);
+    const covering = this.covering(this.assetOf(getAddress(params.token)), params.amount);
+    this.assertFeeNote(params.relay, covering);
+    return planOf(covering);
   }
 
   /**
@@ -601,14 +609,13 @@ export class TransactionBuilder {
     });
   }
 
-  private plan(assetId: bigint, amount: bigint): SpendPlan {
-    const covering = this.covering(assetId, amount);
-    const notes = covering.length;
-    return {
-      notes,
-      merges: Math.max(0, notes - MAX_MAIN_INPUTS),
-      mixesLabels: mixesLabels(covering),
-    };
+  /**
+   * A relayed transaction pays its fee lane from one native-coin note outside the notes covering the payment, as
+   * build() does; every covering note is kept out, since merges may spend any of them first.
+   */
+  private assertFeeNote(relay: FeeLaneTerms | undefined, covering: readonly OwnedNote[]): void {
+    const feeLaneOut = (relay?.relayerFee ?? 0n) + (relay?.refund ?? 0n);
+    if (feeLaneOut > 0n) this.selectFeeNote(feeLaneOut, covering);
   }
 
   private assetOf(token: Address): bigint {
@@ -991,6 +998,14 @@ function largestFirst(notes: readonly OwnedNote[], amount: bigint): OwnedNote[] 
     chosen.push(note);
   }
   return sum(chosen) >= amount ? chosen : undefined;
+}
+
+function planOf(covering: readonly OwnedNote[]): SpendPlan {
+  return {
+    notes: covering.length,
+    merges: Math.max(0, covering.length - MAX_MAIN_INPUTS),
+    mixesLabels: mixesLabels(covering),
+  };
 }
 
 /** Whether spending these notes together merges more than one deposit label. */
