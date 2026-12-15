@@ -34,7 +34,7 @@ import {
   type Eip1193,
 } from './onchain';
 import { poolChain } from './poolChains';
-import { localRelayers, registryRelayers } from './registry';
+import { localRelayers, readRelayRouter, registryRelayers } from './registry';
 import type { LocalPool } from '../private/localPool';
 
 export type NewActivity = Omit<Activity, 'id' | 'when' | 'chain'>;
@@ -486,12 +486,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               const p = injected();
               const target = poolChain(chain);
               if (!target || !p || !account) throw new Error('Connect a wallet first.');
-              const [{ openLocalPool }, rpcUrl] = await Promise.all([
+              const [{ openLocalPool }, rpcUrl, relayRouter] = await Promise.all([
                 import('../private/localPool'),
                 rpcFor(chain, settings.rpc || undefined),
+                // Unreadable means no check this session, never a refused relayer.
+                readRelayRouter(chain).catch(() => null),
               ]);
               const relayers = chain === 'local' ? localRelayers : registryRelayers;
-              const pool = await openLocalPool(target, p, account, relayers, rpcUrl);
+              const pool = await openLocalPool(target, p, account, relayers, rpcUrl, relayRouter);
               setLocalPool(pool);
               setLocalAddress(pool.freshAddress());
               showLocal(pool);

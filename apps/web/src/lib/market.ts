@@ -1,4 +1,5 @@
 import { LOCAL_CHAIN } from './localChain';
+import { isBypassing } from './bypass';
 import { poolChain } from './poolChains';
 
 /** Chains, tokens, live prices and MOOR's fees. Every figure here is either fixed by MOOR or read live. */
@@ -196,6 +197,7 @@ export type RelayerChoice = {
 export function relayerChoices(chain: ChainId, s: Symbol): RelayerChoice[] {
   const list = chain === 'local' ? localStaked : staked;
   return list
+    .filter((r) => !isBypassing(r.address))
     .flatMap((r) => {
       const fee = r.fees[chain]?.[s];
       return fee === undefined

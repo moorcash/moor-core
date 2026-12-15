@@ -227,6 +227,20 @@ function feesBySymbol(doc: FeeDoc): StakedRelayer['fees'] {
 const call = (url: string, to: string, data: string) =>
   rpc(url, 'eth_call', [{ to, data }, 'latest']);
 
+/** `router()`, checked with `cast sig`. */
+const SEL_ROUTER = '0xf887ea40';
+
+/**
+ * The relay router the registry deployed (ADR-0043 F3), which serves Robinhood Chain's pools; null without a
+ * registry, without a router, or on any other chain.
+ */
+export async function readRelayRouter(chain: string): Promise<string | null> {
+  if (chain !== 'robinhood' || !MOOR_REGISTRY) return null;
+  const word = String(await call(NETWORKS.robinhood.rpc, MOOR_REGISTRY, SEL_ROUTER));
+  const address = `0x${word.slice(-40)}`;
+  return /^0x0{40}$/.test(address) ? null : address;
+}
+
 /**
  * Every active relayer with its URL and stake, read from the registry. Throws when the registry cannot be read.
  * `multicall` false reads each relayer with its own call, for a chain without Multicall3 (the local test chain).

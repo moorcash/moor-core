@@ -55,6 +55,7 @@ import {
   type Hex,
 } from 'viem';
 import type { PoolChain } from '../lib/poolChains';
+import { markBypassing, wentThroughRouter } from '../lib/bypass';
 import { fromUnits, toUnits } from '../lib/units';
 
 /**
@@ -280,6 +281,8 @@ export async function openLocalPool(
   owner: string,
   listRelayers: () => readonly RelayerListing[] = () => [],
   rpcUrl: string = chain.rpc,
+  /** The registry's relay router for this chain; a relayer that sends around it is not offered again. */
+  relayRouter: string | null = null,
 ) {
   const network = defineChain({
     id: chain.chainId,
@@ -492,6 +495,13 @@ export async function openLocalPool(
     return { proofSeconds, txHash, relayer: null, proofs: 1 };
   };
 
+  /** Notes a relayer that sent around the relay router, so its stake burn was skipped (ADR-0043 F3). */
+  const checkRoute = async (hash: Hex, relayer: string) => {
+    if (!relayRouter) return;
+    const sent = await client.getTransaction({ hash }).catch(() => null);
+    if (sent && !wentThroughRouter(sent.to, relayRouter)) markBypassing(relayer);
+  };
+
   /**
    * Through the relayers in the order the review drew: the proof binds each one's fee, a failed relayer hands over to
    * the next (asking first if it costs more), and success is read from the pool, not from the relayer.
@@ -543,6 +553,7 @@ export async function openLocalPool(
       );
       progress('Syncing your private balance…');
       await scanner.sync();
+      void checkRoute(result.txHash, result.relayer.address);
       return { proofSeconds, txHash: result.txHash, relayer: result.relayer.address, proofs: 1 };
     } catch (e) {
       if (e instanceof RelayError && e.reason) await scanner.sync().catch(() => undefined);
