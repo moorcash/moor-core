@@ -144,7 +144,9 @@ of which is built yet.
 
 ### Public inputs, in proof order
 
-The order is **provisional**: ADR-0030 leaves it to be recorded when the circuit is frozen.
+The order is **frozen** with the circuit by ADR-0038 (moor-core `621b3ae`); changing it means a new ADR and a new
+phase-2 ceremony. The `.circom` comment that still calls it provisional is left as it is, since the frozen source
+hashes include it.
 
 |   # | Signal            | Value                                                                            |
 | --: | ----------------- | -------------------------------------------------------------------------------- |

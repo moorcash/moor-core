@@ -26,7 +26,7 @@ const SURPLUS_RHO_INDEX = 5;
 
 /**
  * Names of the circuit's public inputs in their order in the proof, which is the order of the verifier's
- * public-signal array. Provisional: ADR-0030 leaves the order to be recorded when the circuit is frozen.
+ * public-signal array. Frozen by ADR-0038 with the circuit; changing it means a new ceremony.
  */
 export const PUBLIC_INPUTS = [
   'root',

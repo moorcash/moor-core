@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -164,7 +165,7 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
       const tx = build();
       const w = await witness(circuit, tx.input);
       expect(await satisfiesR1cs(circuit, w)).toBe(true);
-      // No outputs in main, so the public inputs are w[1..19] in declaration order.
+      // No outputs in main, so the public inputs are w[1..20] in declaration order.
       expect(w.slice(1, 1 + PUBLIC_INPUTS.length)).toEqual(tx.publicSignals);
     });
   });
@@ -178,6 +179,51 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
     expect(await constraintCount(circuit)).toBe(52_074);
     // The UNSAFE test keys and the ceremony are sized at 2^16 (ADR-0024 C3, ADR-0030 P3).
     expect(52_074 + PUBLIC_INPUTS.length + 1).toBeLessThanOrEqual(2 ** 16);
+  });
+
+  it('is the circuit ADR-0038 froze: its sources, its r1cs and its public-input order', () => {
+    const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+    const frozen: Record<string, string> = {
+      'main/joinsplit_32.circom':
+        '94f9f1db37c23247f3fb3b7bb22c71463f7307e53f875d880474de146c550899',
+      'joinsplit.circom': '180b6bb559b30de33fcd9e5d3cdba21d47256ce5a56b423ffe5ffef1a796e417',
+      'merkle.circom': '6a81c8e0c2817a1ecf577d7276690202cbf8bdff6347ad6a6995b198eb212651',
+      'poseidon2.circom': 'acd0166537f52854d7b82d6d01e9572a7391df9e0a6be3ff981702df7c1bf764',
+      'poseidon2_constants.circom':
+        '67021bbd3d6a967481ea7d9e103e68fa11255e976d3679bc91bb25f07a459be9',
+      'jubjub.circom': 'ebb1afa22b03dd2c3a4b0cfe3706542f9aa7dcfeebe5f1bbf3ad0a20b628d067',
+      'bits.circom': 'ae999203c1221bb61797a4b16e172c1dc30f643468bebe2237e3d017c3ca418f',
+    };
+    for (const [file, hash] of Object.entries(frozen)) {
+      // Line endings as committed: a checkout that turned LF into CRLF would hash differently.
+      const text = readFileSync(join(CIRCUITS_DIR, file), 'utf8').replace(/\r\n/g, '\n');
+      expect(createHash('sha256').update(text).digest('hex'), file).toBe(hash);
+    }
+    expect(sha256(circuit.r1cs)).toBe(
+      '0af6ab281133c2fddf9bf247209dd8ebf4d520c4e31ae7f275d15bf7085a8795',
+    );
+    expect(PUBLIC_INPUTS).toEqual([
+      'root',
+      'nullifier[0]',
+      'nullifier[1]',
+      'nullifier[2]',
+      'commitment[0]',
+      'commitment[1]',
+      'commitment[2]',
+      'commitment[3]',
+      'commitment[4]',
+      'publicAmount',
+      'publicAsset',
+      'publicAmountOut',
+      'publicAssetOut',
+      'relayerFee',
+      'refund',
+      'feeAsset',
+      'extDataHash',
+      'domain',
+      'assocRoot',
+      'surplusP',
+    ]);
   });
 
   it('puts every public input in at least one constraint', async () => {

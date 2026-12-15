@@ -540,7 +540,7 @@ contract Pool {
         publicAmount = FIELD_SIZE - magnitude;
     }
 
-    /// @dev Builds the 20 public inputs in circuit order (`IJoinSplitVerifier`; order provisional, ADR-0030) and
+    /// @dev Builds the 20 public inputs in circuit order (`IJoinSplitVerifier`; order frozen by ADR-0038) and
     ///      verifies the proof. `amounts` is publicAmount, publicAsset, publicAmountOut, publicAssetOut; the last two
     ///      are zero outside a swap, and so is `surplusP`, which the circuit binds only when publicAmountOut is not
     ///      zero.
