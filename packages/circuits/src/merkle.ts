@@ -97,6 +97,11 @@ export class IncrementalMerkleTree {
     return index;
   }
 
+  /** Index of the first leaf equal to `leaf`, or -1 when the tree does not hold it. */
+  indexOf(leaf: bigint): number {
+    return this.levels[0]!.indexOf(leaf);
+  }
+
   path(index: number): MerklePath {
     if (!Number.isInteger(index) || index < 0 || index >= this.size) {
       throw new RangeError(`no leaf at index ${index}`);

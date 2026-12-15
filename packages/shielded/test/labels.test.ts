@@ -2,6 +2,8 @@ import { ASSOC_TREE_DEPTH, IncrementalMerkleTree, mixLabel } from '@moor/circuit
 import { describe, expect, it } from 'vitest';
 
 import {
+  FeeNoteError,
+  InsufficientFundsError,
   MemoryStore,
   Scanner,
   TransactionBuilder,
@@ -110,11 +112,59 @@ describe('deposit labels (ADR-0034)', () => {
       recipient,
       token: USDC,
       amount: 200n,
-      association: { tree: set, mainPosition: 1, feePosition: 1 },
+      associationSet: set,
     });
     expect(proven.assocRoot).toBe(set.root);
     builder.release(proven);
     const plain = await builder.withdraw({ recipient, token: USDC, amount: 200n });
     expect(plain.assocRoot).toBe(0n);
+  });
+
+  it('spends only notes the set holds, the fee note included, when withdrawing against a set', async () => {
+    const { builder } = await setup([
+      [400n, usdcAsset, OTHER_LABEL],
+      [300n, usdcAsset, FUND_LABEL],
+      // A larger native note from a deposit outside the set: the fee lane must not take it.
+      [5n * ETH, feeAsset, OTHER_LABEL],
+    ]);
+    const set = new IncrementalMerkleTree(ASSOC_TREE_DEPTH);
+    set.insert(FUND_LABEL);
+    const recipient = '0x00000000000000000000000000000000000000a1';
+    const relay = { relayerFee: 10n ** 15n };
+    const tx = await builder.withdraw({
+      recipient,
+      token: USDC,
+      amount: 250n,
+      relay,
+      associationSet: set,
+    });
+    expect(tx.spends.map((n) => n.note.label)).toEqual([FUND_LABEL, FUND_LABEL]);
+    expect(tx.spends.map((n) => n.note.assetId)).toEqual([usdcAsset, feeAsset]);
+    expect(tx.assocRoot).toBe(set.root);
+  });
+
+  it('refuses a withdrawal against a set when the notes it holds cannot cover the amount or the fee', async () => {
+    const { builder } = await setup([
+      [400n, usdcAsset, OTHER_LABEL],
+      [300n, usdcAsset, FUND_LABEL],
+    ]);
+    const set = new IncrementalMerkleTree(ASSOC_TREE_DEPTH);
+    set.insert(FUND_LABEL);
+    const recipient = '0x00000000000000000000000000000000000000a1';
+    expect(() => builder.planWithdraw({ token: USDC, amount: 350n, associationSet: set })).toThrow(
+      InsufficientFundsError,
+    );
+    const other = new IncrementalMerkleTree(ASSOC_TREE_DEPTH);
+    other.insert(OTHER_LABEL);
+    // The USDC notes of OTHER_LABEL cover it, but the only native note is FUND_LABEL's.
+    await expect(
+      builder.withdraw({
+        recipient,
+        token: USDC,
+        amount: 350n,
+        relay: { relayerFee: 10n ** 15n },
+        associationSet: other,
+      }),
+    ).rejects.toThrow(FeeNoteError);
   });
 });

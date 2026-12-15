@@ -1,4 +1,5 @@
 import {
+  ASSOC_TREE_DEPTH,
   BLS12_381_R,
   DIVERSIFIER_BYTES,
   FEE_OUTPUT_SLOT,
@@ -26,8 +27,8 @@ import {
   bytesToBigIntLE,
 } from '@moor/circuits';
 import type {
-  AssociationProof,
   ExtData,
+  IncrementalMerkleTree,
   JoinSplitRequest,
   Note,
   SpendInput,
@@ -242,8 +243,11 @@ interface Plan {
   mainOutputs: OutputPlan[];
   ext: Omit<ExtData, 'relayer' | 'deadline' | 'ciphertextHashes' | 'swapDataHash'>;
   swap?: SwapTerms;
-  /** Proves the labels against this association set; root 0 (no proof) when omitted. */
-  association?: AssociationProof;
+  /**
+   * Proves the labels against this association set (ADR-0034); root 0 (no proof) when omitted. Every input, the fee
+   * note included, was chosen with a label the set holds.
+   */
+  associationSet?: IncrementalMerkleTree;
 }
 
 export interface TransactionBuilderOptions {
@@ -515,14 +519,15 @@ export class TransactionBuilder {
    * Withdraws to a 0x address. `amount` is the amount entered E: it leaves the notes, the MOOR fee is 0.10% of it
    * (ADR-0019 R1, rounded as ADR-0025) and the recipient receives the rest. Through a relayer, the fee lane pays the
    * relayer fee and refund from a separate native-coin note, outside E and with no MOOR fee (ADR-0033). With
-   * `association`, the proof shows the notes' label is in that set (ADR-0034 C8).
+   * `associationSet`, it spends only notes, the fee note included, whose label the set holds, and the proof shows it
+   * (ADR-0034 C8); InsufficientFundsError or FeeNoteError when such notes do not cover the amount or the fee.
    */
   async withdraw(params: {
     recipient: Address;
     token: Address;
     amount: bigint;
     relay?: FeeLaneTerms;
-    association?: AssociationProof;
+    associationSet?: IncrementalMerkleTree;
   }): Promise<PreparedTransaction> {
     assertAmount(params.amount);
     if (!isAddress(params.recipient) || getAddress(params.recipient) === zeroAddress) {
@@ -535,7 +540,11 @@ export class TransactionBuilder {
     const moorFee = moorFeeOf(params.amount);
     const paidOut = params.amount - moorFee;
     if (paidOut <= 0n) throw new RangeError('the amount does not cover the fees');
-    const inputs = this.selectNotes(assetId, params.amount);
+    const set = params.associationSet;
+    if (set && set.depth !== ASSOC_TREE_DEPTH) {
+      throw new RangeError(`an association set has depth ${ASSOC_TREE_DEPTH}`);
+    }
+    const inputs = this.selectNotes(assetId, params.amount, set);
     return this.build({
       kind: 'withdraw',
       assetId,
@@ -549,7 +558,7 @@ export class TransactionBuilder {
         moorFee,
         token: addressInt(token),
       },
-      ...(params.association ? { association: params.association } : {}),
+      ...(set ? { associationSet: set } : {}),
     });
   }
 
@@ -568,10 +577,16 @@ export class TransactionBuilder {
    * As planSend, for a withdrawal of the amount entered. The relayer fee and refund come from the fee lane, outside the
    * amount (ADR-0033), so a relayed withdrawal also needs a native-coin note apart from the covering notes.
    */
-  planWithdraw(params: { token: Address; amount: bigint; relay?: FeeLaneTerms }): SpendPlan {
+  planWithdraw(params: {
+    token: Address;
+    amount: bigint;
+    relay?: FeeLaneTerms;
+    associationSet?: IncrementalMerkleTree;
+  }): SpendPlan {
     assertAmount(params.amount);
-    const covering = this.covering(this.assetOf(getAddress(params.token)), params.amount);
-    this.assertFeeNote(params.relay, covering);
+    const set = params.associationSet;
+    const covering = this.covering(this.assetOf(getAddress(params.token)), params.amount, set);
+    this.assertFeeNote(params.relay, covering, set);
     return planOf(covering);
   }
 
@@ -613,9 +628,13 @@ export class TransactionBuilder {
    * A relayed transaction pays its fee lane from one native-coin note outside the notes covering the payment, as
    * build() does; every covering note is kept out, since merges may spend any of them first.
    */
-  private assertFeeNote(relay: FeeLaneTerms | undefined, covering: readonly OwnedNote[]): void {
+  private assertFeeNote(
+    relay: FeeLaneTerms | undefined,
+    covering: readonly OwnedNote[],
+    set?: IncrementalMerkleTree,
+  ): void {
     const feeLaneOut = (relay?.relayerFee ?? 0n) + (relay?.refund ?? 0n);
-    if (feeLaneOut > 0n) this.selectFeeNote(feeLaneOut, covering);
+    if (feeLaneOut > 0n) this.selectFeeNote(feeLaneOut, covering, set);
   }
 
   private assetOf(token: Address): bigint {
@@ -633,8 +652,8 @@ export class TransactionBuilder {
    * which is the one-key rule (ADR-0024 C1: one ask and one nk per proof); a balance spread over more notes needs
    * merges first (planSend, merge).
    */
-  private selectNotes(assetId: bigint, amount: bigint): OwnedNote[] {
-    const chosen = this.covering(assetId, amount);
+  private selectNotes(assetId: bigint, amount: bigint, set?: IncrementalMerkleTree): OwnedNote[] {
+    const chosen = this.covering(assetId, amount, set);
     if (chosen.length > MAX_MAIN_INPUTS) {
       throw new InsufficientFundsError(
         `the balance covers ${amount} only across ${chosen.length} notes; merge them first`,
@@ -645,13 +664,15 @@ export class TransactionBuilder {
 
   /**
    * The fewest notes, largest first, whose sum covers `amount`, taken from one deposit label when any label alone
-   * covers it, so the new notes keep that label (ADR-0034 C3); otherwise from every label, which mixes them.
-   * InsufficientFundsError when all the notes together do not cover it.
+   * covers it, so the new notes keep that label (ADR-0034 C3); otherwise from every label, which mixes them. With an
+   * association set, only notes whose label the set holds count, and they must share one label, since a mixed label
+   * is in no set. InsufficientFundsError when the notes that count do not cover it.
    */
-  private covering(assetId: bigint, amount: bigint): OwnedNote[] {
+  private covering(assetId: bigint, amount: bigint, set?: IncrementalMerkleTree): OwnedNote[] {
     const { keys } = this.options;
     const candidates = this.spendable()
       .filter((n) => n.note.assetId === assetId)
+      .filter((n) => !set || set.indexOf(n.note.label) >= 0)
       .filter(
         (n) => n.note.owner === diversifiedOwner(keys.ownerKey, diversifierToField(n.diversifier)),
       )
@@ -665,10 +686,12 @@ export class TransactionBuilder {
       const chosen = largestFirst(group, amount);
       if (chosen && (!best || chosen.length < best.length)) best = chosen;
     }
-    const chosen = best ?? largestFirst(candidates, amount);
+    const chosen = best ?? (set ? undefined : largestFirst(candidates, amount));
     if (!chosen) {
       throw new InsufficientFundsError(
-        `insufficient shielded balance: ${sum(candidates)} available, ${amount} needed`,
+        set
+          ? `notes from one deposit in this set do not cover ${amount}`
+          : `insufficient shielded balance: ${sum(candidates)} available, ${amount} needed`,
       );
     }
     return chosen;
@@ -711,7 +734,7 @@ export class TransactionBuilder {
       feeInput = this.dummySpend(pool.feeAsset);
       feeOutput = this.toSelf(0n);
     } else {
-      const note = this.selectFeeNote(feeLaneOut, plan.mainInputs);
+      const note = this.selectFeeNote(feeLaneOut, plan.mainInputs, plan.associationSet);
       feeSpend = [note];
       feeInput = this.spendOf(note);
       feeOutput = this.toSelf(note.note.value - feeLaneOut);
@@ -816,7 +839,11 @@ export class TransactionBuilder {
       refund,
       extDataHash: extDataHash(ext),
       depositSecret,
-      association: plan.association,
+      association: plan.associationSet && {
+        tree: plan.associationSet,
+        mainPosition: Math.max(plan.associationSet.indexOf(mainLabel), 0),
+        feePosition: Math.max(plan.associationSet.indexOf(feeInput.note.label), 0),
+      },
       surplus: swap?.owner,
     });
     witness.nullifiers.forEach((nf, i) => {
@@ -973,18 +1000,30 @@ export class TransactionBuilder {
     return this.options.now?.() ?? BigInt(Math.floor(Date.now() / 1000));
   }
 
-  /** One native note for the fee lane, not already a main-lane input; the smallest that covers it. */
-  private selectFeeNote(amount: bigint, used: readonly OwnedNote[]): OwnedNote {
+  /**
+   * One native note for the fee lane, not already a main-lane input; the smallest that covers it. With an association
+   * set, only a note whose label the set holds, since the proof checks the fee lane's label too.
+   */
+  private selectFeeNote(
+    amount: bigint,
+    used: readonly OwnedNote[],
+    set?: IncrementalMerkleTree,
+  ): OwnedNote {
     const fit = this.spendable()
       .filter(
         (n) =>
           n.note.assetId === this.options.pool.feeAsset &&
           !used.includes(n) &&
-          n.note.value >= amount,
+          n.note.value >= amount &&
+          (!set || set.indexOf(n.note.label) >= 0),
       )
       .sort((a, b) => (a.note.value === b.note.value ? 0 : a.note.value < b.note.value ? -1 : 1));
     if (fit[0] === undefined) {
-      throw new FeeNoteError(`no single native-coin note covers the fee lane's ${amount} wei`);
+      throw new FeeNoteError(
+        set
+          ? `no single native-coin note from a deposit in this set covers the fee lane's ${amount} wei`
+          : `no single native-coin note covers the fee lane's ${amount} wei`,
+      );
     }
     return fit[0];
   }
