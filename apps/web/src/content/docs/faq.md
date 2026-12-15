@@ -11,7 +11,7 @@ updated: 2026-12-15
 
 ## Is MOOR live?
 
-Not yet. Nothing is deployed on a main network. MOOR opens first on Robinhood Chain, for ETH and USDG, once the [trusted setup ceremony](/ceremony) is done. It opens before an independent cryptographic review, so read [Security](/docs/security) first.
+Not yet. Nothing is deployed on a main network. MOOR opens first on Robinhood Chain, for ETH and USDG, once its setup is done. It opens before an independent cryptographic review, so read [Security](/docs/security) first.
 
 ## Which chains will MOOR support?
 
@@ -19,7 +19,7 @@ Robinhood Chain first, then Base, Ethereum, Arbitrum, Optimism and BNB Chain. No
 
 ## Does MOOR hold my money?
 
-No. Your funds sit in contracts that have no owner or admin. Nobody, MOOR included, can move or recover them through the contracts. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions. See [Security](/docs/security).
+No. Your funds sit in contracts that have no owner or admin. Nobody, MOOR included, can move or recover them through the contracts. The launch setup keys are made by MOOR's team alone, so you also trust the team destroyed their secret. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions. See [Security](/docs/security).
 
 ## Does MOOR make me anonymous?
 

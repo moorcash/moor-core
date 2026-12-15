@@ -1,6 +1,6 @@
 ---
 title: Setup ceremony
-description: What the trusted setup ceremony is, why it matters, and how to take part from your browser.
+description: How MOOR's launch setup is made, by whom, and what you have to trust.
 slug: ceremony
 group:
 order: 9
@@ -9,38 +9,24 @@ updated: 2026-12-15
 
 # Setup ceremony
 
-MOOR's proofs need a one-time setup for its circuit. Whoever makes that setup handles a secret that could forge
-proofs, so it is split across many people: each one adds their own randomness and throws it away. The keys are safe
-as long as at least one person in the chain was honest and destroyed what they added.
+MOOR's proofs need a one-time setup for its circuit. Whoever makes the setup handles a secret that could forge
+proofs. With several contributors, the keys are safe as long as one of them destroyed their part.
 
-The circuit is final, and the ceremony is public. Anyone can join, under a name or anonymously.
+## Who makes the launch setup
 
-## Taking part
+MOOR's team makes the launch setup alone, on a machine the team controls. Nobody else contributes. If the
+team kept the secret, they could make false proofs and take funds from the pool, and nobody could tell from the
+chain. Using MOOR means trusting the team destroyed it.
 
-You need a computer with a current browser and about 100 MB to download. It takes a few minutes.
-
-1. Open [/ceremony](/ceremony) and join the queue. You can name yourself or stay anonymous.
-2. When your turn comes, the page downloads the latest key, adds randomness generated in your browser, and uploads
-   the new key. The randomness never leaves the page.
-3. The page shows your contribution hash. Post it somewhere you control, such as a social account or a signed
-   message, so you can check later that your contribution is in the final keys.
-4. Close the tab. The randomness is gone with it.
-
-A turn lasts 15 minutes. If your upload does not arrive in time, the next person goes and you can join again.
-
-The first phase of the setup runs from the command line rather than the browser. The steps are in the public
-[ceremony repository](https://github.com/moorcash/moor-ceremony).
+The contracts still have no owner, admin, pause or upgrade. This trust is about the setup keys only.
 
 ## What is published
 
-Every accepted contribution, in order, with its hash, the contributor's name or "anonymous", and the file's hash.
-The coordinator checks each upload against the circuit before accepting it, and the checking code is public. It
-cannot learn anyone's randomness; at most it could refuse or reorder contributions, which the published list shows.
+The setup has two phases: a general one sized for circuits up to 2^18 constraints, then one for MOOR's frozen
+circuit. Each phase ends with a public random value from a drand round named before it is drawn.
 
-The ceremony ends with a public random value from a future drand round, named before it is drawn, so nobody could
-know it while contributing.
+The files, their hashes and the beacons go to the public
+[ceremony repository](https://github.com/moorcash/moor-ceremony). Anyone can check with snarkjs that the final keys
+belong to the frozen circuit and include the announced beacons. No check can show that the secret was destroyed.
 
-## Checking the result
-
-Anyone can check the final keys with snarkjs, using the commands in the ceremony repository. Your own contribution
-hash should appear in the transcript, in the place it was given.
+Whether a public ceremony follows later, with a new pool on its keys, is not decided.

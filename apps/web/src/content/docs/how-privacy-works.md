@@ -62,4 +62,4 @@ MOOR does not measure your privacy for you and does not promise anonymity. Treat
 
 ## Before real funds
 
-These privacy properties rely on a circuit that has not been through its trusted setup ceremony or an independent cryptographic review yet. Until both are done, treat them as design goals. The note encryption is not quantum-safe. See [Cryptography](/docs/technical/cryptography).
+These privacy properties rely on a circuit that has not been through its setup or an independent cryptographic review yet. Until both are done, treat them as design goals. The note encryption is not quantum-safe. See [Cryptography](/docs/technical/cryptography).
