@@ -24,11 +24,11 @@ One circuit covers every action and every chain, with one verifying key. That ke
 
 ## The trusted setup ceremony
 
-Groth16 needs a one-time setup for each circuit. MOOR's has not happened yet.
+Groth16 needs a one-time setup for each circuit. The setup has two phases, and it is safe if each phase had at least one participant who was honest and destroyed their secret. MOOR's ceremony has not happened yet. It runs once, after the circuit is final.
 
 ## Before real funds
 
-Neither the setup nor the independent cryptographic review has happened. Until both are done, treat every privacy and safety property on these pages as a design goal.
+Neither the ceremony nor the independent cryptographic review has happened. Until both are done, treat every privacy and safety property on these pages as a design goal.
 
 ## Limits
 

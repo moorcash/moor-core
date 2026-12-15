@@ -346,47 +346,36 @@ pnpm --filter @moor/circuits ceremony check-verifier --dir $D --circuit $C --inp
 pnpm --filter @moor/circuits ceremony verify-all --dir $D --recompile
 ```
 
-### Solo setup by the team (ADR-0044)
+### Launch setup (ADR-0045)
 
-The launch keys are made by the team alone, on a machine the team controls, in one sitting of a few hours
-(each beacon waits at least an hour for its drand round). Run from the repository root, offline if possible except
-for the two drand reads:
+Both phases take the team plus at least two contributors who are not MOOR: Groth16 needs an honest contributor in
+each phase. Independents have no access to this repository, so they contribute with plain snarkjs as the public
+moor-ceremony README shows, and the team records each returned file here.
 
 ```sh
 D=build/ceremony/v1
 C=joinsplit_32
 
-# Phase 1, power 18
+# Phase 1, power 2^18, from the command line
 pnpm --filter @moor/circuits ceremony p1-new --dir $D --label "MOOR v1" --power 18
 pnpm --filter @moor/circuits ceremony contribute --in $D/phase1/pot_0000.ptau --out mine.ptau --name "MOOR team"
 pnpm --filter @moor/circuits ceremony p1-accept --dir $D --file mine.ptau --receipt mine.ptau.receipt.json \
   --contributor-id team
-#   pick a drand quicknet round at least an hour ahead (rounds are every 3 s; the current one is at
-#   https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/latest),
-#   post its number publicly, then:
+#   send the newest $D/phase1/pot_NNNN.ptau to each independent in turn; they run
+#   npx snarkjs@0.7.6 powersoftau contribute pot_NNNN.ptau theirs.ptau --name="<name>"
+#   publish their hash, and send theirs.ptau back:
+pnpm --filter @moor/circuits ceremony p1-accept --dir $D --file theirs.ptau --contributor-id <name>
+#   announce a drand quicknet round at least an hour ahead (current round:
+#   https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/latest), then:
 pnpm --filter @moor/circuits ceremony beacon-announce --dir $D --source drand-quicknet --round <R> --iterations-exp 30
-#   once round R is out, read its randomness and signature from .../public/<R>:
 pnpm --filter @moor/circuits ceremony p1-beacon --dir $D --randomness <hex> --signature <hex>
 pnpm --filter @moor/circuits ceremony p1-prepare --dir $D
-
-# Phase 2
 pnpm --filter @moor/circuits ceremony p2-new --dir $D --circuit circuits/main/$C.circom
-pnpm --filter @moor/circuits ceremony contribute --in $D/phase2/$C/${C}_0000.zkey --out mine.zkey --name "MOOR team"
-pnpm --filter @moor/circuits ceremony p2-accept --dir $D --circuit $C --file mine.zkey --receipt mine.zkey.receipt.json \
-  --contributor-id team
-pnpm --filter @moor/circuits ceremony beacon-announce --dir $D --circuit $C --source drand-quicknet --round <R2> --iterations-exp 30
-pnpm --filter @moor/circuits ceremony p2-beacon --dir $D --circuit $C --randomness <hex> --signature <hex>
-pnpm --filter @moor/circuits ceremony p2-finalize --dir $D --circuit $C
-
-# Verifier into packages/contracts, checked with a real proof
-pnpm --filter @moor/circuits ceremony verifier --dir $D --circuit $C --name JoinSplitVerifierV1
-pnpm --filter @moor/circuits ceremony check-verifier --dir $D --circuit $C --input <witness input.json>
 ```
 
-`contribute` draws its entropy from the operating system and never prints or stores it. Delete `mine.ptau` and
-`mine.zkey` once accepted, and restart the machine. Publish `$D` (transcript, files, receipts) to moor-ceremony;
-`verify-all --dir $D --recompile` lets anyone re-check it. The final key served to the app is
-`$D/phase2/$C/${C}_final.zkey`, renamed `joinsplit.zkey`, next to the circuit's `joinsplit.wasm`.
+Phase 2 then runs in the browser through the coordinator, as below, with the team and the independents taking
+turns at /ceremony. `contribute` draws its entropy from the operating system and never prints or stores it; delete
+your own files once accepted and restart the machine.
 
 ### Phase 2 through the coordinator (ADR-0040, ADR-0041)
 

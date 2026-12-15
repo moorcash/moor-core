@@ -56,7 +56,7 @@ The Interface offers private features only. Private Swap comes after Deposit, Pr
 
 ### 2.3 Non-Custodial Nature
 
-We never hold your funds or your keys. Your funds sit in contracts that have no owner and no admin. We cannot freeze or recover them. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions (see section 3.1).
+We never hold your funds or your keys. Your funds sit in contracts that have no owner and no admin. Nobody, MOOR included, can move, freeze or recover them through the contracts. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions (see section 3.1).
 
 We are not a bank, exchange, broker or money transmitter. We do not take deposits, match orders, set prices or move money for anyone.
 
@@ -90,8 +90,8 @@ If a relayer sends your transaction, you also pay that relayer's own fee. The re
 
 Using MOOR carries real risk. By using the Services you accept these risks:
 
-- **Experimental software.** MOOR is new. The circuit, contracts and Interface may contain bugs that lose funds. The setup and the independent cryptographic review have not happened yet.
-- **Circuit and proof risk.** MOOR relies on one zero-knowledge circuit and its proofs (Groth16 on BLS12-381). A bug in the circuit, or a flaw in the setup, could let someone make false proofs and take funds. A bug in the shared circuit or pool could be used against every token on every chain where MOOR is deployed.
+- **Experimental software.** MOOR is new. The circuit, contracts and Interface may contain bugs that lose funds. The trusted setup ceremony and the independent cryptographic review have not happened yet.
+- **Circuit and proof risk.** MOOR relies on one zero-knowledge circuit and its proofs (Groth16 on BLS12-381). A bug in the circuit, or a flaw in the setup ceremony, could let someone make false proofs and take funds. A bug in the shared circuit or pool could be used against every token on every chain where MOOR is deployed.
 - **Contract risk.** The contracts have no admin, no pause and no upgrade. A bug cannot be fixed in place. A fix means a new deployment, and you move your funds to it yourself. If someone exploits a bug, nobody can stop it. Each token's losses are limited to what that token's vault holds.
 - **Cryptographic risk.** MOOR relies on Groth16, the Poseidon2 hash and standard encryption. A break in any of them, including one by a future quantum computer, could expose or endanger funds and history. The note encryption is not quantum-safe.
 - **Chain risk.** Each blockchain has operators with their own powers. On Robinhood Chain, the first chain, the operator screens transactions, can block or delay them, and can upgrade the chain itself. The same kind of risk applies to every later chain. MOOR works only as well as the chain under it.
