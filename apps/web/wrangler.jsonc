@@ -1,0 +1,7 @@
+// Cloudflare Pages project for the MOOR app. Build with `pnpm --filter @moor/web build`, then deploy the static
+// output with `npx wrangler pages deploy` from apps/web. public/_headers sets the CSP and security headers there.
+{
+  "name": "moor-app",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-01",
+}

@@ -232,3 +232,36 @@ MOOR_POOL_CHAIN_ID=31337 MOOR_POOL_NATIVE_CAP=10000000000000000000 \
 
 Network notes, including the Robinhood Chain
 placeholders, are in [docs/networks.md](docs/networks.md).
+
+## Deploying on Robinhood Chain
+
+MOOR launches on Robinhood Chain mainnet (4663) with ETH and USDG and no per-deposit cap (ADR-0042). The Pool's
+constructor arguments, checked on chain, are in [`deploy/robinhood.env`](deploy/robinhood.env). Deploy only after
+the ceremony is closed, and use your own signer (`--account`, `--ledger` or `--interactive`); no key belongs in this
+repository or in a command line someone else can read.
+
+1. Write the ceremony's verifier into `src/verifiers/` and check it accepts a real proof (packages/circuits README,
+   "Trusted setup ceremony"):
+
+   ```sh
+   pnpm --filter @moor/circuits ceremony verifier --dir <ceremony dir> --circuit joinsplit_32 --name JoinSplitVerifierV1
+   pnpm --filter @moor/circuits ceremony check-verifier --dir <ceremony dir> --circuit joinsplit_32 --input <input.json>
+   ```
+
+2. Deploy the verifier, then the Pool with it. `DeployPool` stops on any chain but 4663 and refuses the UNSAFE test
+   verifier there:
+
+   ```sh
+   forge create src/verifiers/JoinSplitVerifierV1.sol:JoinSplitVerifierV1 \
+     --rpc-url https://rpc.mainnet.chain.robinhood.com --account <your keystore> --broadcast
+   set -a; . deploy/robinhood.env; set +a
+   MOOR_POOL_VERIFIER=<verifier address> forge script script/DeployPool.s.sol \
+     --rpc-url https://rpc.mainnet.chain.robinhood.com --account <your keystore> --broadcast
+   ```
+
+   Without `--broadcast` the script runs against live chain state and changes nothing; on 2026-12-15 that run
+   passed with about 9.5 million gas (under 0.0004 ETH at 0.04 gwei).
+
+3. Note the Pool's address and the block it was deployed in. The app takes them as `VITE_MOOR_POOL_ROBINHOOD` and
+   `VITE_MOOR_POOL_ROBINHOOD_BLOCK`, with `VITE_MOOR_PROVING_URL` pointing at where `joinsplit.wasm` and the
+   ceremony's final `joinsplit.zkey` are served (apps/web `.env.example`).
