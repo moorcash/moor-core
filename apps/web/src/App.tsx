@@ -14,6 +14,7 @@ import { PriceProtection } from './components/PriceProtection';
 import { Intro } from './components/Intro';
 import { Toaster } from './components/Toaster';
 import { NetworkBanner } from './components/NetworkBanner';
+import { CeremonyBanner } from './components/CeremonyBanner';
 import { EmptyBalance } from './components/EmptyBalance';
 import { Portfolio } from './swap/Portfolio';
 import { ConnectWallet } from './components/ConnectWallet';
@@ -255,6 +256,7 @@ function Shell() {
             <h1 className="sr-only">Private {TABS.find((t) => t.id === tab)?.label ?? 'Swap'}</h1>
             <Intro />
             <NetworkBanner />
+            <CeremonyBanner />
             {connectError && !walletOpen && (
               <p className="connect-err" role="alert">
                 {connectError}

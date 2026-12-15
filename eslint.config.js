@@ -19,6 +19,11 @@ export default [
       },
     },
   },
+  // Shipped code never logs: a stray log could print keys, notes or addresses to the browser console.
+  {
+    files: ['apps/web/src/**/*.{ts,tsx}', 'packages/shielded/src/**/*.ts'],
+    rules: { 'no-console': ['error', {}], 'no-debugger': 'error' },
+  },
   // Dependency rules from docs/architecture.md.
   restrict(
     ['packages/**/*.{ts,tsx}'],

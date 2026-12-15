@@ -2598,6 +2598,21 @@ p {
 .netbar p {
   flex: 1;
 }
+.netbar--info {
+  flex-wrap: wrap;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.netbar--info .chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  text-decoration: none;
+}
+@media (max-width: 520px) {
+  .netbar--info p {
+    flex-basis: 100%;
+  }
+}
 
 /* Portfolio */
 .pf {

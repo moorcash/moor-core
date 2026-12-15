@@ -3,7 +3,7 @@ title: FAQ
 description: Short answers to the questions people ask most.
 slug: faq
 group:
-order: 9
+order: 10
 updated: 2026-12-15
 ---
 
