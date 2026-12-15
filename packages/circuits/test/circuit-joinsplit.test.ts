@@ -8,6 +8,12 @@ import { invert, mod } from '../src/field';
 import {
   BLS12_381_R,
   FEE_OUTPUT_SLOT,
+  depositLabel,
+  mixLabel,
+  noteCommitment,
+  noteOwnerCommitment,
+  noteRcm,
+  outputRho,
   NOTE_COMMITMENT_TAG,
   PUBLIC_INPUTS,
   buildJoinSplit,
@@ -15,7 +21,7 @@ import {
   hash,
   nullifier,
 } from '../src/index';
-import type { CircuitInput, JoinSplitWitness } from '../src/index';
+import type { CircuitInput, JoinSplitRequest, JoinSplitWitness } from '../src/index';
 import { BUILD_DIR, CIRCUITS_DIR, compileCircuit } from '../scripts/circom';
 import type { CompiledCircuit } from '../scripts/circom';
 import {
@@ -28,9 +34,12 @@ import {
   witnessIndex,
 } from './circom-harness';
 import {
+  ALICE_LABEL,
   DOMAIN,
   ETHER,
-  FEE_LANE_MOOR_FEE,
+  OTHER_LABEL,
+  SURPLUS,
+  associationTree,
   NATIVE,
   SWAP_MIN_OUT,
   TOKEN,
@@ -53,6 +62,8 @@ import {
   zeroOutput,
 } from './joinsplit-fixtures';
 
+const noFeeLane = { feeInput: dummyInput('fee', NATIVE), feeOutput: zeroOutput('fee') };
+
 afterAll(releaseCurve);
 
 const R = BLS12_381_R;
@@ -67,7 +78,7 @@ const CHECKS: Record<string, string[]> = {
   'bits.circom': ['    sum === in;'],
   'joinsplit.circom': [
     '    value * (root - path.root) === 0;',
-    '    value * isDummy === 0;',
+    '    in * out === 0;',
     '        nullifier[i] === spend[i].nullifier;',
     '        diff * nullifierDiffInverse[k] === 1;',
     '        outSelector[j] * (outSelector[j] - 1) === 0;',
@@ -77,7 +88,10 @@ const CHECKS: Record<string, string[]> = {
     '    publicAmount * (publicAsset - assetId) === 0;',
     '    publicAmountOut === mainOutOut;',
     '    publicAmountOut * (publicAssetOut - assetOut) === 0;',
-    '    inValue[FEE_IN] === outValue[FEE_OUT] + relayerFee + refund + feeLaneMoorFee;',
+    '    inValue[FEE_IN] === outValue[FEE_OUT] + relayerFee + refund;',
+    '    checkMain * (assocRoot - assoc[0].root) === 0;',
+    '    checkFee * (assocRoot - assoc[1].root) === 0;',
+    '    publicAmountOut * (surplusP - surplus.out) === 0;',
   ],
 };
 
@@ -159,11 +173,11 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
     const info = await snarkjs.r1cs.info(circuit.r1cs);
     expect(info.nPubInputs).toBe(PUBLIC_INPUTS.length);
     expect(info.nOutputs).toBe(0);
-    // spend key 1,002 + owner key 480 + 3 x 9,555 per input + 5 x 1,568 per output + 660 lane checks. The nested
-    // commitment (Sponge3 + Sponge4, 4 permutations) costs 240 more per note than the flat Sponge6 (3).
-    expect(await constraintCount(circuit)).toBe(38_647);
+    // 38,647 before ADR-0034, less the fee-lane MOOR fee's range check (ADR-0033), plus two association paths at
+    // depth 24, the deposit and mixed labels, the label switches and the bound surplus P (ADR-0034).
+    expect(await constraintCount(circuit)).toBe(52_074);
     // The UNSAFE test keys and the ceremony are sized at 2^16 (ADR-0024 C3, ADR-0030 P3).
-    expect(38_647 + PUBLIC_INPUTS.length + 1).toBeLessThanOrEqual(2 ** 16);
+    expect(52_074 + PUBLIC_INPUTS.length + 1).toBeLessThanOrEqual(2 ** 16);
   });
 
   it('puts every public input in at least one constraint', async () => {
@@ -232,15 +246,24 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
   it('rejects a selector of r - 1 that moves an output-asset value into the input asset through its boolean constraint alone', async () => {
     // s = -1 counts 2v on the input-asset side and -v on the output-asset side. The public amounts, the sign of
     // publicAmount and the commitment (made in asset 2 assetId - assetOut) are all moved to match, so only the boolean
-    // check on the selector stands between this witness and a valid proof.
+    // check on the selector stands between this witness and a valid proof. The positive public amount now reads as a
+    // deposit next to real inputs, so the forger also gives the main outputs and the surplus the mixed label.
     const tx = scenarios.relayedSwapWithChange();
     const input = clone(tx.input);
     const v = tx.outputs[1].value;
+    const label = mixLabel(ALICE_LABEL, depositLabel(DOMAIN, tx.nullifiers[0], 0n));
     (input.outSelector as bigint[])[1] = R - 1n;
-    (input.commitment as bigint[])[1] = rawCommitment({
-      ...tx.outputs[1],
-      assetId: mod(2n * TOKEN - TOKEN_B),
-    });
+    input.commitment = tx.outputs.map((note, j) =>
+      j === FEE_OUTPUT_SLOT
+        ? tx.commitments[j]
+        : rawCommitment({
+            ...note,
+            label,
+            assetId: j === 1 ? mod(2n * TOKEN - TOKEN_B) : note.assetId,
+          }),
+    );
+    const rho = outputRho(tx.nullifiers, 5);
+    input.surplusP = noteOwnerCommitment(SURPLUS.owner, rho, noteRcm(SURPLUS.rseed, rho), label);
     input.publicAmountOut = SWAP_MIN_OUT - 2n * v;
     const publicAmount = -(R - (input.publicAmount as bigint)) + 2n * v;
     expect(publicAmount).toBeGreaterThan(0n);
@@ -264,6 +287,44 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
   });
 
   const forgeries: Record<string, () => CircuitInput> = {
+    'a withdrawal proven against a set that does not hold its label': () =>
+      transaction(
+        {
+          mainInputs: [notes.token700, notes.token300],
+          mainOutputs: mainOutputs('wx', output('wx-change', 400_000_000n, alice.owner(5n))),
+          ...noFeeLane,
+          association: { tree: associationTree(OTHER_LABEL), mainPosition: 0, feePosition: 0 },
+        },
+        ext({ extAmount: -600_000_000n, token: 1n, recipient: 7n }),
+      ).input,
+    'outputs that take a listed label their inputs do not carry': () => {
+      const tx = scenarios.relayedSend();
+      const input = clone(tx.input);
+      input.commitment = tx.outputs
+        .map((note, j) => (j === FEE_OUTPUT_SLOT ? note : { ...note, label: OTHER_LABEL }))
+        .map((note) => rawCommitment(note));
+      return input;
+    },
+    "a deposit next to a real note whose outputs keep the real note's label": () => {
+      const tx = transaction(
+        {
+          mainInputs: [notes.token700, dummyInput('bb', TOKEN)],
+          mainOutputs: mainOutputs('dr', output('dr', 700_000_001n, alice.owner(5n))),
+          ...noFeeLane,
+        },
+        ext({ extAmount: 1n, token: 1n }),
+      );
+      const input = clone(tx.input);
+      input.commitment = tx.outputs.map((note, j) =>
+        rawCommitment(j === FEE_OUTPUT_SLOT ? note : { ...note, label: ALICE_LABEL }),
+      );
+      return input;
+    },
+    'a swap whose public surplusP is not the bound P': () => {
+      const input = clone(scenarios.relayedSwapWithChange().input);
+      input.surplusP = (input.surplusP as bigint) + 1n;
+      return input;
+    },
     "a zero-value dummy that claims the nullifier of Alice's real note (burn without ask)": () => {
       const input = clone(burnAttempt().input);
       (input.nullifier as bigint[])[0] = scenarios.selfSubmittedSend().nullifiers[0];
@@ -374,31 +435,8 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
       ).input,
     'a negative relayer fee (r - 1) that mints in the fee lane': () => {
       const tx = scenarios.relayedSend();
-      const input = withOutputValues(tx, feeOutputValue(tx, ETHER + 1n - FEE_LANE_MOOR_FEE));
+      const input = withOutputValues(tx, feeOutputValue(tx, ETHER + 1n));
       input.relayerFee = R - 1n;
-      return input;
-    },
-    'a fee-lane output that keeps the fee-lane MOOR fee (fee omitted from the notes)': () => {
-      const tx = scenarios.relayedSend();
-      return withOutputValues(
-        tx,
-        feeOutputValue(tx, tx.outputs[FEE_OUTPUT_SLOT].value + FEE_LANE_MOOR_FEE),
-      );
-    },
-    'a fee-lane MOOR fee input of zero while the notes pay one': () => {
-      const input = clone(scenarios.relayedSend().input);
-      input.feeLaneMoorFee = 0n;
-      return input;
-    },
-    'a fee-lane MOOR fee one above what the notes pay': () => {
-      const input = clone(scenarios.relayedWithdrawalWithRefund().input);
-      input.feeLaneMoorFee = FEE_LANE_MOOR_FEE + 1n;
-      return input;
-    },
-    'a negative fee-lane MOOR fee (r - 1) that mints in the fee lane': () => {
-      const tx = scenarios.relayedSend();
-      const input = withOutputValues(tx, feeOutputValue(tx, ETHER - 3n * 10n ** 15n + 1n));
-      input.feeLaneMoorFee = R - 1n;
       return input;
     },
     'a dummy with a non-zero value outside the tree': () =>
@@ -576,6 +614,76 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
       ).input,
   };
 
+  describe('labels and association sets (ADR-0034)', () => {
+    const withdrawal = (association?: JoinSplitRequest['association']) =>
+      transaction(
+        {
+          mainInputs: [notes.token700, notes.token300],
+          mainOutputs: mainOutputs('w', output('w-change', 400_000_000n, alice.owner(5n))),
+          ...noFeeLane,
+          association,
+        },
+        ext({ extAmount: -600_000_000n, token: 1n, recipient: 7n }),
+      );
+
+    it('labels a deposit H(label; D, nf_0, s) and proves it', async () => {
+      const tx = transaction(
+        {
+          mainInputs: [dummyInput('a', TOKEN), dummyInput('bb', TOKEN)],
+          mainOutputs: mainOutputs('dl', output('dl', 5n, alice.owner(4n))),
+          ...noFeeLane,
+          depositSecret: 77n,
+        },
+        ext({ extAmount: 5n, token: 1n }),
+      );
+      expect(tx.mainLabel).toBe(depositLabel(DOMAIN, tx.nullifiers[0], 77n));
+      expect(tx.outputs[0].label).toBe(tx.mainLabel);
+      expect(await satisfiesR1cs(circuit, await witness(circuit, tx.input))).toBe(true);
+    });
+
+    it("passes the inputs' label on to a send and leaves the check off with root 0", async () => {
+      const tx = scenarios.relayedSend();
+      expect(tx.mainLabel).toBe(ALICE_LABEL);
+      expect(tx.publicSignals[PUBLIC_INPUTS.indexOf('assocRoot')]).toBe(0n);
+      expect(await satisfiesR1cs(circuit, await witness(circuit, tx.input))).toBe(true);
+    });
+
+    it('proves a withdrawal against a set that holds its label', async () => {
+      const set = associationTree(OTHER_LABEL, ALICE_LABEL);
+      const tx = withdrawal({ tree: set, mainPosition: 1, feePosition: 0 });
+      expect(tx.publicSignals[PUBLIC_INPUTS.indexOf('assocRoot')]).toBe(set.root);
+      expect(await satisfiesR1cs(circuit, await witness(circuit, tx.input))).toBe(true);
+    });
+
+    it('mixes two different labels, so the merged notes prove against neither set', async () => {
+      const other = {
+        note: { ...notes.token300.note, rho: 31n, label: OTHER_LABEL },
+        diversifier: notes.token300.diversifier,
+        position: 0,
+      };
+      other.position = tree.insert(noteCommitment(DOMAIN, other.note));
+      const tx = transaction(
+        {
+          mainInputs: [notes.token700, other],
+          mainOutputs: mainOutputs('mix', output('mix', 1_000_000_000n, alice.owner(5n))),
+          ...noFeeLane,
+        },
+        ext({}),
+      );
+      expect(tx.mainLabel).toBe(mixLabel(ALICE_LABEL, OTHER_LABEL));
+      expect(await satisfiesR1cs(circuit, await witness(circuit, tx.input))).toBe(true);
+    });
+
+    it("binds a swap's surplus P to the surplus owner, rho_s and the main label", () => {
+      const tx = scenarios.relayedSwapWithChange();
+      const rho = outputRho(tx.nullifiers, 5);
+      expect(tx.surplusP).toBe(
+        noteOwnerCommitment(SURPLUS.owner, rho, noteRcm(SURPLUS.rseed, rho), tx.mainLabel),
+      );
+      expect(tx.publicSignals[PUBLIC_INPUTS.indexOf('surplusP')]).toBe(tx.surplusP);
+    });
+  });
+
   describe.each(Object.entries(forgeries))('rejects %s', (_, forge) => {
     it('in the witness generator and in the R1CS', async () => {
       const input = forge();
@@ -616,7 +724,6 @@ function depositRequest() {
     publicAsset: TOKEN,
     relayerFee: 0n,
     refund: 0n,
-    feeLaneMoorFee: 0n,
     extDataHash: 1n,
   };
 }

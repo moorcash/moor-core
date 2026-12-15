@@ -36,9 +36,6 @@ import {
   moorFeeOnTop,
   nativeAssetId,
   noteCommitmentFromOwner,
-  noteOwnerCommitment,
-  noteRcm,
-  outputRho,
   ownerKey,
   signedPublicAmount,
   encodeV3Path,
@@ -230,7 +227,6 @@ function build(request: Request): Built {
     publicAsset: publicAmount === 0n ? 0n : request.assetId,
     relayerFee: ext.relayerFee,
     refund: ext.refund,
-    feeLaneMoorFee: ext.feeLaneMoorFee,
     extDataHash: extDataHash(ext),
   });
   const firstLeafIndex = tree.size;
@@ -297,7 +293,11 @@ function buildSwap(request: SwapRequest): Built {
   if (swapFeeOf(amountIn + fee) !== fee) throw new Error(`${request.name}: inconsistent swap fee`);
 
   const amounts = { extAmount: -amountIn, moorFee: fee };
-  const witnessFor = (extDataHashValue: bigint, feeLaneMoorFee: bigint) =>
+  const surplusSpec = {
+    owner: request.surplusOwner.owner(request.surplusDiversifier),
+    rseed: digest(`surplus-rseed/${request.name}`),
+  };
+  const witnessFor = (extDataHashValue: bigint) =>
     buildJoinSplit({
       domain: DOMAIN,
       tree,
@@ -315,19 +315,13 @@ function buildSwap(request: SwapRequest): Built {
       publicAssetOut: request.assetOut,
       relayerFee: request.relayerFee,
       refund: 0n,
-      feeLaneMoorFee,
       extDataHash: extDataHashValue,
+      surplus: surplusSpec,
     });
 
-  // The nullifiers do not depend on extDataHash: a first build gives them, so rho_s and P_s are known before the
-  // swap data is hashed (rho_s = H(rho; nf_0, nf_1, nf_fee, 5), the next output index after the proof's five).
-  const { nullifiers } = witnessFor(0n, 0n);
-  const rhoS = outputRho(nullifiers, MAIN_OUTPUTS + 1);
-  const surplusP = noteOwnerCommitment(
-    request.surplusOwner.owner(request.surplusDiversifier),
-    rhoS,
-    noteRcm(digest(`surplus-rseed/${request.name}`), rhoS),
-  );
+  // The nullifiers and labels do not depend on extDataHash: a first build gives P_s (rho_s = H(rho; nf_0, nf_1,
+  // nf_fee, 5), the next output index after the proof's five) before the swap data is hashed.
+  const { surplusP } = witnessFor(0n);
   const data: SwapData = {
     tokenOut: request.tokenOut,
     minOut,
@@ -348,7 +342,7 @@ function buildSwap(request: SwapRequest): Built {
     swapDataHash: swapDataHash(data),
   };
   ext.feeLaneMoorFee = feeLaneMoorFeeFor(ext);
-  const witness = witnessFor(extDataHash(ext), ext.feeLaneMoorFee);
+  const witness = witnessFor(extDataHash(ext));
 
   const surplus = request.referenceAmountOut - minOut;
   if (surplus < 0n) throw new Error(`${request.name}: the reference output is below minOut`);

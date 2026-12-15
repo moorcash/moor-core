@@ -1,10 +1,13 @@
 import { assertFieldElement } from './field';
 import { publicAmountField } from './ext-data';
-import { TREE_DEPTH } from './merkle';
+import { TREE_DEPTH, zeroHashes } from './merkle';
 import type { IncrementalMerkleTree } from './merkle';
 import {
+  depositLabel,
   diversifiedOwner,
+  mainOutputLabel,
   noteCommitment,
+  noteOwnerCommitment,
   noteRcm,
   outputRho,
   ownerKey,
@@ -16,6 +19,10 @@ import type { Note, SpendingKey } from './note';
 export const FEE_INPUT_SLOT = 2;
 export const MAIN_OUTPUTS = 4;
 export const FEE_OUTPUT_SLOT = 4;
+/** Depth of the association tree whose leaves are deposit labels (ADR-0034 C9). */
+export const ASSOC_TREE_DEPTH = 24;
+/** Index of a swap's surplus note in the rho sequence: the next one after the proof's five outputs. */
+const SURPLUS_RHO_INDEX = 5;
 
 /**
  * Names of the circuit's public inputs in their order in the proof, which is the order of the verifier's
@@ -37,10 +44,11 @@ export const PUBLIC_INPUTS = [
   'publicAssetOut',
   'relayerFee',
   'refund',
-  'feeLaneMoorFee',
   'feeAsset',
   'extDataHash',
   'domain',
+  'assocRoot',
+  'surplusP',
 ] as const;
 
 export interface SpendInput {
@@ -64,6 +72,21 @@ export interface MainOutputSpec extends OutputSpec {
    * of a swap. The choice is a private selector bit in the circuit.
    */
   asset?: 'in' | 'out';
+}
+
+/** A proof against an association set: its tree and the leaf positions of the main and fee-lane labels. */
+export interface AssociationProof {
+  tree: IncrementalMerkleTree;
+  /** Position of the main label; ignored when no main input is real. */
+  mainPosition: number;
+  /** Position of the fee-lane input's label; ignored when the fee input is a dummy. */
+  feePosition: number;
+}
+
+/** A swap's surplus note, which the Pool finishes from P once it knows the surplus. */
+export interface SurplusSpec {
+  owner: bigint;
+  rseed: Uint8Array;
 }
 
 type Four<T> = readonly [T, T, T, T];
@@ -92,9 +115,13 @@ export interface JoinSplitRequest {
   publicAssetOut?: bigint;
   relayerFee: bigint;
   refund: bigint;
-  /** The MOOR fee the fee lane pays on its native coin (`feeLaneMoorFeeFor` in ext-data.ts). */
-  feeLaneMoorFee: bigint;
   extDataHash: bigint;
+  /** The depositor's secret in a deposit label. Defaults to 0; only a deposit's label uses it. */
+  depositSecret?: bigint | undefined;
+  /** Omit for root 0, no association proof. */
+  association?: AssociationProof | undefined;
+  /** A swap's surplus note. Omit outside a swap, where P is not bound and the public surplusP is 0. */
+  surplus?: SurplusSpec | undefined;
 }
 
 export type CircuitInput = Record<string, bigint | bigint[] | bigint[][]>;
@@ -106,14 +133,18 @@ export interface JoinSplitWitness {
   /** The public signals the verifier expects, in PUBLIC_INPUTS order. */
   publicSignals: bigint[];
   nullifiers: [bigint, bigint, bigint];
-  /** The created notes (main outputs 0 to 3, then the fee output), with their rho and asset filled in. */
+  /** The created notes (main outputs 0 to 3, then the fee output), with their rho, asset and label filled in. */
   outputs: Five<Note>;
   commitments: Five<bigint>;
+  /** The label of the main outputs and of the surplus note. */
+  mainLabel: bigint;
+  /** P of the surplus note, 0 outside a swap. */
+  surplusP: bigint;
 }
 
 function pathFor(tree: IncrementalMerkleTree, position: number) {
-  if (!Number.isInteger(position) || position < 0 || position >= 2 ** TREE_DEPTH) {
-    throw new RangeError('position must be an integer below 2^32');
+  if (!Number.isInteger(position) || position < 0 || position >= 2 ** tree.depth) {
+    throw new RangeError(`position must be an integer below 2^${tree.depth}`);
   }
   if (position < tree.size) return tree.path(position);
   // A dummy outside the filled part of the tree: the circuit only needs boolean bits that encode its position.
@@ -139,6 +170,39 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     spendNullifier(domain, key.nk, s.note, BigInt(s.position)),
   ) as [bigint, bigint, bigint];
 
+  const realMainLabels = request.mainInputs
+    .filter((s) => s.note.value !== 0n)
+    .map((s) => s.note.label);
+  const depositSecret = assertFieldElement(request.depositSecret ?? 0n, 'depositSecret');
+  const mainLabel = mainOutputLabel(
+    realMainLabels,
+    request.publicAmount > 0n,
+    depositLabel(domain, nullifiers[0], depositSecret),
+  );
+
+  const association = request.association;
+  if (association && association.tree.depth !== ASSOC_TREE_DEPTH) {
+    throw new RangeError(`the association tree must have depth ${ASSOC_TREE_DEPTH}`);
+  }
+  const emptyAssocPath = {
+    pathElements: zeroHashes(ASSOC_TREE_DEPTH).slice(0, ASSOC_TREE_DEPTH),
+    pathIndices: Array.from({ length: ASSOC_TREE_DEPTH }, () => 0),
+  };
+  const assocPaths = [
+    association ? pathFor(association.tree, association.mainPosition) : emptyAssocPath,
+    association ? pathFor(association.tree, association.feePosition) : emptyAssocPath,
+  ];
+
+  let surplusOwner = 0n;
+  let surplusRcm = 0n;
+  let surplusP = 0n;
+  if (request.surplus) {
+    const rho = outputRho(nullifiers, SURPLUS_RHO_INDEX);
+    surplusOwner = request.surplus.owner;
+    surplusRcm = noteRcm(request.surplus.rseed, rho);
+    surplusP = noteOwnerCommitment(surplusOwner, rho, surplusRcm, mainLabel);
+  }
+
   const selectors = request.mainOutputs.map((spec) => ((spec.asset ?? 'in') === 'out' ? 1n : 0n));
   const specs = [...request.mainOutputs, request.feeOutput];
   const outputs = specs.map((spec, j) => ({
@@ -148,6 +212,7 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     owner: spec.owner,
     rho: outputRho(nullifiers, j),
     rseed: spec.rseed,
+    label: j === FEE_OUTPUT_SLOT ? request.feeInput.note.label : mainLabel,
   })) as Five<Note>;
   const commitments = outputs.map((note) => noteCommitment(domain, note)) as Five<bigint>;
 
@@ -161,10 +226,11 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     publicAssetOut: assertFieldElement(request.publicAssetOut ?? 0n, 'publicAssetOut'),
     relayerFee: assertFieldElement(request.relayerFee, 'relayerFee'),
     refund: assertFieldElement(request.refund, 'refund'),
-    feeLaneMoorFee: assertFieldElement(request.feeLaneMoorFee, 'feeLaneMoorFee'),
     feeAsset: assertFieldElement(request.feeAsset, 'feeAsset'),
     extDataHash: assertFieldElement(request.extDataHash, 'extDataHash'),
     domain: assertFieldElement(domain, 'domain'),
+    assocRoot: association ? association.tree.root : 0n,
+    surplusP,
     ask: key.ask,
     nk: key.nk,
     assetId: request.assetId,
@@ -173,6 +239,7 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     inValue: spends.map((s) => s.note.value),
     inRho: spends.map((s) => s.note.rho),
     inRcm: spends.map((s) => noteRcm(s.note.rseed, s.note.rho)),
+    inLabel: spends.map((s) => assertFieldElement(s.note.label, 'label')),
     inDiversifier: spends.map((s) => s.diversifier),
     inPathElements: paths.map((p) => [...p.pathElements]),
     inPathIndices: paths.map((p) => p.pathIndices.map(BigInt)),
@@ -180,8 +247,21 @@ export function buildJoinSplit(request: JoinSplitRequest): JoinSplitWitness {
     outOwner: outputs.map((n) => n.owner),
     outRcm: outputs.map((n) => noteRcm(n.rseed, n.rho)),
     outSelector: selectors,
+    depositSecret,
+    assocPathElements: assocPaths.map((p) => [...p.pathElements]),
+    assocPathIndices: assocPaths.map((p) => p.pathIndices.map(BigInt)),
+    surplusOwner,
+    surplusRcm,
   };
-  return { input, publicSignals: publicSignalsOf(input), nullifiers, outputs, commitments };
+  return {
+    input,
+    publicSignals: publicSignalsOf(input),
+    nullifiers,
+    outputs,
+    commitments,
+    mainLabel,
+    surplusP,
+  };
 }
 
 /** The public signals of a circuit input, in PUBLIC_INPUTS order. */
@@ -201,5 +281,12 @@ export function dummyNote(
   rho: bigint,
   rseed: Uint8Array,
 ): Note {
-  return { value: 0n, assetId, owner: diversifiedOwner(ownerKey(key), diversifier), rho, rseed };
+  return {
+    value: 0n,
+    assetId,
+    owner: diversifiedOwner(ownerKey(key), diversifier),
+    rho,
+    rseed,
+    label: 0n,
+  };
 }

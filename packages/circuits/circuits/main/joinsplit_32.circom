@@ -12,8 +12,9 @@ component main {public [
     publicAssetOut,
     relayerFee,
     refund,
-    feeLaneMoorFee,
     feeAsset,
     extDataHash,
-    domain
-]} = JoinSplit(32);
+    domain,
+    assocRoot,
+    surplusP
+]} = JoinSplit(32, 24);

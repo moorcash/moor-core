@@ -7,9 +7,12 @@ import {
   JUBJUB_D,
   JUBJUB_IDENTITY,
   JUBJUB_ORDER,
+  LABEL_MIX_TAG,
+  LABEL_TAG,
   MAX_VALUE,
   SPEND_AUTH_GENERATOR,
   assetIdOf,
+  depositLabel,
   deriveSpendAuthGenerator,
   deriveAccountKey,
   deriveSpendingKey,
@@ -23,6 +26,8 @@ import {
   isOnJubjub,
   jubjubAdd,
   jubjubMul,
+  mainOutputLabel,
+  mixLabel,
   NOTE_COMMITMENT_TAG,
   NOTE_OWNER_TAG,
   noteCommitment,
@@ -63,7 +68,7 @@ const PYTHON_VECTORS = {
 
 /** noteCommitment of the 'notes' fixture below with value 123,456,789 (see 'matches the recorded vector'). */
 const NESTED_COMMITMENT_VECTOR =
-  0x5cad1b7c198d9d1883162bc19aec5bd5d0a02fc11958a787917028f59b08b2een;
+  0x4eba0c27c4b284ef5c7201d8255e24b55653d2a9c7b740ae62b49675b863c139n;
 
 describe('field helpers', () => {
   it('inverts and takes square roots', () => {
@@ -156,6 +161,7 @@ describe('notes', () => {
     bigint,
   ];
   const rseed = new Uint8Array(32).fill(7);
+  const label = 99n;
 
   it('derive rcm from rseed and rho, so a different rho gives a different rcm', () => {
     expect(noteRcm(rseed, rho)).not.toBe(noteRcm(rseed, rho + 1n));
@@ -163,7 +169,7 @@ describe('notes', () => {
   });
 
   it('reject values outside u128 and positions outside 2^32', () => {
-    const note = { value: MAX_VALUE, assetId, owner, rho, rseed };
+    const note = { value: MAX_VALUE, assetId, owner, rho, rseed, label };
     expect(() => noteCommitment(domain, note)).not.toThrow();
     expect(() => noteCommitment(domain, { ...note, value: MAX_VALUE + 1n })).toThrow(RangeError);
     expect(() => nullifier(domain, 1n, rho, 1n << 32n)).toThrow(RangeError);
@@ -176,7 +182,7 @@ describe('notes', () => {
 
   describe('nested commitment (ADR-0030 P2)', () => {
     const value = 123_456_789n;
-    const note = { value, assetId, owner, rho, rseed };
+    const note = { value, assetId, owner, rho, rseed, label };
     const rcm = noteRcm(rseed, rho);
     const R = BLS12_381_R;
 
@@ -194,10 +200,10 @@ describe('notes', () => {
       return state[1]!;
     }
 
-    it('is H(note-cm; D, value, asset_id, P) with P = H(note-owner; owner, rho, rcm)', () => {
-      expect(spongeCapacity(NOTE_OWNER_TAG, 3)).toBe(NOTE_OWNER_TAG + 3n * (1n << 248n));
-      const p = sponge(NOTE_OWNER_TAG, [owner, rho, rcm]);
-      expect(noteOwnerCommitment(owner, rho, rcm)).toBe(p);
+    it('is H(note-cm; D, value, asset_id, P) with P = H(note-owner; owner, rho, rcm, label)', () => {
+      expect(spongeCapacity(NOTE_OWNER_TAG, 4)).toBe(NOTE_OWNER_TAG + 4n * (1n << 248n));
+      const p = sponge(NOTE_OWNER_TAG, [owner, rho, rcm, label]);
+      expect(noteOwnerCommitment(owner, rho, rcm, label)).toBe(p);
       expect(noteCommitmentFromOwner(domain, value, assetId, p)).toBe(
         sponge(NOTE_COMMITMENT_TAG, [domain, value, assetId, p]),
       );
@@ -210,6 +216,12 @@ describe('notes', () => {
       );
     });
 
+    it('changes with the label, so a note cannot be opened under another label', () => {
+      expect(noteCommitment(domain, note)).not.toBe(
+        noteCommitment(domain, { ...note, label: label + 1n }),
+      );
+    });
+
     it('matches the recorded vector', () => {
       // Regression vector from this implementation (no second implementation of the nested form exists yet).
       expect(NOTE_OWNER_TAG).toBe(0x4d4f4f522f76312f6e6f74652d6f776e6572n);
@@ -217,7 +229,7 @@ describe('notes', () => {
     });
 
     it('lets a holder of P alone finish the note with a later value, as the swap surplus note does', () => {
-      const p = noteOwnerCommitment(owner, rho, rcm);
+      const p = noteOwnerCommitment(owner, rho, rcm, label);
       for (const later of [0n, 1n, MAX_VALUE]) {
         expect(noteCommitmentFromOwner(domain, later, assetId, p)).toBe(
           noteCommitment(domain, { ...note, value: later }),
@@ -225,6 +237,39 @@ describe('notes', () => {
       }
       expect(() => noteCommitmentFromOwner(domain, MAX_VALUE + 1n, assetId, p)).toThrow(RangeError);
       expect(() => noteCommitmentFromOwner(domain, 1n, assetId, R)).toThrow(RangeError);
+    });
+  });
+
+  describe('labels (ADR-0034 C3)', () => {
+    const nf0 = 11n;
+    const secret = 12n;
+
+    it('uses the registered tags', () => {
+      expect(LABEL_TAG).toBe(0x4d4f4f522f76312f6c6162656cn);
+      expect(LABEL_MIX_TAG).toBe(0x4d4f4f522f76312f6c6162656c2d6d6978n);
+    });
+
+    it('makes a deposit label depend on the domain, the first nullifier and the secret', () => {
+      const base = depositLabel(domain, nf0, secret);
+      expect(depositLabel(domain + 1n, nf0, secret)).not.toBe(base);
+      expect(depositLabel(domain, nf0 + 1n, secret)).not.toBe(base);
+      expect(depositLabel(domain, nf0, secret + 1n)).not.toBe(base);
+      expect(() => depositLabel(domain, nf0, BLS12_381_R)).toThrow(RangeError);
+    });
+
+    it('mixes in order, so (a, b) and (b, a) are different labels', () => {
+      expect(mixLabel(1n, 2n)).not.toBe(mixLabel(2n, 1n));
+    });
+
+    it('gives the outputs the label of their real inputs, mixed when they differ or meet a deposit', () => {
+      const dep = depositLabel(domain, nf0, secret);
+      expect(mainOutputLabel([], true, dep)).toBe(dep);
+      expect(mainOutputLabel([], false, dep)).toBe(dep);
+      expect(mainOutputLabel([5n], false, dep)).toBe(5n);
+      expect(mainOutputLabel([5n, 5n], false, dep)).toBe(5n);
+      expect(mainOutputLabel([5n, 6n], false, dep)).toBe(mixLabel(5n, 6n));
+      expect(mainOutputLabel([5n], true, dep)).toBe(mixLabel(5n, dep));
+      expect(mainOutputLabel([5n, 6n], true, dep)).toBe(mixLabel(mixLabel(5n, 6n), dep));
     });
   });
 });

@@ -13,7 +13,7 @@ What is here:
 | `circuits/bits.circom`                     | `Num2Bits(N)`, the bit decomposition behind every range check                                                         |
 | `circuits/jubjub.circom`                   | Jubjub complete addition and `SpendAuthKey()`, A = [ask]B with 3-bit windows                                          |
 | `circuits/joinsplit.circom`                | `JoinSplit(DEPTH)`: the two-lane join-split (two-asset main lane 2 in 4 out, native-coin fee lane 1 in 1 out)         |
-| `circuits/main/joinsplit_32.circom`        | Entry circuit compiled by `build`: `JoinSplit(32)` with its 19 public inputs                                          |
+| `circuits/main/joinsplit_32.circom`        | Entry circuit compiled by `build`: `JoinSplit(32, 24)` with its 20 public inputs                                      |
 | `circuits/main/merkle_inclusion_32.circom` | Entry circuit compiled by `build`: depth-32 membership, public `root`                                                 |
 | `src/`                                     | TypeScript reference: field, permutation, sponge, tree, Jubjub, keys, notes, ExtData hash, join-split witness builder |
 | `scripts/`                                 | Constants generator (Grain LFSR), reference fixture extractor, circom runner, build                                 |
@@ -164,14 +164,35 @@ The order is **provisional**: ADR-0030 leaves it to be recorded when the circuit
 |  13 | `publicAssetOut`  | asset of `publicAmountOut`; free when it is 0                                    |
 |  14 | `relayerFee`      | native coin, from ExtData                                                        |
 |  15 | `refund`          | native coin, from ExtData                                                        |
-|  16 | `feeLaneMoorFee`  | native coin, from ExtData, checked by the contract against the fee rule below    |
-|  17 | `feeAsset`        | the chain's native-coin `asset_id`, from immutable contract config               |
-|  18 | `extDataHash`     | `keccak256(abi.encode(ExtData)) mod r`                                           |
-|  19 | `domain`          | `D`, from immutable contract config                                              |
+|  16 | `feeAsset`        | the chain's native-coin `asset_id`, from immutable contract config               |
+|  17 | `extDataHash`     | `keccak256(abi.encode(ExtData)) mod r`                                           |
+|  18 | `domain`          | `D`, from immutable contract config                                              |
+|  19 | `assocRoot`       | root of the association set the user proves against; 0 for no proof              |
+|  20 | `surplusP`        | P of a swap's surplus note, bound in the circuit; free (0) outside a swap        |
 
 The proposal's 9 inputs (T4) plus the fee lane's nullifier and commitment, the relayer fee, the refund, the fee
 lane's MOOR fee and the native asset (15), plus two main-output commitments, `publicAmountOut` and `publicAssetOut`
-(ADR-0030). `PUBLIC_INPUTS` in `src/joinsplit.ts` holds this order and a test checks it against the witness.
+(ADR-0030), less the fee lane's MOOR fee (ADR-0033 F1), plus `assocRoot` and `surplusP` (ADR-0034). `PUBLIC_INPUTS`
+in `src/joinsplit.ts` holds this order and a test checks it against the witness.
+
+### Labels and association sets (ADR-0034)
+
+Each note carries one label inside `P = H(note-owner; owner, rho, rcm, label)`. A deposit (two zero-value main
+inputs, positive public amount) labels its main outputs `H(MOOR/v1/label; D, nf_0, s)`, where `s` is the
+depositor's secret, so nobody can recompute the label from public data. Other transactions give their main outputs
+the label of their real main inputs; two different labels, or a deposit next to a real input, give
+`H(MOOR/v1/label-mix; a, b)`, which no set is expected to hold. The fee-lane output keeps the fee input's label. A
+dummy's label is a free witness and is never passed on.
+
+With `assocRoot` not 0, the main label (when a main input is real) and the fee-lane label (when the fee input is
+real) must be leaves of that depth-24 tree, hashed as the commitment tree is. With `assocRoot = 0` the checks are off,
+so no transaction depends on any set; the Pool does not check the root. A swap's surplus note is the sixth output
+(`rho_s = H(rho; nf_0, nf_1, nf_fee, 5)`) and carries the main label; `publicAmountOut * (surplusP - P_s) = 0` binds
+it on a swap only.
+
+**Not yet carried through (later steps):** `Pool.sol`, the generated verifier, the contract fixtures and
+`@moor/shielded` still use the 19-input interface and the 15-word ExtData with `feeLaneMoorFee`; ExtData in
+`src/ext-data.ts` still has that word until the contracts change with it.
 
 ExtData, in Solidity struct order (every field static, so `abi.encode` is 15 words of 32 bytes): `address
 recipient`, `address relayer` (zero: ANY), `int256 extAmount`, `uint256 relayerFee`, `uint256 refund`,
@@ -214,9 +235,13 @@ non-zero, zero means the native coin.
 | `Poseidon2Sponge(n, tag)` | 240 x ceil(n / 2) | 240 for n = 1, 2; 480 for n = 3, 4; 720 for n = 5, 6                                |
 | `MerkleInclusion(32)`     |             7,744 | 32 x (240 hash + 1 boolean + 1 swap); 1 public input, 65 private inputs             |
 | `SpendAuthKey()`          |             1,002 | 252 bit checks + 84 windows x 3 (lookup) + 83 x 6 (complete addition)               |
-| `JoinSplit(32)`           |        **38,647** | 19 public inputs, 228 private inputs; breakdown below                               |
+| `JoinSplit(32, 24)`       |        **52,074** | 20 public inputs, 330 private inputs; see below                                     |
 
-`JoinSplit(32)` breakdown:
+The ADR-0034 circuit measures 52,074: the ADR-0030 circuit's 38,647 below, less the 128-bit range of the fee-lane
+MOOR fee, plus two association paths at depth 24, the deposit and mixed labels, the label switches and the bound
+surplus `P` (the proposal estimated about 51,700). 52,074 + 20 + 1 fits 2^16 with 13,441 to spare.
+
+`JoinSplit(32)` breakdown before ADR-0034 (ADR-0030 circuit):
 
 | Part                                                                                                                                                 |     Count | Constraints |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------: | ----------: |
@@ -283,7 +308,7 @@ So the scripts support both paths. `p1-new` runs **MOOR's own phase 1** as a mul
 `powersoftau verify` on it and uses it as is; it is there for a converted file or any future public
 BLS12-381 file. The team chose `p1-new` on 2026-12-10 (decision 1 below).
 
-Size: `JoinSplit(32)` has 38,647 constraints and 19 public inputs, so its key needs 2^16. The dry run uses 2^16;
+Size: `JoinSplit(32, 24)` has 52,074 constraints and 20 public inputs, so its key needs 2^16. The dry run uses 2^16;
 `trusted-setup.md` recommends 2^18 for a real phase 1, which leaves room for a larger circuit without a new phase 1.
 snarkjs refuses a circuit too large for the phase-1 file at `p2-new`.
 

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import {
+  ASSOC_TREE_DEPTH,
   CHAIN_FAMILY_EVM,
   IncrementalMerkleTree,
   assetIdOf,
@@ -14,7 +15,6 @@ import {
   NOTE_COMMITMENT_TAG,
   NOTE_OWNER_TAG,
   hash,
-  moorFeeOnTop,
   nativeAssetId,
   noteCommitment,
   noteRcm,
@@ -70,6 +70,18 @@ export const bob = account('bob');
 
 export const ETHER = 10n ** 18n;
 
+/** The deposit label every note of Alice's in the tree carries (one source, so merging keeps it). */
+export const ALICE_LABEL = field('label/alice');
+/** A label from some other deposit, which an association set may hold instead of Alice's. */
+export const OTHER_LABEL = field('label/other');
+
+/** An association tree (ADR-0034 C9) holding the given labels at positions 0, 1, ... */
+export function associationTree(...labels: bigint[]): IncrementalMerkleTree {
+  const set = new IncrementalMerkleTree(ASSOC_TREE_DEPTH);
+  labels.forEach((label) => set.insert(label));
+  return set;
+}
+
 /** Alice's notes in the tree; the rho values stand in for the nullifiers of the transactions that made them. */
 export const tree = new IncrementalMerkleTree();
 fieldElements('joinsplit/filler', 3).forEach((leaf) => tree.insert(leaf));
@@ -81,13 +93,14 @@ function aliceNote(label: string, value: bigint, assetId: bigint, d: bigint): Sp
     owner: alice.owner(d),
     rho: field(`rho/${label}`),
     rseed: bytes(`rseed/${label}`),
+    label: ALICE_LABEL,
   };
   return { note, diversifier: d, position: tree.insert(noteCommitment(DOMAIN, note)) };
 }
 
-/** P = H(note-owner; owner, rho, rcm) without range checks, for notes the tests forge on purpose. */
+/** P = H(note-owner; owner, rho, rcm, label) without range checks, for notes the tests forge on purpose. */
 export function rawOwnerCommitment(note: Note): bigint {
-  return hash(NOTE_OWNER_TAG, [note.owner, note.rho, noteRcm(note.rseed, note.rho)]);
+  return hash(NOTE_OWNER_TAG, [note.owner, note.rho, noteRcm(note.rseed, note.rho), note.label]);
 }
 
 /** cm without the u128 check of noteCommitment, for notes the tests forge on purpose. */
@@ -115,6 +128,7 @@ function oversizedNote(): SpendInput {
     owner: alice.owner(1n),
     rho: field('rho/oversized'),
     rseed: bytes('rseed/oversized'),
+    label: ALICE_LABEL,
   };
   return { note, diversifier: 1n, position: tree.insert(rawCommitment(note)) };
 }
@@ -127,6 +141,7 @@ function flatNote(): SpendInput {
     owner: alice.owner(1n),
     rho: field('rho/flat'),
     rseed: bytes('rseed/flat'),
+    label: ALICE_LABEL,
   };
   return { note, diversifier: 1n, position: tree.insert(flatCommitment(note)) };
 }
@@ -211,7 +226,15 @@ type Lanes = Pick<JoinSplitRequest, 'mainInputs' | 'feeInput' | 'mainOutputs' | 
   Partial<
     Pick<
       JoinSplitRequest,
-      'key' | 'assetId' | 'publicAsset' | 'assetOut' | 'publicAmountOut' | 'publicAssetOut'
+      | 'key'
+      | 'assetId'
+      | 'publicAsset'
+      | 'assetOut'
+      | 'publicAmountOut'
+      | 'publicAssetOut'
+      | 'depositSecret'
+      | 'association'
+      | 'surplus'
     >
   >;
 
@@ -237,19 +260,22 @@ export function transaction(lanes: Lanes, data: ExtData): JoinSplitWitness {
     publicAssetOut: lanes.publicAssetOut ?? (publicAmountOut === 0n ? 0n : (lanes.assetOut ?? 0n)),
     relayerFee: data.relayerFee,
     refund: data.refund,
-    feeLaneMoorFee: data.feeLaneMoorFee,
     extDataHash: extDataHash(data),
+    depositSecret: lanes.depositSecret,
+    association: lanes.association,
+    // A swap binds its surplus note's P; every swap here gives the surplus to Alice.
+    surplus: lanes.surplus ?? (publicAmountOut === 0n ? undefined : SURPLUS),
   });
 }
+
+/** Alice's surplus note in the swap scenarios. */
+export const SURPLUS = { owner: alice.owner(12n), rseed: bytes('rseed/surplus') };
 
 const TOKEN_ADDRESS_INT = BigInt(`0x${Buffer.from(TOKEN_ADDRESS).toString('hex')}`);
 const RECIPIENT = BigInt(`0x${Buffer.from(bytes('recipient', 20)).toString('hex')}`);
 
-/**
- * Both relayed scenarios pay 0.003 ETH out of the fee lane (relayer fee, plus refund for the withdrawal), and 0.10%
- * on it with the fee included: E_fee = relayerFee + refund + feeLaneMoorFee.
- */
-export const FEE_LANE_MOOR_FEE = moorFeeOnTop(3n * 10n ** 15n);
+// Both relayed scenarios pay 0.003 ETH out of the fee lane (relayer fee, plus refund for the withdrawal), with no MOOR
+// fee on it (ADR-0033 F1).
 
 const noFee = { feeInput: dummyInput('fee', NATIVE), feeOutput: zeroOutput('fee') };
 
@@ -303,13 +329,9 @@ export const scenarios = {
           output('change', 400_000_000n, alice.owner(5n)),
         ),
         feeInput: notes.native1,
-        feeOutput: output(
-          'fee-change',
-          ETHER - 3n * 10n ** 15n - FEE_LANE_MOOR_FEE,
-          alice.owner(6n),
-        ),
+        feeOutput: output('fee-change', ETHER - 3n * 10n ** 15n, alice.owner(6n)),
       },
-      ext({ relayerFee: 3n * 10n ** 15n, feeLaneMoorFee: FEE_LANE_MOOR_FEE }),
+      ext({ relayerFee: 3n * 10n ** 15n }),
     ),
   relayedWithdrawalWithRefund: () =>
     transaction(
@@ -317,11 +339,7 @@ export const scenarios = {
         mainInputs: [notes.token700, dummyInput('w', TOKEN)],
         mainOutputs: mainOutputs('w', output('w-change', 199_500_000n, alice.owner(5n))),
         feeInput: notes.nativeHalf,
-        feeOutput: output(
-          'w-fee-change',
-          ETHER / 2n - 3n * 10n ** 15n - FEE_LANE_MOOR_FEE,
-          alice.owner(6n),
-        ),
+        feeOutput: output('w-fee-change', ETHER / 2n - 3n * 10n ** 15n, alice.owner(6n)),
       },
       ext({
         recipient: RECIPIENT,
@@ -329,7 +347,6 @@ export const scenarios = {
         moorFee: 500_000n,
         relayerFee: 2n * 10n ** 15n,
         refund: 10n ** 15n,
-        feeLaneMoorFee: FEE_LANE_MOOR_FEE,
         token: TOKEN_ADDRESS_INT,
       }),
     ),
@@ -361,17 +378,12 @@ export const scenarios = {
           outputOut('s-alice', SWAP_MIN_OUT - 3_500_000_000n, alice.owner(11n)),
         ],
         feeInput: notes.native1,
-        feeOutput: output(
-          's-fee-change',
-          ETHER - 3n * 10n ** 15n - FEE_LANE_MOOR_FEE,
-          alice.owner(6n),
-        ),
+        feeOutput: output('s-fee-change', ETHER - 3n * 10n ** 15n, alice.owner(6n)),
       },
       ext({
         extAmount: -(SWAP_ENTERED - SWAP_FEE),
         moorFee: SWAP_FEE,
         relayerFee: 3n * 10n ** 15n,
-        feeLaneMoorFee: FEE_LANE_MOOR_FEE,
         token: TOKEN_ADDRESS_INT,
         swapDataHash: SWAP_DATA_HASH,
       }),
@@ -415,17 +427,12 @@ export const scenarios = {
           zeroOutput('sf-pad'),
         ],
         feeInput: notes.native1,
-        feeOutput: output(
-          'sf-fee-change',
-          ETHER - 3n * 10n ** 15n - FEE_LANE_MOOR_FEE,
-          alice.owner(6n),
-        ),
+        feeOutput: output('sf-fee-change', ETHER - 3n * 10n ** 15n, alice.owner(6n)),
       },
       ext({
         extAmount: -(ETHER / 5n - swapFeeOf(ETHER / 5n)),
         moorFee: swapFeeOf(ETHER / 5n),
         relayerFee: 3n * 10n ** 15n,
-        feeLaneMoorFee: FEE_LANE_MOOR_FEE,
         token: 0n,
         swapDataHash: SWAP_DATA_HASH,
       }),

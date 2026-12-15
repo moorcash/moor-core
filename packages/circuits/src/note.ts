@@ -13,6 +13,8 @@ export const NULLIFIER_TAG = tag('MOOR/v1/nf');
 export const OWNER_KEY_TAG = tag('MOOR/v1/owner');
 export const OWNER_D_TAG = tag('MOOR/v1/owner-d');
 export const RHO_TAG = tag('MOOR/v1/rho');
+export const LABEL_TAG = tag('MOOR/v1/label');
+export const LABEL_MIX_TAG = tag('MOOR/v1/label-mix');
 
 /** Note values are u128 (ADR-0022 D5). */
 export const VALUE_BITS = 128;
@@ -194,6 +196,8 @@ export interface Note {
   rho: bigint;
   /** 32 random bytes from the sender; rcm (and, outside this package, esk) are derived from it with rho. */
   rseed: Uint8Array;
+  /** The blinded deposit label the note carries inside P (ADR-0034 C3). */
+  label: bigint;
 }
 
 /** Domain bytes of PRF^expand over (rseed, rho), rcm 0x05, and esk 0x04 for note encryption. */
@@ -224,16 +228,55 @@ function assertValue(value: bigint): bigint {
 }
 
 /**
- * P = H(MOOR/v1/note-owner; owner, rho, rcm) (ADR-0030 P2): the part of a note commitment that hides its owner. A
- * contract that is given P can finish the note with a value it learns later (the swap surplus note) without
- * learning the owner.
+ * P = H(MOOR/v1/note-owner; owner, rho, rcm, label) (ADR-0030 P2, ADR-0034 C3): the part of a note commitment that
+ * hides its owner and label. A contract that is given P can finish the note with a value it learns later (the swap
+ * surplus note) without learning either.
  */
-export function noteOwnerCommitment(owner: bigint, rho: bigint, rcm: bigint): bigint {
+export function noteOwnerCommitment(
+  owner: bigint,
+  rho: bigint,
+  rcm: bigint,
+  label: bigint,
+): bigint {
   return hash(NOTE_OWNER_TAG, [
     assertFieldElement(owner, 'owner'),
     assertFieldElement(rho, 'rho'),
     assertFieldElement(rcm, 'rcm'),
+    assertFieldElement(label, 'label'),
   ]);
+}
+
+/**
+ * The label of a deposit's outputs, H(MOOR/v1/label; D, nf_0, s) (ADR-0034 C3, L1b). `nf0` is the deposit's first
+ * nullifier, which never repeats; the depositor's secret `s` keeps the label from being recomputed from public data.
+ */
+export function depositLabel(domain: bigint, nf0: bigint, secret: bigint): bigint {
+  return hash(LABEL_TAG, [
+    assertFieldElement(domain, 'domain'),
+    assertFieldElement(nf0, 'nf0'),
+    assertFieldElement(secret, 'secret'),
+  ]);
+}
+
+/** H(MOOR/v1/label-mix; a, b): the label of notes made from two different sources, which no set is expected to hold. */
+export function mixLabel(a: bigint, b: bigint): bigint {
+  return hash(LABEL_MIX_TAG, [assertFieldElement(a, 'a'), assertFieldElement(b, 'b')]);
+}
+
+/**
+ * The label a transaction gives its main outputs, as the circuit computes it: the common label of its real main
+ * inputs (mixed if they differ), mixed with the deposit label if it also deposits; the deposit label alone when no
+ * main input is real.
+ */
+export function mainOutputLabel(
+  realLabels: readonly bigint[],
+  isDeposit: boolean,
+  depositLabelValue: bigint,
+): bigint {
+  if (realLabels.length === 0) return depositLabelValue;
+  const [a, b] = realLabels;
+  const fromInputs = b === undefined || a === b ? a! : mixLabel(a!, b);
+  return isDeposit ? mixLabel(fromInputs, depositLabelValue) : fromInputs;
 }
 
 /** cm = H(MOOR/v1/note-cm; D, value, asset_id, P), from P as noteOwnerCommitment computes it. */
@@ -251,13 +294,13 @@ export function noteCommitmentFromOwner(
   ]);
 }
 
-/** cm = H(MOOR/v1/note-cm; D, value, asset_id, H(MOOR/v1/note-owner; owner, rho, rcm)) (ADR-0030 P2). */
+/** cm = H(MOOR/v1/note-cm; D, value, asset_id, H(MOOR/v1/note-owner; owner, rho, rcm, label)) (ADR-0030 P2). */
 export function noteCommitment(domain: bigint, note: Note): bigint {
   return noteCommitmentFromOwner(
     domain,
     note.value,
     note.assetId,
-    noteOwnerCommitment(note.owner, note.rho, noteRcm(note.rseed, note.rho)),
+    noteOwnerCommitment(note.owner, note.rho, noteRcm(note.rseed, note.rho), note.label),
   );
 }
 

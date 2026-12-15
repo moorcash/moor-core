@@ -38,6 +38,8 @@ export {
   OWNER_D_TAG,
   OWNER_KEY_TAG,
   RCM_EXPAND_DOMAIN,
+  LABEL_MIX_TAG,
+  LABEL_TAG,
   RHO_TAG,
   VALUE_BITS,
   assetIdOf,
@@ -46,11 +48,14 @@ export {
   bytesToBigIntBE,
   bytesToBigIntLE,
   deriveAccountKey,
+  depositLabel,
   deriveSpendingKey,
   diversifiedOwner,
   diversifierToField,
   domainValue,
   dummyNullifier,
+  mainOutputLabel,
+  mixLabel,
   nativeAssetId,
   noteCommitment,
   noteCommitmentFromOwner,
@@ -77,6 +82,7 @@ export type { ExtData } from './ext-data';
 export { encodeSwapData, encodeV3Path, swapDataHash, swapFeeOf, swapFeeOnTop } from './swap-data';
 export type { SwapData } from './swap-data';
 export {
+  ASSOC_TREE_DEPTH,
   FEE_INPUT_SLOT,
   FEE_OUTPUT_SLOT,
   MAIN_OUTPUTS,
@@ -86,10 +92,12 @@ export {
   publicSignalsOf,
 } from './joinsplit';
 export type {
+  AssociationProof,
   CircuitInput,
   JoinSplitRequest,
   JoinSplitWitness,
   MainOutputSpec,
   OutputSpec,
   SpendInput,
+  SurplusSpec,
 } from './joinsplit';
