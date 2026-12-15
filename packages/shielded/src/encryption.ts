@@ -27,19 +27,21 @@ import {
 import type { PaymentAddress, ViewingKeys } from './keys';
 
 /**
- * Note plaintext (proposal T3, layout L-full of key-hierarchy.md 5.4 with a u128 value and a fixed memo):
- *   version 1 || d 11 || value 16 (LE) || asset_id 32 (LE) || rseed 32 || memo 64
+ * Note plaintext (proposal T3, layout L-full of key-hierarchy.md 5.4 with a u128 value and a fixed memo), version 2
+ * with the note's blinded deposit label (ADR-0034 C4), 188 bytes:
+ *   version 2 || d 11 || value 16 (LE) || asset_id 32 (LE) || rseed 32 || label 32 (LE) || memo 64
+ * The recipient cannot recompute the label (it hides the source deposit) but needs it to spend the note.
  * rho is not sent: the circuit fixes it from the transaction's nullifiers, which are public, so the recipient
  * recomputes it. rcm and esk both come from rseed and rho, so a payer cannot pick an epk unrelated to the note.
  *
  * Ciphertext, the same size for every output, dummies included:
- *   epk 32 || AEAD(note key, plaintext) 156 + 16 || AEAD(outgoing key, esk || pk_d || owner_d) 96 + 16
+ *   epk 32 || AEAD(note key, plaintext) 188 + 16 || AEAD(outgoing key, esk || pk_d || owner_d) 96 + 16 = 348
  * No view tag: ADR-0010 has not ruled on one, so every output is trial-decrypted.
  */
-export const NOTE_PLAINTEXT_VERSION = 1;
+export const NOTE_PLAINTEXT_VERSION = 2;
 export const MEMO_BYTES = 64;
 const AEAD_TAG_BYTES = 16;
-const NOTE_PLAINTEXT_BYTES = 1 + DIVERSIFIER_BYTES + 16 + 32 + 32 + MEMO_BYTES;
+const NOTE_PLAINTEXT_BYTES = 1 + DIVERSIFIER_BYTES + 16 + 32 + 32 + 32 + MEMO_BYTES;
 const OUT_PLAINTEXT_BYTES = 32 + GROUP_ELEMENT_BYTES + 32;
 const NOTE_CIPHERTEXT_BYTES = NOTE_PLAINTEXT_BYTES + AEAD_TAG_BYTES;
 const OUT_CIPHERTEXT_BYTES = OUT_PLAINTEXT_BYTES + AEAD_TAG_BYTES;
@@ -84,6 +86,7 @@ function encodePlaintext(note: Note, diversifier: Uint8Array, memo: Uint8Array):
     bigIntToBytesLE(note.value, 16),
     bigIntToBytesLE(note.assetId, 32),
     note.rseed,
+    bigIntToBytesLE(note.label, 32),
     memo,
   );
 }
@@ -198,15 +201,16 @@ function openPlaintext(
   const plaintextValue = bytesToBigIntLE(take(16));
   const assetId = bytesToBigIntLE(take(32));
   const rseed = take(32);
+  const label = bytesToBigIntLE(take(32));
   const memo = take(MEMO_BYTES);
-  if (!isFieldElement(assetId)) return undefined;
+  if (!isFieldElement(assetId) || !isFieldElement(label)) return undefined;
   if (context.value !== undefined && plaintextValue !== 0n) return undefined;
   const value = context.value ?? plaintextValue;
 
   const esk = ephemeralSecret(rseed, context.rho);
   const expectedEpk = diversifiedBase(context.chain, diversifier).multiply(esk).toRawBytes();
   if (!bytesEqual(expectedEpk, epk)) return undefined;
-  const note: Note = { value, assetId, owner: owner(diversifier), rho: context.rho, rseed };
+  const note: Note = { value, assetId, owner: owner(diversifier), rho: context.rho, rseed, label };
   if (noteCommitment(context.domain, note) !== context.commitment) return undefined;
   return { note, diversifier, memo };
 }

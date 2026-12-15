@@ -2,14 +2,7 @@ import { decodeFunctionData, keccak256, zeroAddress } from 'viem';
 import type { Hex } from 'viem';
 import { describe, expect, it } from 'vitest';
 
-import {
-  FEE_OUTPUT_SLOT,
-  MAIN_OUTPUTS,
-  feeLaneMoorFeeFor,
-  moorFeeOnTop,
-  swapDataHash,
-  swapFeeOf,
-} from '@moor/circuits';
+import { FEE_OUTPUT_SLOT, MAIN_OUTPUTS, swapDataHash, swapFeeOf } from '@moor/circuits';
 import type { CircuitInput } from '@moor/circuits';
 import { poolAbi } from '@moor/contracts';
 
@@ -113,7 +106,6 @@ describe('private swap builder', () => {
       relayerFee: 0n,
       extAmount: -(500n - fee),
       moorFee: fee,
-      feeLaneMoorFee: 0n,
       token: BigInt(USDC),
     });
     expect(tx.extData.swapDataHash).toBe(swapDataHash(tx.swap!.data));
@@ -559,7 +551,7 @@ describe('private swap builder', () => {
     expect(() => one.builder.planSwap(terms)).toThrow(FeeNoteError);
     expect(() => one.builder.planSwap(unrelayed)).not.toThrow();
 
-    const feeLane = relayerFee + moorFeeOnTop(relayerFee);
+    const feeLane = relayerFee;
     const exact = await setup([
       [ETH, feeAsset],
       [feeLane, feeAsset],
@@ -587,9 +579,7 @@ describe('private swap builder', () => {
       relay: { relayerFee },
     });
     expect(tx.extData.token).toBe(0n);
-    // A swap always pays the fee lane's 0.10%, also on a native input (ADR-0030 P6).
-    expect(tx.fees.feeLaneMoorFee).toBe(moorFeeOnTop(relayerFee));
-    expect(tx.fees.feeLaneMoorFee).toBe(feeLaneMoorFeeFor(tx.extData));
+    // The fee lane pays the relayer fee with no MOOR fee on it, also on a native input (ADR-0033 F1).
     expect(tx.spends.map((n) => n.note.value)).toEqual([ETH, ETH / 10n]);
     expect(Buffer.from(tx.swap!.data.path.subarray(0, 20)).toString('hex')).toBe(
       WETH.slice(2).toLowerCase(),
@@ -597,9 +587,7 @@ describe('private swap builder', () => {
     pool.swapRate = [3_000n, 10n ** 15n];
     pool.include(tx);
     await scanner.sync();
-    expect(scanner.balance(feeAsset)).toBe(
-      ETH / 2n + ETH / 10n - relayerFee - tx.fees.feeLaneMoorFee,
-    );
+    expect(scanner.balance(feeAsset)).toBe(ETH / 2n + ETH / 10n - relayerFee);
     expect(scanner.balance(usdcAsset)).toBe(
       ((ETH / 2n - swapFeeOf(ETH / 2n)) * 3_000n) / 10n ** 15n,
     );

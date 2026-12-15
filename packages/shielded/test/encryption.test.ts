@@ -45,6 +45,7 @@ function noteTo(address: PaymentAddress, value = 1_234_567n): Note {
     owner: address.ownerD,
     rho,
     rseed: crypto.getRandomValues(new Uint8Array(32)),
+    label: 0x1abe1n,
   };
 }
 

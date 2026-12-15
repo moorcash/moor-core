@@ -23,8 +23,11 @@ import type {
  * Version 2 (ADR-0030) clears everything version 1 saved and starts a clean scan: version 1 held notes under the
  * Sponge6 commitment with three outputs per transaction, which no pool of the nested-commitment design can hold, so
  * nothing in it could be spent there. Holds are cleared with it.
+ *
+ * Version 3 (ADR-0034) clears everything again: notes now carry a deposit label inside P, so no note saved before it
+ * opens under the labelled commitment, and the pool it came from runs the old circuit.
  */
-export const STORE_SCHEMA_VERSION = 2;
+export const STORE_SCHEMA_VERSION = 3;
 
 /** Format byte of every sealed record; a record with another one is refused rather than misread. */
 const RECORD_VERSION = 1;
@@ -59,6 +62,12 @@ const MIGRATIONS: ((db: IDBDatabase) => void)[] = [
       db.createObjectStore(name);
     }
     db.createObjectStore(SWAPS);
+  },
+  (db) => {
+    for (const name of ALL_STORES) {
+      db.deleteObjectStore(name);
+      db.createObjectStore(name);
+    }
   },
 ];
 
@@ -386,6 +395,7 @@ function decodeNote(plaintext: Uint8Array): Omit<OwnedNote, 'spent'> {
       owner: big(note.owner),
       rho: big(note.rho),
       rseed: bytes(note.rseed),
+      label: big(note.label),
     },
     diversifier: bytes(v.diversifier),
     position: Number(v.position),

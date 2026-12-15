@@ -70,6 +70,9 @@ const assetOf = (token: Address) =>
  * and the surplus note when a swap pays above minOut; one block per transaction. `fund` mints notes out of thin air;
  * `include` lands a PreparedTransaction exactly as built, a swap at `swapRate` (output per input, as a fraction).
  */
+/** The deposit label of every note `fund` makes unless told otherwise. */
+export const FUND_LABEL = 0x5eedn;
+
 export class FakeChain implements PoolEventSource {
   readonly log: PoolEvent[] = [];
   readonly tree = new IncrementalMerkleTree();
@@ -81,13 +84,17 @@ export class FakeChain implements PoolEventSource {
   private readonly roots = new Set<bigint>();
   swapRate: [bigint, bigint] = [1n, 1n];
 
-  fund(keys: ViewingKeys, notes: [bigint, bigint][]): void {
+  /**
+   * Funds `keys` with notes of [value, asset_id] or [value, asset_id, label]; the label defaults to FUND_LABEL, as if
+   * every note came from one deposit.
+   */
+  fund(keys: ViewingKeys, notes: ([bigint, bigint] | [bigint, bigint, bigint])[]): void {
     for (let i = 0; i < notes.length; i += 5) {
       const nullifiers: [bigint, bigint, bigint] = [randomField(), randomField(), randomField()];
-      const outputs = notes.slice(i, i + 5);
+      const outputs: ([bigint, bigint] | [bigint, bigint, bigint])[] = notes.slice(i, i + 5);
       while (outputs.length < 5) outputs.push([0n, feeAsset]);
       const ciphertexts: Uint8Array[] = [];
-      const commitments = outputs.map(([value, assetId], j) => {
+      const commitments = outputs.map(([value, assetId, label], j) => {
         const to = newPaymentAddress(keys);
         const note = {
           value,
@@ -95,6 +102,7 @@ export class FakeChain implements PoolEventSource {
           owner: to.ownerD,
           rho: outputRho(nullifiers, j),
           rseed: crypto.getRandomValues(new Uint8Array(32)),
+          label: label ?? FUND_LABEL,
         };
         ciphertexts.push(encryptNote({ note, recipient: to, domain, ovk: new Uint8Array(32) }));
         return noteCommitment(domain, note);

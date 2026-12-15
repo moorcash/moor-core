@@ -80,6 +80,7 @@ async function aliceScanner(): Promise<Scanner> {
       owner: to.ownerD,
       rho: outputRho(nullifiers, j),
       rseed: new Uint8Array(32).fill(j + 1),
+      label: 0x1abe1n,
     };
     const commitment = noteCommitment(domain, note);
     events.push({
@@ -131,7 +132,6 @@ function decode(data: `0x${string}`) {
       recipient: string;
       extAmount: bigint;
       moorFee: bigint;
-      feeLaneMoorFee: bigint;
       relayerFee: bigint;
       refund: bigint;
       token: string;
@@ -172,7 +172,6 @@ describe('transaction builder', () => {
       extAmount: 0n,
       token: 0n,
       moorFee: 0n,
-      feeLaneMoorFee: 0n,
       recipient: 0n,
     });
     const [, , ciphertexts] = decode(tx.data);
@@ -220,7 +219,7 @@ describe('transaction builder', () => {
       relay: { relayerFee: 2n * 10n ** 15n },
     });
     expect(tx.fees.relayerFee).toBe(2n * 10n ** 15n);
-    expect(tx.fees.feeLaneMoorFee).toBe(moorFeeOf(2n * 10n ** 15n + tx.fees.feeLaneMoorFee));
+    // No MOOR fee on the relayer fee (ADR-0033 F1): the fee lane pays exactly the relayer fee.
     expect(tx.spends.map((n) => n.note.assetId)).toEqual([usdcAsset, feeAsset]);
   });
 

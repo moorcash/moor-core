@@ -271,7 +271,7 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
       alicePool.send({ to: bobAddress, token: usdc, amount: 250n * USDC_UNIT }),
     );
     expect(send.extData.token).toBe(0n);
-    expect(send.fees).toEqual({ moorFee: 0n, feeLaneMoorFee: 0n, relayerFee: 0n, refund: 0n });
+    expect(send.fees).toEqual({ moorFee: 0n, relayerFee: 0n, refund: 0n });
     await submit(aliceWallet, 'private send', send);
     await aliceScanner.sync();
     expect(aliceScanner.balance(usdcAsset)).toBe(750n * USDC_UNIT);
@@ -324,7 +324,6 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
         relay: { relayerFee },
       }),
     );
-    expect(send.fees.feeLaneMoorFee).toBeGreaterThan(0n);
     const balanceBefore = await client.getBalance({ address: relayer.account.address });
     const hash = await submit(relayer, 'relayed send', send);
     const receipt = await client.getTransactionReceipt({ hash });
@@ -333,9 +332,7 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
       relayerFee - spentOnGas,
     );
     await aliceScanner.sync();
-    expect(aliceScanner.balance(pool.feeAsset)).toBe(
-      parseEther('2') - relayerFee - send.fees.feeLaneMoorFee,
-    );
+    expect(aliceScanner.balance(pool.feeAsset)).toBe(parseEther('2') - relayerFee);
     const carolScanner = await scannerFor(carol);
     await carolScanner.sync();
     expect(carolScanner.balance(usdcAsset)).toBe(50n * USDC_UNIT);

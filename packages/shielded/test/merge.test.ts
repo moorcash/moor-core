@@ -1,8 +1,6 @@
 import { zeroAddress } from 'viem';
 import { describe, expect, it } from 'vitest';
 
-import { feeLaneMoorFeeFor } from '@moor/circuits';
-
 import {
   InsufficientFundsError,
   MemoryStore,
@@ -57,23 +55,40 @@ async function setup(usdcNotes: bigint[], eth: bigint[] = [ETH]) {
 describe('note merging', () => {
   it('plans no merge when two notes cover the payment, one per extra note otherwise', async () => {
     const { builder } = await setup([400n, 300n, 200n, 100n]);
-    expect(builder.planSend({ token: USDC, amount: 400n })).toEqual({ notes: 1, merges: 0 });
-    expect(builder.planSend({ token: USDC, amount: 700n })).toEqual({ notes: 2, merges: 0 });
-    expect(builder.planSend({ token: USDC, amount: 701n })).toEqual({ notes: 3, merges: 1 });
-    expect(builder.planSend({ token: USDC, amount: 1_000n })).toEqual({ notes: 4, merges: 2 });
+    expect(builder.planSend({ token: USDC, amount: 400n })).toEqual({
+      notes: 1,
+      merges: 0,
+      mixesLabels: false,
+    });
+    expect(builder.planSend({ token: USDC, amount: 700n })).toEqual({
+      notes: 2,
+      merges: 0,
+      mixesLabels: false,
+    });
+    expect(builder.planSend({ token: USDC, amount: 701n })).toEqual({
+      notes: 3,
+      merges: 1,
+      mixesLabels: false,
+    });
+    expect(builder.planSend({ token: USDC, amount: 1_000n })).toEqual({
+      notes: 4,
+      merges: 2,
+      mixesLabels: false,
+    });
     expect(() => builder.planSend({ token: USDC, amount: 1_001n })).toThrow(InsufficientFundsError);
   });
 
-  it('counts a native withdrawal through a relayer without the part its fee lane pays', async () => {
+  it('counts a native withdrawal by its amount entered; the relayer fee comes from the fee lane', async () => {
     const { builder } = await setup([], [ETH, ETH, ETH]);
-    const relay = { relayerFee: 10n ** 15n };
-    expect(builder.planWithdraw({ token: zeroAddress, amount: 2n * ETH, relay })).toEqual({
+    expect(builder.planWithdraw({ token: zeroAddress, amount: 2n * ETH })).toEqual({
       notes: 2,
       merges: 0,
+      mixesLabels: false,
     });
     expect(builder.planWithdraw({ token: zeroAddress, amount: 2n * ETH + 1n })).toEqual({
       notes: 3,
       merges: 1,
+      mixesLabels: false,
     });
   });
 
@@ -100,7 +115,7 @@ describe('note merging', () => {
         relayerFee: 0n,
         token: 0n,
       });
-      expect(merge.fees).toEqual({ moorFee: 0n, feeLaneMoorFee: 0n, relayerFee: 0n, refund: 0n });
+      expect(merge.fees).toEqual({ moorFee: 0n, relayerFee: 0n, refund: 0n });
       values.push(merge.spends.map((n) => n.note.value));
       pool.include(merge);
       await scanner.sync();
@@ -123,19 +138,18 @@ describe('note merging', () => {
     expect(payment.spends.map((n) => n.note.value)).toEqual([200n, 200n]);
   });
 
-  it("pays the relayer from the fee lane on a relayed merge, with the fee lane's MOOR fee and no other", async () => {
+  it('pays the relayer from the fee lane on a relayed merge, with no MOOR fee', async () => {
     const { pool, scanner, builder } = await setup([300n, 200n, 100n]);
     const relayerFee = 3n * 10n ** 15n;
     const merge = await builder.merge({ token: USDC, amount: 550n, relay: { relayerFee } });
     expect(merge.fees.relayerFee).toBe(relayerFee);
     expect(merge.fees.moorFee).toBe(0n);
-    expect(merge.fees.feeLaneMoorFee).toBe(feeLaneMoorFeeFor(merge.extData));
     expect(merge.spends.map((n) => n.note.assetId)).toEqual([usdcAsset, usdcAsset, feeAsset]);
 
     pool.include(merge);
     await scanner.sync();
     expect(scanner.balance(usdcAsset)).toBe(600n);
-    expect(scanner.balance(feeAsset)).toBe(ETH - relayerFee - merge.fees.feeLaneMoorFee);
+    expect(scanner.balance(feeAsset)).toBe(ETH - relayerFee);
     // The merged note (100 + 200) is Alice's: her scanner found it at a new leaf.
     expect(scanner.notes().some((n) => n.note.value === 300n && n.position >= 5)).toBe(true);
   });
@@ -162,7 +176,11 @@ describe('holds across a reload', () => {
 
     pool.include(tx);
     await scanner.sync();
-    expect(builder.planSend({ token: USDC, amount: 1n })).toEqual({ notes: 1, merges: 0 });
+    expect(builder.planSend({ token: USDC, amount: 1n })).toEqual({
+      notes: 1,
+      merges: 0,
+      mixesLabels: false,
+    });
     expect(holds().size).toBe(0);
   });
 });

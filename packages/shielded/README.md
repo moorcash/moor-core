@@ -180,14 +180,17 @@ chains are refused. Decoding refuses uppercase, a bad checksum or padding, the w
 a non-canonical or identity `pk_d`, and `owner_d >= r`.
 
 **Notes and encryption (proposal T3, key-hierarchy.md 5.4, layout L-full).**
-Plaintext `version 1 || d 11 || value 16 LE || asset_id 32 LE || rseed 32 || memo 64` (156 bytes). rho is not sent:
+Plaintext `version 2 || d 11 || value 16 LE || asset_id 32 LE || rseed 32 || label 32 LE || memo 64` (188 bytes; the
+label is the note's blinded deposit label, ADR-0034 C4, which the recipient needs to spend the note and cannot
+recompute). rho is not sent:
 the circuit fixes it from the transaction's three nullifiers, which the pool logs, so the scanner recomputes it.
-Every note uses the nested commitment of ADR-0030 P2, `H(note-cm; D, value, asset_id, H(note-owner; owner, rho, rcm))`,
+Every note uses the nested commitment of ADR-0030 P2 with the label of ADR-0034,
+`H(note-cm; D, value, asset_id, H(note-owner; owner, rho, rcm, label))`,
 from `@moor/circuits`.
 `esk = PRF^expand(rseed, 0x04 || rho)` and `rcm = PRF^expand(rseed, 0x05 || rho)` (domain bytes 0x04 and 0x05),
 `epk = [esk] g_d`, `key = BLAKE2b-256(personal "MOOR_v1_NoteKDF_", [esk] pk_d || epk)`, ChaCha20-Poly1305 with a zero
 nonce (each key encrypts one message). The outgoing part encrypts `esk || pk_d || owner_d` under
-`ock = BLAKE2b-256(personal "MOOR_v1_OutKey__", ovk || cm || epk)`. Ciphertext: `epk 32 || 172 || 112` = **316 bytes
+`ock = BLAKE2b-256(personal "MOOR_v1_OutKey__", ovk || cm || epk)`. Ciphertext: `epk 32 || 204 || 112` = **348 bytes
 for every output**, dummies included. `ExtData.ciphertextHashes[i] = keccak256(ciphertext_i)`, which `Pool.transact`
 recomputes. Trial decryption takes `d` from the plaintext and accepts the note only if `epk == [esk] g_d`, `owner_d`
 recomputes from `ok` and `d`, and the commitment recomputes to the one the pool logged. No view tag (ADR-0010 has not
@@ -214,10 +217,15 @@ Zero-value outputs are ignored. A note is spent when its nullifier `H(nf; D, nk,
 - Private send: `extAmount = 0`, `token = 0` in ExtData so the asset is not shown, no MOOR fee; the recipient gets the
   whole amount, change goes to a fresh address of the sender.
 - Withdrawal: `amount` is the amount entered E; `moorFee = moorFeeOf(E)` (0.10%, nearest unit, halves up); the
-  recipient receives `E - moorFee`. For a native-coin withdrawal through a relayer, E also covers the relayer fee and
-  refund.
+  recipient receives `E - moorFee`. The relayer fee and refund come from the fee lane, outside E and with no MOOR
+  fee (ADR-0033), also for the native coin. `association` proves the notes' label against a set (ADR-0034 C8); the
+  default is root 0, no proof.
 - Fee lane: dummy in and out when self-submitting. With `relay` terms it spends one native note for
-  `relayerFee + refund + feeLaneMoorFee` (`feeLaneMoorFeeFor`) and returns the change.
+  `relayerFee + refund` and returns the change.
+- Labels (ADR-0034 C3): a deposit draws a fresh secret, so its notes get a label nobody can recompute from public
+  data; other transactions give their main outputs the label of their real inputs. Note selection takes notes of
+  one label when that label alone covers the amount; otherwise it mixes labels, and `planSend`, `planWithdraw` and
+  `planSwap` report `mixesLabels` so the app can say so first.
 - Every output, dummies included, gets a ciphertext; then ExtData, `buildJoinSplit`, the proof, and
   `encodeFunctionData(poolAbi, 'transact', ...)`. Every proof has four main outputs (ADR-0030 P3); a send pays up to
   three addresses (`sendMany`) and keeps one slot for its change.
@@ -311,8 +319,8 @@ Where the documents fix a detail, it is followed; these are the open points this
    C4 did for `MOOR_v1_SigSeed_`) and `MOOR_v1_OutKey__` for the outgoing key.
 6. **esk.** `PRF^expand(rseed, 0x04 || rho)` with MOOR's `MOOR_v1_ExpandSd` PRF, the same function as `rcm` with
    domain byte 0x04, reduced to a nonzero scalar.
-7. **Layout L-full with a 64-byte memo** (decision K-16 is open): 316 bytes per output, 1,580 per transaction (five
-   outputs), plus 316 for a swap's surplus note, no view tag.
+7. **Layout L-full with a 64-byte memo and a 32-byte label** (decision K-16 is open; the label is ADR-0034 C4): 348
+   bytes per output, 1,740 per transaction (five outputs), plus 348 for a swap's surplus note, no view tag.
 8. **Byte order** in the plaintext: value and asset id little-endian.
 9. **rho not in the plaintext**: recomputed from the logged nullifiers.
 10. **Zero-value outputs** are ignored by the scanner and not shown.

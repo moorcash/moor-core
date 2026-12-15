@@ -570,7 +570,13 @@ export function relayBody(chainId: number, tx: PreparedTransaction) {
     throw new Error('the calldata is not a Pool.transact or Pool.swap call');
   }
   const [txn, ext] = args as unknown as [
-    { proof: Hex; root: bigint; nullifiers: readonly bigint[]; commitments: readonly bigint[] },
+    {
+      proof: Hex;
+      root: bigint;
+      nullifiers: readonly bigint[];
+      commitments: readonly bigint[];
+      assocRoot: bigint;
+    },
     {
       recipient: Address;
       relayer: Address;
@@ -578,7 +584,6 @@ export function relayBody(chainId: number, tx: PreparedTransaction) {
       relayerFee: bigint;
       refund: bigint;
       moorFee: bigint;
-      feeLaneMoorFee: bigint;
       deadline: bigint;
       token: Address;
       ciphertextHashes: readonly Hex[];
@@ -593,6 +598,7 @@ export function relayBody(chainId: number, tx: PreparedTransaction) {
       root: txn.root.toString(),
       nullifiers: txn.nullifiers.map(String),
       commitments: txn.commitments.map(String),
+      assocRoot: txn.assocRoot.toString(),
     },
     extData: {
       recipient: ext.recipient,
@@ -601,7 +607,6 @@ export function relayBody(chainId: number, tx: PreparedTransaction) {
       relayerFee: ext.relayerFee.toString(),
       refund: ext.refund.toString(),
       moorFee: ext.moorFee.toString(),
-      feeLaneMoorFee: ext.feeLaneMoorFee.toString(),
       deadline: ext.deadline.toString(),
       token: ext.token,
       ciphertextHashes: [...ext.ciphertextHashes],

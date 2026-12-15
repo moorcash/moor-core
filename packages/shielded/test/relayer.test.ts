@@ -45,7 +45,6 @@ function prepared(
     relayerFee,
     refund: 0n,
     moorFee: 0n,
-    feeLaneMoorFee: relayerFee / 1000n,
     deadline: 2_000_000_000n,
     token: zeroAddress,
     ciphertextHashes: [
@@ -66,6 +65,7 @@ function prepared(
         root: 7n,
         nullifiers,
         commitments: [4n, 5n, 6n, 7n, 8n],
+        assocRoot: 0n,
       },
       extData,
       ['0xaa', '0xbb', '0xcc', '0xdd', '0xee'],
@@ -87,7 +87,8 @@ function prepared(
     nullifiers,
     commitments: [4n, 5n, 6n, 7n, 8n],
     spends: [],
-    fees: { moorFee: 0n, feeLaneMoorFee: relayerFee / 1000n, relayerFee, refund: 0n },
+    fees: { moorFee: 0n, relayerFee, refund: 0n },
+    assocRoot: 0n,
   };
 }
 

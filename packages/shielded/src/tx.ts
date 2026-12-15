@@ -9,9 +9,11 @@ import {
   diversifierToField,
   dummyNote,
   encodeV3Path,
+  PUBLIC_INPUTS,
+  depositLabel,
   extDataHash,
-  feeLaneMoorFeeFor,
   isFieldElement,
+  mainOutputLabel,
   MAX_VALUE,
   moorFeeOf,
   noteOwnerCommitment,
@@ -23,7 +25,14 @@ import {
   swapFeeOf,
   bytesToBigIntLE,
 } from '@moor/circuits';
-import type { ExtData, JoinSplitRequest, Note, SpendInput, SwapData } from '@moor/circuits';
+import type {
+  AssociationProof,
+  ExtData,
+  JoinSplitRequest,
+  Note,
+  SpendInput,
+  SwapData,
+} from '@moor/circuits';
 import { poolAbi } from '@moor/contracts';
 import { randomBytes } from '@noble/hashes/utils';
 import { encodeFunctionData, getAddress, hexToBytes, isAddress, zeroAddress } from 'viem';
@@ -157,8 +166,13 @@ export interface PreparedTransaction {
   commitments: readonly [bigint, bigint, bigint, bigint, bigint];
   /** The notes this transaction spends; they show as spent once the scanner sees the nullifiers. */
   spends: readonly OwnedNote[];
-  /** MOOR fee in the main lane's asset (the 0.10% on a withdrawal, the 0.20% on a swap) and in native coin on the fee lane. */
-  fees: { moorFee: bigint; feeLaneMoorFee: bigint; relayerFee: bigint; refund: bigint };
+  /**
+   * MOOR fee in the main lane's asset (the 0.10% on a withdrawal, the 0.20% on a swap); the relayer fee and refund
+   * the fee lane pays in native coin carry none (ADR-0033 F1).
+   */
+  fees: { moorFee: bigint; relayerFee: bigint; refund: bigint };
+  /** Root of the association set the proof used, 0 for none (ADR-0034). */
+  assocRoot: bigint;
   /** Set on a Private Swap. */
   swap?: PreparedSwap;
 }
@@ -177,8 +191,8 @@ export class InsufficientFundsError extends Error {
 }
 
 /**
- * No single native-coin note outside the main lane's inputs covers the fee lane (the relayer fee and the fee lane's
- * 0.10%, ADR-0030 P6), even if the native balance as a whole does.
+ * No single native-coin note outside the main lane's inputs covers the fee lane (the relayer fee and any refund), even
+ * if the native balance as a whole does.
  */
 export class FeeNoteError extends InsufficientFundsError {
   override name = 'FeeNoteError';
@@ -194,6 +208,11 @@ export interface SpendPlan {
   notes: number;
   /** Merge transactions needed before the payment; zero when two notes or fewer cover it. */
   merges: number;
+  /**
+   * The notes come from more than one deposit label, so the new notes get a mixed label that no published set is
+   * expected to hold (ADR-0034 C3). The wallet should say so before going ahead.
+   */
+  mixesLabels: boolean;
 }
 
 interface OutputPlan {
@@ -221,11 +240,10 @@ interface Plan {
   mainInputs: OwnedNote[];
   /** At most MAIN_OUTPUTS; the builder pads the rest with zero-value notes to this account. */
   mainOutputs: OutputPlan[];
-  ext: Omit<
-    ExtData,
-    'relayer' | 'deadline' | 'ciphertextHashes' | 'feeLaneMoorFee' | 'swapDataHash'
-  >;
+  ext: Omit<ExtData, 'relayer' | 'deadline' | 'ciphertextHashes' | 'swapDataHash'>;
   swap?: SwapTerms;
+  /** Proves the labels against this association set; root 0 (no proof) when omitted. */
+  association?: AssociationProof;
 }
 
 export interface TransactionBuilderOptions {
@@ -365,20 +383,13 @@ export class TransactionBuilder {
       terms.minOut,
     );
     if (params.relay !== undefined && params.relay.relayerFee > 0n) {
-      const relayerFee = params.relay.relayerFee;
-      const feeLaneMoorFee = feeLaneMoorFeeFor({
-        extAmount: -terms.amountIn,
-        token: addressInt(terms.tokenIn),
-        relayerFee,
-        refund: 0n,
-        swapDataHash: 1n,
-      });
       // Every note that covers the amount stays out of the fee lane's reach, as swap() leaves its main inputs out.
-      this.selectFeeNote(relayerFee + feeLaneMoorFee, covering);
+      this.selectFeeNote(params.relay.relayerFee, covering);
     }
     return {
       notes: covering.length,
       merges: Math.max(0, covering.length - MAX_MAIN_INPUTS),
+      mixesLabels: mixesLabels(covering),
       amountIn: terms.amountIn,
       swapFee: terms.swapFee,
       inProof: layout.inProof,
@@ -504,14 +515,16 @@ export class TransactionBuilder {
 
   /**
    * Withdraws to a 0x address. `amount` is the amount entered E: it leaves the notes, the MOOR fee is 0.10% of it
-   * (ADR-0019 R1, rounded as ADR-0025) and the recipient receives the rest. For a native-coin withdrawal through a
-   * relayer, E also covers the relayer fee and refund, which the fee lane pays in the same coin.
+   * (ADR-0019 R1, rounded as ADR-0025) and the recipient receives the rest. Through a relayer, the fee lane pays the
+   * relayer fee and refund from a separate native-coin note, outside E and with no MOOR fee (ADR-0033). With
+   * `association`, the proof shows the notes' label is in that set (ADR-0034 C8).
    */
   async withdraw(params: {
     recipient: Address;
     token: Address;
     amount: bigint;
     relay?: FeeLaneTerms;
+    association?: AssociationProof;
   }): Promise<PreparedTransaction> {
     assertAmount(params.amount);
     if (!isAddress(params.recipient) || getAddress(params.recipient) === zeroAddress) {
@@ -522,15 +535,14 @@ export class TransactionBuilder {
     const relayerFee = params.relay?.relayerFee ?? 0n;
     const refund = params.relay?.refund ?? 0n;
     const moorFee = moorFeeOf(params.amount);
-    const leavingNotes = withdrawalFromNotes(token, params.amount, params.relay);
-    const paidOut = leavingNotes - moorFee;
+    const paidOut = params.amount - moorFee;
     if (paidOut <= 0n) throw new RangeError('the amount does not cover the fees');
-    const inputs = this.selectNotes(assetId, leavingNotes);
+    const inputs = this.selectNotes(assetId, params.amount);
     return this.build({
       kind: 'withdraw',
       assetId,
       mainInputs: inputs,
-      mainOutputs: [this.toSelf(sum(inputs) - leavingNotes), this.toSelf(0n)],
+      mainOutputs: [this.toSelf(sum(inputs) - params.amount), this.toSelf(0n)],
       ext: {
         recipient: addressInt(params.recipient),
         extAmount: -paidOut,
@@ -539,6 +551,7 @@ export class TransactionBuilder {
         moorFee,
         token: addressInt(token),
       },
+      ...(params.association ? { association: params.association } : {}),
     });
   }
 
@@ -548,11 +561,10 @@ export class TransactionBuilder {
     return this.plan(this.assetOf(getAddress(params.token)), params.amount);
   }
 
-  /** As planSend, for a withdrawal of the amount entered (a native-coin one through a relayer leaves its fee aside). */
-  planWithdraw(params: { token: Address; amount: bigint; relay?: FeeLaneTerms }): SpendPlan {
+  /** As planSend, for a withdrawal of the amount entered (the relayer fee and refund come from the fee lane). */
+  planWithdraw(params: { token: Address; amount: bigint }): SpendPlan {
     assertAmount(params.amount);
-    const token = getAddress(params.token);
-    return this.plan(this.assetOf(token), withdrawalFromNotes(token, params.amount, params.relay));
+    return this.plan(this.assetOf(getAddress(params.token)), params.amount);
   }
 
   /**
@@ -590,8 +602,13 @@ export class TransactionBuilder {
   }
 
   private plan(assetId: bigint, amount: bigint): SpendPlan {
-    const notes = this.covering(assetId, amount).length;
-    return { notes, merges: Math.max(0, notes - MAX_MAIN_INPUTS) };
+    const covering = this.covering(assetId, amount);
+    const notes = covering.length;
+    return {
+      notes,
+      merges: Math.max(0, notes - MAX_MAIN_INPUTS),
+      mixesLabels: mixesLabels(covering),
+    };
   }
 
   private assetOf(token: Address): bigint {
@@ -619,7 +636,11 @@ export class TransactionBuilder {
     return chosen;
   }
 
-  /** The fewest notes, largest first, whose sum covers `amount`; InsufficientFundsError when all of them do not. */
+  /**
+   * The fewest notes, largest first, whose sum covers `amount`, taken from one deposit label when any label alone
+   * covers it, so the new notes keep that label (ADR-0034 C3); otherwise from every label, which mixes them.
+   * InsufficientFundsError when all the notes together do not cover it.
+   */
   private covering(assetId: bigint, amount: bigint): OwnedNote[] {
     const { keys } = this.options;
     const candidates = this.spendable()
@@ -628,12 +649,17 @@ export class TransactionBuilder {
         (n) => n.note.owner === diversifiedOwner(keys.ownerKey, diversifierToField(n.diversifier)),
       )
       .sort((a, b) => (a.note.value === b.note.value ? 0 : a.note.value > b.note.value ? -1 : 1));
-    const chosen: OwnedNote[] = [];
+    const byLabel = new Map<bigint, OwnedNote[]>();
     for (const note of candidates) {
-      if (sum(chosen) >= amount) break;
-      chosen.push(note);
+      byLabel.set(note.note.label, [...(byLabel.get(note.note.label) ?? []), note]);
     }
-    if (sum(chosen) < amount) {
+    let best: OwnedNote[] | undefined;
+    for (const group of byLabel.values()) {
+      const chosen = largestFirst(group, amount);
+      if (chosen && (!best || chosen.length < best.length)) best = chosen;
+    }
+    const chosen = best ?? largestFirst(candidates, amount);
+    if (!chosen) {
       throw new InsufficientFundsError(
         `insufficient shielded balance: ${sum(candidates)} available, ${amount} needed`,
       );
@@ -668,10 +694,8 @@ export class TransactionBuilder {
   private async build(plan: Plan): Promise<PreparedTransaction> {
     const { keys, pool, scanner, prover } = this.options;
     const { relayerFee, refund } = plan.ext;
-    // Only whether the transaction is a swap matters to the fee lane's MOOR fee (ADR-0030 P6); the real hash needs the
-    // nullifiers, which depend on the fee note this fee selects.
-    const feeLaneMoorFee = feeLaneMoorFeeFor({ ...plan.ext, swapDataHash: plan.swap ? 1n : 0n });
-    const feeLaneOut = relayerFee + refund + feeLaneMoorFee;
+    // The fee lane pays the relayer fee and refund with no MOOR fee on them (ADR-0033 F1).
+    const feeLaneOut = relayerFee + refund;
 
     let feeInput: SpendInput;
     let feeOutput: OutputPlan;
@@ -708,6 +732,16 @@ export class TransactionBuilder {
     ];
     const outputPlans = [...mainOutputPlans, feeOutput];
     const assetOut = plan.swap?.assetOut ?? 0n;
+    // The labels the circuit gives the outputs (ADR-0034 C3): computed here too, since each ciphertext carries its
+    // note's label and the ciphertext hashes go into ExtData before the proof. A deposit's secret makes its label
+    // impossible to recompute from public data.
+    const depositSecret = randomField();
+    const mainLabel = mainOutputLabel(
+      // As in the circuit, only real (non-zero) inputs pass a label on.
+      plan.mainInputs.filter((n) => n.note.value > 0n).map((n) => n.note.label),
+      plan.ext.extAmount > 0n,
+      depositLabel(pool.domain, nullifiers[0], depositSecret),
+    );
     const outputs: Note[] = outputPlans.map((out, j) => ({
       value: out.value,
       assetId:
@@ -715,6 +749,7 @@ export class TransactionBuilder {
       owner: out.recipient.ownerD,
       rho: outputRho(nullifiers, j),
       rseed: randomBytes(32),
+      label: j === FEE_OUTPUT_SLOT ? feeInput.note.label : mainLabel,
     }));
     const ciphertexts = outputs.map((note, j) =>
       encryptNote({
@@ -726,12 +761,11 @@ export class TransactionBuilder {
       }),
     );
 
-    const swap = plan.swap && this.surplus(plan.swap, nullifiers);
+    const swap = plan.swap && this.surplus(plan.swap, nullifiers, mainLabel);
 
     const ext: ExtData = {
       ...plan.ext,
       relayer: 0n,
-      feeLaneMoorFee,
       deadline: this.now() + (this.options.validFor ?? 3600n),
       ciphertextHashes: ciphertexts.map(ciphertextHash) as unknown as ExtData['ciphertextHashes'],
       swapDataHash: swap ? swapDataHash(swap.data) : 0n,
@@ -773,12 +807,18 @@ export class TransactionBuilder {
       publicAssetOut: publicAmountOut === 0n ? 0n : assetOut,
       relayerFee,
       refund,
-      feeLaneMoorFee,
       extDataHash: extDataHash(ext),
+      depositSecret,
+      association: plan.association,
+      surplus: swap?.owner,
     });
     witness.nullifiers.forEach((nf, i) => {
       if (nf !== nullifiers[i]) throw new Error('nullifier mismatch with the witness builder');
     });
+    if (witness.mainLabel !== mainLabel || (swap && witness.surplusP !== swap.data.surplusP)) {
+      throw new Error('label mismatch with the witness builder');
+    }
+    const assocRoot = witness.publicSignals[PUBLIC_INPUTS.indexOf('assocRoot')]!;
 
     const { proof, publicSignals } = await prover.prove(witness.input);
     if (publicSignals.join() !== witness.publicSignals.join()) {
@@ -789,6 +829,7 @@ export class TransactionBuilder {
       root: witness.publicSignals[0]!,
       nullifiers: witness.nullifiers,
       commitments: witness.commitments,
+      assocRoot,
     };
     const extArg = {
       recipient: addressOf(ext.recipient),
@@ -797,7 +838,6 @@ export class TransactionBuilder {
       relayerFee: ext.relayerFee,
       refund: ext.refund,
       moorFee: ext.moorFee,
-      feeLaneMoorFee: ext.feeLaneMoorFee,
       deadline: ext.deadline,
       token: addressOf(ext.token),
       ciphertextHashes: ext.ciphertextHashes.map(word) as unknown as [Hex, Hex, Hex, Hex, Hex],
@@ -844,7 +884,8 @@ export class TransactionBuilder {
       nullifiers: witness.nullifiers,
       commitments: witness.commitments,
       spends: [...plan.mainInputs, ...feeSpend],
-      fees: { moorFee: ext.moorFee, feeLaneMoorFee, relayerFee, refund },
+      fees: { moorFee: ext.moorFee, relayerFee, refund },
+      assocRoot,
       ...(plan.swap &&
         swap && {
           swap: {
@@ -865,17 +906,17 @@ export class TransactionBuilder {
 
   /**
    * The surplus note's owner part and ciphertext, made before the swap (proposal 5.2): rho_s is the rho of output
-   * index 5, rcm_s comes from a fresh rseed, and P_s = H(note-owner; owner, rho_s, rcm_s) goes into SwapData. The
-   * pool finishes the note with the surplus it measures. The circuit cannot check rho_s; a wrong one only hurts this
-   * account, since nullifiers are bound to positions.
+   * index 5, rcm_s comes from a fresh rseed, and P_s = H(note-owner; owner, rho_s, rcm_s, label) goes into SwapData,
+   * with the main outputs' label. The circuit binds P_s to that rho_s and label (ADR-0034), and the pool finishes the
+   * note with the surplus it measures.
    */
-  private surplus(terms: SwapTerms, nullifiers: readonly [bigint, bigint, bigint]) {
+  private surplus(terms: SwapTerms, nullifiers: readonly [bigint, bigint, bigint], label: bigint) {
     const { keys, pool } = this.options;
     const recipient = newPaymentAddress(keys);
     const rho = outputRho(nullifiers, SURPLUS_OUTPUT_INDEX);
     const rseed = randomBytes(32);
     const surplusCiphertext = encryptSurplusNote({
-      note: { assetId: terms.assetOut, owner: recipient.ownerD, rho, rseed },
+      note: { assetId: terms.assetOut, owner: recipient.ownerD, rho, rseed, label },
       recipient,
       domain: pool.domain,
       ovk: keys.ovk,
@@ -884,10 +925,10 @@ export class TransactionBuilder {
       tokenOut: addressInt(terms.tokenOut),
       minOut: terms.minOut,
       path: terms.path,
-      surplusP: noteOwnerCommitment(recipient.ownerD, rho, noteRcm(rseed, rho)),
+      surplusP: noteOwnerCommitment(recipient.ownerD, rho, noteRcm(rseed, rho), label),
       surplusCiphertextHash: ciphertextHash(surplusCiphertext),
     };
-    return { data, surplusCiphertext };
+    return { data, surplusCiphertext, owner: { owner: recipient.ownerD, rseed } };
   }
 
   /** Frees the notes of a transaction that was never submitted, or whose submission failed. */
@@ -942,11 +983,19 @@ export class TransactionBuilder {
   }
 }
 
-/** The part of a withdrawal that leaves the main lane's notes: a native-coin one pays the relayer from its fee lane. */
-function withdrawalFromNotes(token: Address, amount: bigint, relay?: FeeLaneTerms): bigint {
-  const fromFeeLane =
-    getAddress(token) === zeroAddress ? (relay?.relayerFee ?? 0n) + (relay?.refund ?? 0n) : 0n;
-  return amount - fromFeeLane;
+/** The fewest of `notes` (already largest first) whose sum covers `amount`, or undefined if all of them do not. */
+function largestFirst(notes: readonly OwnedNote[], amount: bigint): OwnedNote[] | undefined {
+  const chosen: OwnedNote[] = [];
+  for (const note of notes) {
+    if (sum(chosen) >= amount) break;
+    chosen.push(note);
+  }
+  return sum(chosen) >= amount ? chosen : undefined;
+}
+
+/** Whether spending these notes together merges more than one deposit label. */
+function mixesLabels(notes: readonly OwnedNote[]): boolean {
+  return new Set(notes.map((n) => n.note.label)).size > 1;
 }
 
 /**

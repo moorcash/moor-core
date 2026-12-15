@@ -64,6 +64,7 @@ class FakePool implements PoolEventSource {
         owner: to.ownerD,
         rho: outputRho(nullifiers as [bigint, bigint, bigint], j),
         rseed: crypto.getRandomValues(new Uint8Array(32)),
+        label: 0x1abe1n,
       };
       const commitment = noteCommitment(domain, note);
       const leafIndex = this.tree.insert(commitment);

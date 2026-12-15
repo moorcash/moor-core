@@ -247,7 +247,35 @@ describe('IndexedDbStore', () => {
       };
       req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
     });
-    expect(STORE_SCHEMA_VERSION).toBe(2);
+    expect(STORE_SCHEMA_VERSION).toBe(3);
+    const store = await open(indexedDB);
+    expect(await store.load()).toBeUndefined();
+    expect(await store.loadHolds()).toEqual(new Map());
+    store.close();
+  });
+
+  it('clears a version 2 database, written before notes carried a deposit label, and rescans', async () => {
+    const indexedDB = new IDBFactory();
+    const { name } = await open(new IDBFactory());
+    // What schema version 2 left behind: its six stores, a scan position and a leaf chunk.
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(name, 2);
+      req.onupgradeneeded = () => {
+        for (const store of ['meta', 'leaves', 'notes', 'spent', 'sent', 'swaps']) {
+          req.result.createObjectStore(store);
+        }
+      };
+      req.onsuccess = () => {
+        const tx = req.result.transaction(['meta', 'leaves'], 'readwrite');
+        tx.objectStore('meta').put(new Uint8Array(40).fill(1), 'scan');
+        tx.objectStore('leaves').put(new Uint8Array(32), 0);
+        tx.oncomplete = () => {
+          req.result.close();
+          resolve();
+        };
+      };
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
+    });
     const store = await open(indexedDB);
     expect(await store.load()).toBeUndefined();
     expect(await store.loadHolds()).toEqual(new Map());
