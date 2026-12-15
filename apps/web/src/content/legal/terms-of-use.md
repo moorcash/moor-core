@@ -1,6 +1,6 @@
 # Terms of Use
 
-Last Updated: December 15, 2026
+Last Updated: December 16, 2026
 
 ## Introduction
 
@@ -49,7 +49,7 @@ Through the Interface you can:
 - **Deposit** tokens from your own wallet into your private balance.
 - **Receive** to a fresh MOOR address whenever you ask for one.
 - **Private Send** to another MOOR address, with the recipient and amount hidden. The sender is hidden too when a relayer sends it; sent from your own wallet, that wallet is public.
-- **Private Swap** one token for another inside your private balance, through a Uniswap router fixed for that chain.
+- **Private Swap** one token for another inside your private balance, through the Protocol's swap adapter, which trades on Uniswap v2, v3 and v4 pools without hooks on that chain. Any ERC-20 token with such a pool can be swapped into, deposited, sent and withdrawn; a token without a vault gets one the first time it is deposited or swapped into.
 - **Withdraw** to any wallet, your own included.
 
 The Interface offers private features only. Private Swap comes after Deposit, Private Send and Withdraw in the delivery plan.
@@ -93,13 +93,15 @@ Using MOOR carries real risk. By using the Services you accept these risks:
 - **Experimental software.** MOOR is new. The circuit, contracts and Interface may contain bugs that lose funds. The trusted setup ceremony and the independent cryptographic review have not happened yet.
 - **Circuit and proof risk.** MOOR relies on one zero-knowledge circuit and its proofs (Groth16 on BLS12-381). A bug in the circuit, or a flaw in the setup ceremony, could let someone make false proofs and take funds. A bug in the shared circuit or pool could be used against every token on every chain where MOOR is deployed.
 - **Contract risk.** The contracts have no admin and no pause. If someone exploits a bug, nobody can stop it in time. A fix needs an upgrade through a token-holder vote and its 14-day wait. Each token's losses are limited to what that token's vault holds.
-- **Governance risk.** The Pool, the Vaults, the relayer registry and the relay router can be upgraded through the MOOR governance contract, after MOOR token holders vote for it (1% of the supply locked to propose, a 7-day vote, at least 10% of the supply voting, more votes for than against) and a 14-day wait. An upgrade replaces the code that holds your funds. If one holder or a group controls enough tokens to pass a proposal, they could replace that code with code that takes funds once the wait ends. Before the MOOR token exists and is set in the governance contract, nobody can upgrade anything. Watch for proposals and withdraw during the wait if you don't accept one.
+- **Governance risk.** The Pool, the Vaults, the swap adapter, the relayer registry and the relay router can be upgraded through the MOOR governance contract, after MOOR token holders vote for it (1% of the supply locked to propose, a 7-day vote, at least 10% of the supply voting, more votes for than against) and a 14-day wait. An upgrade replaces the code that holds your funds. If one holder or a group controls enough tokens to pass a proposal, they could replace that code with code that takes funds once the wait ends. Before the MOOR token exists and is set in the governance contract, nobody can upgrade anything. Watch for proposals and withdraw during the wait if you don't accept one.
 - **Cryptographic risk.** MOOR relies on Groth16, the Poseidon2 hash and standard encryption. A break in any of them, including one by a future quantum computer, could expose or endanger funds and history. The note encryption is not quantum-safe.
 - **Chain risk.** Each blockchain has operators with their own powers. On Robinhood Chain, the first chain, the operator screens transactions, can block or delay them, and can upgrade the chain itself. The same kind of risk applies to every later chain. MOOR works only as well as the chain under it.
 - **Token risk.** Some token issuers can freeze addresses. If an issuer freezes the MOOR vault for its token, that token is stuck there. Other tokens are not affected. Tokens bridged by a custodian, such as Binance-Peg tokens on BNB Chain, also depend on that custodian.
+- **Unlisted tokens.** Anyone can bring any token into the Protocol, and nobody reviews it. We list only a few tokens; every other token is one you choose at your own risk. Its contract can charge fees on transfers, change or shrink balances, block addresses, stop working or be worthless, and its name and symbol can imitate another token. The Interface labels unlisted tokens with part of their address and warns before you move them, but it cannot tell an honest token from a dishonest one. Losses from a token stay with that token's vault and its holders.
+- **Swap risk.** Private Swaps trade on Uniswap pools that we do not run. A thin or manipulated pool can give a bad price. Your minimum output stops a swap from filling below it, and the price you are quoted can move before the swap runs. Pools that run their own code (Uniswap v4 hooks) are not used.
 - **Relayer risk.** Relayers are independent. They can be offline, refuse your transaction, log your IP address or charge more than you expect. If no relayer takes fees on a chain, or your private balance has too little native coin for the fee, the Interface sends from your own wallet instead and says so before you confirm. Your wallet is then the public sender.
 - **Key risk.** Your keys come from your wallet's signature. If you lose that wallet, you lose your private balance. If someone gets the signature, they can see and spend your private balance on that chain.
-- **Privacy risk.** Privacy depends on how many people use the pool and how you use it. Each chain has its own pool, and a new pool starts empty. A small pool hides little. Withdrawing soon after depositing, using unusual amounts or reusing addresses can link your activity.
+- **Privacy risk.** Privacy depends on how many people use the pool and how you use it. Each chain has its own pool, and a new pool starts empty. A small pool hides little. Each token's holders form their own crowd, so a token that few people hold through MOOR hides you far less than ETH or USDG. Withdrawing soon after depositing, using unusual amounts or reusing addresses can link your activity.
 - **Irreversibility.** Blockchain transactions cannot be undone. Funds sent to a wrong address are gone.
 - **Third parties.** RPC nodes, the price feed, your wallet software and Uniswap are run by others. They can fail, go offline or censor you.
 - **Regulatory risk.** Laws on privacy tools differ by place and can change in ways that affect whether you can use MOOR.

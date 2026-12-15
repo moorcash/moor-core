@@ -1,7 +1,11 @@
 import { useState } from 'react';
+import { createPublicClient, http, isAddress } from 'viem';
 import { usePopover } from '../lib/hooks';
 import { chainOf, tokenInfo, tokensFor, type Symbol, type Token } from '../lib/market';
+import { rpcFor } from '../lib/onchain';
+import { poolChain } from '../lib/poolChains';
 import { useSession } from '../lib/session';
+import { addCustomToken, readToken, useCustomTokens, type CustomToken } from '../lib/tokens';
 import { TokenIcon } from './Logos';
 
 type Props = {
@@ -18,13 +22,48 @@ type Props = {
 export function TokenSelect({ value, onChange, exclude, label, tokens, note }: Props) {
   const { open, setOpen, root, trigger, pick } = usePopover();
 
-  const { chain } = useSession();
+  const { chain, settings } = useSession();
+  useCustomTokens(chain);
   const token = tokenInfo(value);
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
+  // A pasted address finds the token it belongs to, listed or added, so it is never added twice.
+  const listedAt = poolChain(chain)?.tokens.find((t) => t.address.toLowerCase() === q)?.symbol;
   const list = (tokens ?? tokensFor(chain)).filter(
-    (t) => !q || t.symbol.toLowerCase().includes(q) || t.name.toLowerCase().includes(q),
+    (t) =>
+      !q ||
+      t.symbol.toLowerCase().includes(q) ||
+      t.name.toLowerCase().includes(q) ||
+      t.custom?.address.toLowerCase() === q ||
+      t.symbol === listedAt,
   );
+  // Any ERC-20 can be added by its address where a pool is live, unless a flow offers a fixed list (ADR-0047).
+  const canAdd = !tokens && !!poolChain(chain) && isAddress(query.trim()) && list.length === 0;
+  const [found, setFound] = useState<{
+    address: string;
+    token: CustomToken | null;
+    error: string;
+  } | null>(null);
+  const lookUp = async (address: string) => {
+    setFound({ address, token: null, error: '' });
+    try {
+      const url = await rpcFor(chain, settings.rpc || undefined);
+      const client = createPublicClient({ transport: http(url) });
+      const read = await readToken(client, address);
+      setFound((f) => (f?.address === address ? { address, token: read, error: '' } : f));
+    } catch {
+      setFound((f) =>
+        f?.address === address
+          ? {
+              address,
+              token: null,
+              error: 'No ERC-20 token answers at that address on this network.',
+            }
+          : f,
+      );
+    }
+  };
+  const pending = found && found.address === query.trim() ? found : null;
 
   return (
     <div className="tsel" ref={root}>
@@ -54,7 +93,11 @@ export function TokenSelect({ value, onChange, exclude, label, tokens, note }: P
             className="tsel__search"
             data-search
             type="search"
-            placeholder="Search name or symbol…"
+            placeholder={
+              poolChain(chain) && !tokens
+                ? 'Search, or paste a token address…'
+                : 'Search name or symbol…'
+            }
             name="token-search"
             autoComplete="off"
             spellCheck={false}
@@ -63,10 +106,45 @@ export function TokenSelect({ value, onChange, exclude, label, tokens, note }: P
             onChange={(e) => setQuery(e.target.value)}
           />
           {note && !q && <p className="tsel__note">{note}</p>}
-          {list.length === 0 && (
+          {list.length === 0 && !canAdd && (
             <p className="tsel__none">
               No token matches “{query}” on {chainOf(chain).name}.
+              {poolChain(chain) && !tokens ? ' Paste a token address to add it.' : ''}
             </p>
+          )}
+          {canAdd && (
+            <div className="tsel__add">
+              {!pending && (
+                <button type="button" className="chip" onClick={() => void lookUp(query.trim())}>
+                  Look up this token
+                </button>
+              )}
+              {pending && !pending.token && !pending.error && (
+                <p className="tsel__none">Reading the token…</p>
+              )}
+              {pending?.error && <p className="tsel__none">{pending.error}</p>}
+              {pending?.token && (
+                <>
+                  <p className="tsel__note">
+                    <strong>{pending.token.label}</strong> calls itself “{pending.token.name}”. MOOR
+                    doesn't list it, and anyone can deploy a token with any name, so check this is
+                    the address you meant.
+                  </p>
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      const added = addCustomToken(chain, pending.token!);
+                      setFound(null);
+                      onChange(added.label);
+                      pick();
+                    }}
+                  >
+                    Add {pending.token.label}
+                  </button>
+                </>
+              )}
+            </div>
           )}
           <ul aria-label={label}>
             {list.map((t) => (

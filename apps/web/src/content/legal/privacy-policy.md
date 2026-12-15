@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last Updated: December 15, 2026
+Last Updated: December 16, 2026
 
 ## Introduction
 
@@ -34,6 +34,7 @@ The Interface does keep some information in your own browser so it works after a
 |---|---|---|
 | Your settings: price protection, who sends private transactions, a pinned relayer, a custom RPC address, hidden balances, the auto-lock time | `localStorage` | So your choices survive a reload |
 | Light or dark theme, and whether you have seen the intro | `localStorage` | Display only |
+| Tokens you added by address, and tokens found in the pool: each one's address, symbol, name and decimals | `localStorage` | So those tokens stay in your lists after a reload |
 | Your private balance cache: the notes you own, the parts of the pool's record the Interface has read, what you have sent and swapped | IndexedDB, encrypted | So the Interface does not have to read the whole chain again each time |
 
 The private balance cache is encrypted with a key derived from your viewing keys. Someone who copies the database file without your keys sees only ciphertext.
@@ -44,9 +45,9 @@ The web host that serves the Interface can see your IP address and which files y
 
 The Interface contacts other parties to do its job. None of them is run by MOOR, and each follows its own privacy practices. The Interface sends no cookies with these requests and tells your browser not to pass on the page address.
 
-- **Blockchain nodes (RPC providers).** To show balances, read the private pool and get swap quotes, the Interface calls a public node for the chain you picked. You can replace the default node with any `https://` node in Settings. The node sees your IP address and every request. When the Interface reads your public wallet balance, the request contains your wallet address. When you send a private transaction, the Interface checks it with the node first and then asks whether it landed, so the node can link your IP address to that transaction even when a relayer sends it.
+- **Blockchain nodes (RPC providers).** To show balances, read the private pool, look up a token you add by address and get swap quotes, the Interface calls a public node for the chain you picked. Swap quotes come from Uniswap's quoter contracts read through that node, so the node sees which pair and amount you are pricing; no Uniswap or other price service is asked. You can replace the default node with any `https://` node in Settings. The node sees your IP address and every request. When the Interface reads your public wallet balance, the request contains your wallet address. When you send a private transaction, the Interface checks it with the node first and then asks whether it landed, so the node can link your IP address to that transaction even when a relayer sends it.
 - **Your wallet.** Your browser wallet (MetaMask, Rabby, Coinbase Wallet or another extension) is separate software with its own policy. When you deposit, or send a private transaction yourself, your wallet sends it through whatever node it is set up to use.
-- **The price feed.** About every 30 seconds the Interface asks DefiLlama (`coins.llama.fi`) for token prices in USD. The request names tokens only, never your address. DefiLlama sees your IP address.
+- **The price feed.** About every 30 seconds the Interface asks DefiLlama (`coins.llama.fi`) for token prices in USD. The request names only the tokens MOOR lists, never your address and never a token you added. DefiLlama sees your IP address.
 - **Relayers.** Relayers are independent operators who send private transactions to the chain for you. The Interface asks each listed relayer for its fee list, a request that is the same for every visitor. When you use a relayer, it receives your finished proof and the transaction data, and it sees your IP address. It never receives your keys.
 - **Block explorers.** If you open a transaction link, your browser goes to that chain's explorer. We do not open these for you.
 

@@ -1,5 +1,6 @@
 import type { ChainId, Symbol } from './market';
 import { LOCAL_CHAIN } from './localChain';
+import { customTokens } from './tokens';
 
 /**
  * Chain IDs, public RPCs and token contracts, checked against issuer docs, explorers and on-chain calls
@@ -216,12 +217,12 @@ export async function readBalances(
   const net = NETWORKS[chain];
   const url = await rpcFor(chain, rpcOverride);
   const owner = hexWord(address);
-  const tokens = Object.entries(net.tokens) as [Symbol, { address: string; decimals: number }][];
+  const tokens = withCustom(chain, Object.entries(net.tokens) as TokenEntry[]);
   const calls = [
     { target: MULTICALL3, data: SEL_GET_ETH_BALANCE + owner },
     ...tokens.map(([, t]) => ({ target: t.address, data: SEL_BALANCE_OF + owner })),
   ];
-  if (chain === 'local') return readLocalBalances(url, native, address);
+  if (chain === 'local') return readLocalBalances(url, native, address, tokens);
   const results = decodeAggregate3(
     await rpc(url, 'eth_call', [{ to: MULTICALL3, data: encodeAggregate3(calls) }, 'latest']),
   );
@@ -235,12 +236,23 @@ export async function readBalances(
   return out;
 }
 
+type TokenEntry = [Symbol, { address: string; decimals: number }];
+
+/** The listed tokens, then those added by address or found in the pool (tokens.ts), each read like a listed one. */
+const withCustom = (chain: ChainId, listed: TokenEntry[]): TokenEntry[] => [
+  ...listed,
+  ...customTokens(chain)
+    .filter((c) => !listed.some(([, t]) => t.address.toLowerCase() === c.address.toLowerCase()))
+    .map((c): TokenEntry => [c.label, { address: c.address, decimals: c.decimals }]),
+];
+
 /** The local chain has no Multicall3, so its balances are read one call each. */
-async function readLocalBalances(url: string, native: Symbol, address: string) {
-  const tokens = Object.entries(NETWORKS.local.tokens) as [
-    Symbol,
-    { address: string; decimals: number },
-  ][];
+async function readLocalBalances(
+  url: string,
+  native: Symbol,
+  address: string,
+  tokens: TokenEntry[],
+) {
   const [coin, ...held] = await Promise.all([
     rpc(url, 'eth_getBalance', [address, 'latest']),
     ...tokens.map(([, t]) =>

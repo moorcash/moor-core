@@ -4,7 +4,7 @@ description: The six EVM chains MOOR is planned for, the order they come in, and
 slug: supported-chains
 group:
 order: 7
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Supported chains
@@ -13,7 +13,7 @@ MOOR is planned for six EVM chains. None of them is supported yet: a chain count
 
 ## Order
 
-1. **Robinhood Chain.** The first network, with no test-network stage first: Deposit, Private Send, Withdraw and Private Swap, for ETH and USDG.
+1. **Robinhood Chain.** The first network, with no test-network stage first: Deposit, Private Send, Withdraw and Private Swap, for ETH, USDG and any ERC-20 token with a Uniswap v2, v3 or v4 pool there. Tokens other than ETH and USDG are added by their address, and the app warns that MOOR has not checked them.
 2. **Base, Ethereum, Arbitrum, Optimism and BNB Chain.** Later, each with its own pool.
 
 Robinhood Chain opens once the [trusted setup ceremony](/ceremony) is done, before the independent cryptographic review. See [Security](/docs/security).

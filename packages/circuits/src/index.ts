@@ -78,7 +78,15 @@ export {
   signedPublicAmount,
 } from './ext-data';
 export type { ExtData } from './ext-data';
-export { encodeSwapData, encodeV3Path, swapDataHash, swapFeeOf, swapFeeOnTop } from './swap-data';
+export {
+  encodeSwapData,
+  encodeSwapPath,
+  encodeV3Path,
+  swapDataHash,
+  swapFeeOf,
+  swapFeeOnTop,
+} from './swap-data';
+export type { SwapHop } from './swap-data';
 export type { SwapData } from './swap-data';
 export {
   ASSOC_TREE_DEPTH,

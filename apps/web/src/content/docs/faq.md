@@ -4,14 +4,14 @@ description: Short answers to the questions people ask most.
 slug: faq
 group:
 order: 10
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # FAQ
 
 ## Is MOOR live?
 
-Not yet. Nothing is deployed on a main network. MOOR opens first on Robinhood Chain, for ETH and USDG, once the [trusted setup ceremony](/ceremony) is done. It opens before an independent cryptographic review, so read [Security](/docs/security) first.
+Not yet. Nothing is deployed on a main network. MOOR opens first on Robinhood Chain, for ETH, USDG and any token with a Uniswap pool there, once the [trusted setup ceremony](/ceremony) is done. It opens before an independent cryptographic review, so read [Security](/docs/security) first.
 
 ## Which chains will MOOR support?
 

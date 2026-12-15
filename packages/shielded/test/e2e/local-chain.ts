@@ -15,7 +15,7 @@ import {
 } from 'viem';
 import type { Address, Hex } from 'viem';
 
-import { governanceAbi, poolAbi, relayerRegistryAbi } from '@moor/contracts';
+import { governanceAbi, poolAbi, relayerRegistryAbi, swapAdapterAbi } from '@moor/contracts';
 
 const PACKAGES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const CIRCUITS = join(PACKAGES, 'circuits');
@@ -249,14 +249,43 @@ function proxy(implementation: Address, init: Hex): Hex {
   });
 }
 
+/** Uniswap's contracts on Robinhood Chain (ADR-0047), for a dev chain that forks it. Checked on chain 2026-12-16. */
+export const ROBINHOOD_UNISWAP = {
+  v2Factory: '0x8bcEaA40B9AcdfAedF85AdF4FF01F5Ad6517937f',
+  v3Factory: '0x1f7d7550B1b028f7571E69A784071F0205FD2EfA',
+  poolManager: '0x8366a39CC670B4001A1121B8F6A443A643e40951',
+  weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73',
+  quoter: '0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7',
+  v2Router: '0x89e5db8b5aa49aa85ac63f691524311aeb649eba',
+  v4Quoter: '0x8dc178efb8111bb0973dd9d722ebeff267c98f94',
+} as const satisfies Record<string, Address>;
+
+/** A SwapAdapter proxy over Uniswap v2, v3 and v4, upgradeable only by `governance` (ADR-0047). */
+export async function deploySwapAdapter(
+  deploy: Deploy,
+  governance: Address,
+  uniswap: { v2Factory: Address; v3Factory: Address; poolManager: Address; weth: Address },
+): Promise<Address> {
+  const implementation = await deploy(forgeBytecode('SwapAdapter.sol', 'SwapAdapter'));
+  const init = encodeFunctionData({
+    abi: swapAdapterAbi,
+    functionName: 'initialize',
+    args: [uniswap.v2Factory, uniswap.v3Factory, uniswap.poolManager, uniswap.weth, governance],
+  });
+  return deploy(proxy(implementation, init));
+}
+
 /**
- * Deploys the Pool as DeployPool.s.sol does (ADR-0046): a Governance with no token, so nobody can upgrade anything,
- * the Vault and Pool implementations, and a Pool proxy that deploys one vault proxy per asset.
+ * Deploys the Pool as DeployPool.s.sol does (ADR-0046, ADR-0047): a Governance with no token, so nobody can upgrade
+ * anything, the Vault implementation behind a beacon Governance owns, the VaultFactory, and a Pool proxy whose
+ * initialization has the factory deploy the listed vaults. `routerFor`, when given, deploys the swap router once the
+ * governance exists (the SwapAdapter, governed by the same contract) and replaces config.swapRouter.
  */
 export async function deployGovernedPool(
   deploy: Deploy,
   tokenSetter: Address,
   config: PoolConfig,
+  routerFor?: (governance: Address) => Promise<Address>,
 ): Promise<{ pool: Address; governance: Address }> {
   const governance = await deploy(
     encodeDeployData({
@@ -265,6 +294,7 @@ export async function deployGovernedPool(
       args: [tokenSetter],
     }),
   );
+  if (routerFor) config = { ...config, swapRouter: await routerFor(governance) };
   const vaultImplementation = await deploy(forgeBytecode('Vault.sol', 'Vault'));
   // Every vault is a beacon proxy on one beacon governance owns; the factory deploys them (ADR-0047).
   const beacon = await deploy(

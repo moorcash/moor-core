@@ -64,8 +64,8 @@ export function useLocalAction() {
   };
 }
 
-export const localToken = (s: string): LocalToken =>
-  s === 'ETH' || s === 'DAI' || s === 'USDG' ? s : 'USDC';
+/** The engine names tokens as the app does: 'ETH', a listed symbol or an added token's label. */
+export const localToken = (s: string): LocalToken => s;
 
 /** The MOOR address prefix on a chain: the test prefix on the local chain, `moor` on a main network. */
 export const moorPrefix = (chain: ChainId) => (chain === 'local' ? 'moort1' : 'moor1');

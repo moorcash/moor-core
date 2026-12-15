@@ -223,7 +223,7 @@ export function PrivateSend() {
   const [toWallet, setToWallet] = useState('');
 
   const value = parseFloat(amount) || 0;
-  const balance = privateBalance[token];
+  const balance = privateBalance[token] ?? 0;
   // Two separate fields: whichever one is filled decides where the money goes; the other is locked meanwhile.
   const moor = toMoor.trim();
   const typedWallet = toWallet.trim();
@@ -278,7 +278,7 @@ export function PrivateSend() {
   } else if (token === native && value + relayFees > balance + 1e-12) {
     label = `Leave ${fmt(relayFees, 6)} ${native} for relayer fees`;
     disabled = true;
-  } else if (relayFees > privateBalance[native] + 1e-12) {
+  } else if (relayFees > (privateBalance[native] ?? 0) + 1e-12) {
     label = `Not enough private ${native} for the relayer fees`;
     disabled = true;
   } else if (!target) {

@@ -12,8 +12,17 @@ export type PoolToken = { symbol: Symbol; address: `0x${string}`; decimals: numb
 export type SwapVenue =
   /** The local chain's TEST-ONLY fixed-price router, which quotes through its own `quote`. */
   | { kind: 'test'; router: `0x${string}`; weth: `0x${string}` }
-  /** Uniswap v3 SwapRouter02, quoted through QuoterV2 across the fee tiers. */
-  | { kind: 'uniswap'; router: `0x${string}`; weth: `0x${string}`; quoter: `0x${string}` };
+  /**
+   * The pool's SwapAdapter over Uniswap v2, v3 and hook-less v4 (ADR-0047), quoted on chain through v2's Router02,
+   * v3's QuoterV2 and v4's V4Quoter (route.ts).
+   */
+  | {
+      kind: 'uniswap';
+      weth: `0x${string}`;
+      quoter: `0x${string}`;
+      v2Router: `0x${string}`;
+      v4Quoter: `0x${string}`;
+    };
 
 export type PoolChain = {
   id: ChainId;
@@ -62,10 +71,15 @@ const ROBINHOOD_CONFIRMATIONS = 600n;
 /** About three hours of blocks per request; the public node answers ranges this wide when few logs match. */
 const ROBINHOOD_PAGE = 100_000n;
 
-/** Uniswap v3 on Robinhood Chain (developers.uniswap.org, checked onchain on 2026-12-15: SwapRouter02's WETH9 is WETH). */
-const ROBINHOOD_UNISWAP = {
-  router: '0xcaf681a66d020601342297493863e78c959e5cb2',
+/**
+ * Uniswap's quoters on Robinhood Chain (developers.uniswap.org; checked on chain 2026-12-16: QuoterV2 and SwapRouter02
+ * share the v3 factory, Router02's factory is the v2 factory SwapRouter02 names, V4Quoter's poolManager is the v4
+ * PoolManager the SwapAdapter uses).
+ */
+export const ROBINHOOD_UNISWAP = {
   quoter: '0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7',
+  v2Router: '0x89e5db8b5aa49aa85ac63f691524311aeb649eba',
+  v4Quoter: '0x8dc178efb8111bb0973dd9d722ebeff267c98f94',
   weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73',
 } as const;
 
@@ -97,13 +111,13 @@ function local(chain: LocalChain): PoolChain {
     chainId: chain.chainId,
     rpc: chain.rpc,
     pool: chain.pool,
-    fromBlock: 0n,
+    fromBlock: chain.fromBlock,
     tokens: [
       { symbol: 'USDC', address: chain.usdc, decimals: 6 },
       ...(chain.dai ? [{ symbol: 'DAI' as const, address: chain.dai, decimals: 18 }] : []),
     ],
     registry: chain.registry,
-    swap: chain.swap ? { kind: 'test', ...chain.swap } : null,
+    swap: chain.swap,
     // Served by the dev server from the circuit build, with the UNSAFE test key.
     proving: { wasm: '/__moor/proving/joinsplit.wasm', zkey: '/__moor/proving/joinsplit.zkey' },
     // A local node does not reorg.

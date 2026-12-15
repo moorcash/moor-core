@@ -1,11 +1,43 @@
-import { poolAbi } from '@moor/contracts';
-import { erc20Abi } from 'viem';
+import { poolAbi, vaultFactoryAbi } from '@moor/contracts';
+import { erc20Abi, zeroAddress } from 'viem';
 import type { Account, Address, Chain, Hex, PublicClient, Transport, WalletClient } from 'viem';
 
 import type { PreparedTransaction, TransactionSubmitter } from './tx';
 
 export class TransactionRevertedError extends Error {
   override name = 'TransactionRevertedError';
+}
+
+/** A vault the Pool creates on first use takes deposits up to the circuit's u128 limit (ADR-0047). */
+const FIRST_USE_CAP = (1n << 128n) - 1n;
+
+/**
+ * The address a token deposit must approve: the token's vault, or, when it has none yet, the address the pool's
+ * VaultFactory will create it at in the same transaction (ADR-0047).
+ */
+export async function depositVault(
+  client: PublicClient,
+  pool: Address,
+  token: Address,
+): Promise<Address> {
+  const vault = await client.readContract({
+    address: pool,
+    abi: poolAbi,
+    functionName: 'vaultOf',
+    args: [token],
+  });
+  if (vault !== zeroAddress) return vault;
+  const [factory, router, weth] = await Promise.all([
+    client.readContract({ address: pool, abi: poolAbi, functionName: 'vaultFactory' }),
+    client.readContract({ address: pool, abi: poolAbi, functionName: 'swapRouter' }),
+    client.readContract({ address: pool, abi: poolAbi, functionName: 'wrappedNative' }),
+  ]);
+  return client.readContract({
+    address: factory,
+    abi: vaultFactoryAbi,
+    functionName: 'vaultAddress',
+    args: [pool, token, FIRST_USE_CAP, router, weth],
+  });
 }
 
 /**
@@ -27,12 +59,7 @@ export function walletSubmitter(
   return {
     async submit(tx: PreparedTransaction) {
       if (tx.approval) {
-        const vault: Address = await client.readContract({
-          address: tx.to,
-          abi: poolAbi,
-          functionName: 'vaultOf',
-          args: [tx.approval.token],
-        });
+        const vault = await depositVault(client, tx.to, tx.approval.token);
         await confirm(
           await wallet.writeContract({
             address: tx.approval.token,

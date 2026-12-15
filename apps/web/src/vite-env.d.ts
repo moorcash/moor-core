@@ -17,6 +17,10 @@ interface ImportMetaEnv {
   readonly VITE_MOOR_USDC_LOCAL?: string;
   readonly VITE_MOOR_DAI_LOCAL?: string;
   readonly VITE_MOOR_SWAP_ROUTER_LOCAL?: string;
+  readonly VITE_MOOR_QUOTER_LOCAL?: string;
+  readonly VITE_MOOR_LOCAL_FROM_BLOCK?: string;
+  readonly VITE_MOOR_V2_ROUTER_LOCAL?: string;
+  readonly VITE_MOOR_V4_QUOTER_LOCAL?: string;
   readonly VITE_MOOR_WETH_LOCAL?: string;
   readonly VITE_MOOR_REGISTRY_LOCAL?: string;
 }

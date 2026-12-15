@@ -23,6 +23,7 @@ import { FeeIncrease } from '../components/FeeIncrease';
 import { Shield } from '../components/Shield';
 import { swapRelayFees } from '../lib/split';
 import { ActionButton } from './parts';
+import { TokenWarnings } from './TokenWarnings';
 import {
   drawRelay,
   fallbackNote,
@@ -52,7 +53,7 @@ export function PrivateWithdraw() {
   const relay = drawn ?? liveRelay;
 
   const value = parseFloat(amount) || 0;
-  const balance = privateBalance[token];
+  const balance = privateBalance[token] ?? 0;
   const typed = to.trim();
   const destProblem = typed ? evmAddressProblem(typed) : null;
   const destValid = !!typed && !destProblem;
@@ -91,7 +92,7 @@ export function PrivateWithdraw() {
   else if (planError) label = planError;
   else if (token === native && value + relayFees > balance + 1e-12)
     label = `Leave ${fmt(relayFees, 6)} ${native} for relayer fees`;
-  else if (relayFees > privateBalance[native] + 1e-12)
+  else if (relayFees > (privateBalance[native] ?? 0) + 1e-12)
     label = `Not enough private ${native} for the relayer fees`;
   else if (!dest) label = 'Add a destination address';
   else if (!destValid) label = 'Check the destination address';
@@ -214,6 +215,7 @@ export function PrivateWithdraw() {
         <Shield kind="public" size={12} /> A withdrawal is public: the destination address, the
         token and the amount are visible onchain.
       </p>
+      <TokenWarnings tokens={[token]} />
 
       <ActionButton
         label={action.label}

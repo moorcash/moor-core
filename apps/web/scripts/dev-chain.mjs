@@ -5,8 +5,14 @@
 // hot wallet, registered and staked in the chain's RelayerRegistry, so private sends and swaps can go through a real
 // relayer. MOOR_LOCAL_RELAYERS=2 adds a second, slightly dearer relayer on account 6, so a failover can be tried.
 //
+// MOOR_DEV_FORK=<Robinhood Chain RPC URL> forks that chain instead, so Private Swaps route through Uniswap's real v2,
+// v3 and v4 pools and any token there can be swapped into (ADR-0047). Anvil reads the chain's state as it goes, so
+// the RPC must keep recent state: the public node drops it after roughly ten to thirty minutes, after which swaps
+// touching storage Anvil has not read yet fail; restart the chain then, or fork an archive node.
+//
 //   pnpm dev:chain [port]        (MOOR_RELAYER = path to moor-relayer if it is not next to moor-core,
-//                                 MOOR_ENV_FILE = where to write the env file instead)
+//                                 MOOR_ENV_FILE = where to write the env file instead,
+//                                 MOOR_DEV_FORK = an RPC URL to fork)
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -244,11 +250,21 @@ createInterface({ input: chain.stdout }).on('line', async (line) => {
       `VITE_MOOR_LOCAL_RPC=${info.rpc}`,
       `VITE_MOOR_LOCAL_CHAIN_ID=${info.chainId}`,
       `VITE_MOOR_POOL_LOCAL=${info.pool}`,
+      `VITE_MOOR_LOCAL_FROM_BLOCK=${info.fromBlock ?? 0}`,
       `VITE_MOOR_USDC_LOCAL=${info.usdc}`,
       ...(info.dai ? [`VITE_MOOR_DAI_LOCAL=${info.dai}`] : []),
       // The TEST-ONLY fixed-price router the pool swaps through, and the wrapped native coin it names for ETH.
       ...(info.swapRouter && info.weth
         ? [`VITE_MOOR_SWAP_ROUTER_LOCAL=${info.swapRouter}`, `VITE_MOOR_WETH_LOCAL=${info.weth}`]
+        : []),
+      // On a fork: the real WETH and Uniswap's quoters, which the app reads routes from.
+      ...(info.uniswap
+        ? [
+            `VITE_MOOR_WETH_LOCAL=${info.weth}`,
+            `VITE_MOOR_QUOTER_LOCAL=${info.uniswap.quoter}`,
+            `VITE_MOOR_V2_ROUTER_LOCAL=${info.uniswap.v2Router}`,
+            `VITE_MOOR_V4_QUOTER_LOCAL=${info.uniswap.v4Quoter}`,
+          ]
         : []),
       ...(relayerUrls.length ? [`VITE_MOOR_REGISTRY_LOCAL=${info.registry}`] : []),
       '# Read by the dev server only (no VITE_ prefix): the join-split circuit and its UNSAFE proving key.',
@@ -262,6 +278,8 @@ createInterface({ input: chain.stdout }).on('line', async (line) => {
   say(`  USDC ${info.usdc}`);
   if (info.dai) say(`  DAI  ${info.dai}`);
   if (info.swapRouter) say(`  Test swap router ${info.swapRouter} (fixed prices, not Uniswap)`);
+  if (info.uniswap)
+    say('  Forked Robinhood Chain: swaps route through Uniswap v2, v3 and v4 there');
   for (const url of relayerUrls) say(`  Relayer ${url}, registered in ${info.registry}`);
   say(
     `Wrote ${envFile}. Start or restart \`pnpm dev\` in apps/web, then pick "Local test chain". Ctrl+C stops the chain.`,

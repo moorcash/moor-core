@@ -4,7 +4,7 @@ description: What MOOR hides, what stays public, and the habits that decide how 
 slug: how-privacy-works
 group:
 order: 4
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # How privacy works
@@ -17,7 +17,7 @@ Anyone reading the chain can see:
 
 - **Deposits:** the wallet that deposited, the token and the amount.
 - **Withdrawals:** the receiving address, the token, the amount and the 0.10% fee.
-- **Private Swaps:** the token pair and the amounts in and out.
+- **Private Swaps:** the token pair, the amounts in and out, and the Uniswap pools the swap went through.
 - **Every pool transaction:** that it used the MOOR pool, when, and the relayer's address and fee.
 - **Self-sent transactions:** if you send from your own wallet instead of through a relayer, your wallet address.
 
@@ -39,6 +39,7 @@ These habits weaken your privacy:
 - **Withdrawing to the wallet you deposited from.** That joins the two ends for anyone watching.
 - **Sending from your own wallet.** Without a relayer, your wallet is the public sender.
 - **A new or small pool.** Each chain has its own pool, and each new deployment starts empty. Early users have less cover.
+- **A token few people hold.** Your crowd is the people holding the same token. ETH and USDG have the most company; a token you added by address may have only you. If you are the only one who brought a token in, the next withdrawal of that token is plainly yours. The app shows how many deposits and swaps have brought each unlisted token in.
 
 These help:
 

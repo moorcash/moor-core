@@ -9,6 +9,7 @@ import {
   diversifiedOwner,
   diversifierToField,
   dummyNote,
+  encodeSwapPath,
   encodeV3Path,
   PUBLIC_INPUTS,
   depositLabel,
@@ -33,6 +34,7 @@ import type {
   Note,
   SpendInput,
   SwapData,
+  SwapHop,
 } from '@moor/circuits';
 import { poolAbi } from '@moor/contracts';
 import { randomBytes } from '@noble/hashes/utils';
@@ -108,8 +110,11 @@ export interface SwapParams {
    * output-asset notes, which is public. How the app sets it from a quote and slippage is its own choice.
    */
   minOut: bigint;
-  /** The Uniswap v3 route: one pool fee tier per hop, and the tokens between tokenIn and tokenOut, if any. */
-  route: { fees: readonly number[]; via?: readonly Address[] };
+  /**
+   * The route, with the tokens between tokenIn and tokenOut, if any: `hops` names each hop's Uniswap pool (v2, v3 or
+   * hook-less v4, ADR-0047); `fees` alone is an all-v3 route, one fee tier per hop.
+   */
+  route: { fees?: readonly number[]; hops?: readonly SwapHop[]; via?: readonly Address[] };
   /**
    * Option A (ADR-0018 R8): MOOR addresses paid in tokenOut, each exactly the amount entered, at most minOut in all;
    * whatever is not assigned stays in this account's own note. Those that fit are paid in the swap's proof, the rest
@@ -469,7 +474,10 @@ export class TransactionBuilder {
     const amountIn = params.amount - swapFee;
     if (amountIn <= 0n) throw new RangeError('the amount does not cover the swap fee');
     const via = (params.route.via ?? []).map((t) => getAddress(t));
-    const path = encodeV3Path([routerIn, ...via, routerOut].map(addressInt), params.route.fees);
+    const tokens = [routerIn, ...via, routerOut].map(addressInt);
+    const { hops, fees } = params.route;
+    if (!hops && !fees) throw new RangeError('a swap route needs its hops');
+    const path = hops ? encodeSwapPath(tokens, hops) : encodeV3Path(tokens, fees!);
     return {
       tokenIn,
       tokenOut,

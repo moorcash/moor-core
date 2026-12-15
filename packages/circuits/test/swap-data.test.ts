@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { encodeSwapData, encodeV3Path, swapDataHash, swapFeeOf, swapFeeOnTop } from '../src/index';
+import {
+  encodeSwapData,
+  encodeSwapPath,
+  encodeV3Path,
+  swapDataHash,
+  swapFeeOf,
+  swapFeeOnTop,
+} from '../src/index';
 
 const hex = (b: Uint8Array) => `0x${Buffer.from(b).toString('hex')}`;
 const repeated = (byte: string) => BigInt(`0x${byte.repeat(20)}`);
@@ -23,6 +30,35 @@ describe('swap data', () => {
     expect(hex(twoHops.subarray(43, 46))).toBe('0x000bb8');
     expect(() => encodeV3Path([1n], [])).toThrow(RangeError);
     expect(() => encodeV3Path([1n, 2n], [1 << 24])).toThrow(RangeError);
+  });
+
+  // The SwapAdapter's format (ADR-0047), the bytes the forge fork tests build with abi.encodePacked.
+  it('encodes v2, v3 and hook-less v4 hops for the SwapAdapter', () => {
+    const tokens = [repeated('22'), repeated('33'), repeated('44'), repeated('55')];
+    const path = encodeSwapPath(tokens, [
+      { version: 3, fee: 500 },
+      { version: 2 },
+      { version: 4, fee: 3000, tickSpacing: 60, native: true },
+    ]);
+    expect(hex(path)).toBe(
+      `0x${'22'.repeat(20)}0001f4${'33'.repeat(20)}800000${'44'.repeat(20)}a00bb800003c${'55'.repeat(20)}`,
+    );
+    expect(
+      hex(encodeSwapPath(tokens.slice(0, 2), [{ version: 4, fee: 10_000, tickSpacing: 200 }])),
+    ).toBe(`0x${'22'.repeat(20)}9027100000c8${'33'.repeat(20)}`);
+    expect(
+      encodeSwapPath(tokens.slice(0, 3), [
+        { version: 3, fee: 500 },
+        { version: 3, fee: 3000 },
+      ]),
+    ).toEqual(encodeV3Path(tokens.slice(0, 3), [500, 3000]));
+    expect(() => encodeSwapPath(tokens.slice(0, 2), [{ version: 3, fee: 1_000_001 }])).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      encodeSwapPath(tokens.slice(0, 2), [{ version: 4, fee: 3000, tickSpacing: 0 }]),
+    ).toThrow(RangeError);
+    expect(() => encodeSwapPath(tokens.slice(0, 2), [])).toThrow(RangeError);
   });
 
   // Known answer from `cast abi-encode "f((address,uint128,bytes,uint256,bytes32))"` (Foundry), the encoding

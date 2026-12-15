@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   FEE,
+  NO_ROUTE,
   chainOf,
   decimalsOf,
   fmt,
   poolAction,
   stableFor,
+  tokenInfo,
   usdOf,
   type Symbol,
 } from '../lib/market';
@@ -32,6 +34,7 @@ import {
   walletChoice,
 } from './privacy';
 import { Fanout, type Recipient } from './PrivatePanel';
+import { TokenWarnings } from './TokenWarnings';
 import type {
   Done,
   LocalQuote,
@@ -42,7 +45,7 @@ import type {
 
 /** Base units of the pool tokens; market.ts decimals are display places. */
 const UNITS: Partial<Record<Symbol, number>> = { ETH: 18, USDC: 6, DAI: 18, USDG: 6 };
-const unitsOf = (s: Symbol) => UNITS[s] ?? 18;
+const unitsOf = (s: Symbol) => UNITS[s] ?? tokenInfo(s).custom?.decimals ?? 18;
 const short = (a: string) => `${a.trim().slice(0, 9)}…${a.trim().slice(-4)}`;
 
 /** The router's price for what is typed, read again when the pair or amount changes or the ring runs out. */
@@ -52,7 +55,7 @@ function useLocalQuote(from: Symbol, to: Symbol, amount: string) {
   const [result, setResult] = useState<{
     key: string;
     quote: LocalQuote | null;
-    failed: boolean;
+    failed: string | null;
   } | null>(null);
   const key = `${from}>${to}:${amount}:${tick}`;
   const value = parseFloat(amount) || 0;
@@ -63,10 +66,11 @@ function useLocalQuote(from: Symbol, to: Symbol, amount: string) {
       pool
         .quoteSwap(localToken(from), localToken(to), amount)
         .then((quote) => {
-          if (live) setResult({ key, quote, failed: false });
+          if (live) setResult({ key, quote, failed: null });
         })
-        .catch(() => {
-          if (live) setResult({ key, quote: null, failed: true });
+        .catch((e: unknown) => {
+          const noRoute = e instanceof Error && e.message === NO_ROUTE;
+          if (live) setResult({ key, quote: null, failed: noRoute ? NO_ROUTE : 'quote-failed' });
         });
     }, 200);
     return () => {
@@ -77,7 +81,7 @@ function useLocalQuote(from: Symbol, to: Symbol, amount: string) {
   const current = result?.key === key ? result : null;
   return {
     quote: current?.quote ?? null,
-    failed: !!current?.failed,
+    failed: current?.failed ?? null,
     // No pool, no router: nothing is on its way, so the Buy side stays empty instead of spinning.
     loading: !!pool && value > 0 && !current,
     refresh: () => setTick((t) => t + 1),
@@ -127,7 +131,7 @@ function PrivateSwapForm() {
   const { quote, failed, loading, refresh } = useLocalQuote(from, to, amount);
 
   const value = parseFloat(amount) || 0;
-  const balance = privateBalance[from];
+  const balance = privateBalance[from] ?? 0;
   const clearAmounts = () => setRecipients((list) => list.map((r) => ({ ...r, amount: '' })));
   const pick = (side: 'from' | 'to') => (s: Symbol) => {
     if (side === 'from') {
@@ -192,7 +196,10 @@ function PrivateSwapForm() {
   if (!value) label = 'Enter an amount';
   else if (value > balance) label = 'Insufficient private balance';
   else if (loading) label = 'Getting a quote…';
-  else if (failed) label = "Couldn't reach the test router";
+  else if (failed === NO_ROUTE) label = NO_ROUTE;
+  else if (failed)
+    label =
+      local.pool?.venue === 'test' ? "Couldn't reach the test router" : "Couldn't get a quote";
   else if (!quote) label = 'The fee is more than the amount';
   else if (problem === 'no-address') label = 'Add a MOOR address';
   else if (problem === 'bad-address') label = 'Check the MOOR addresses';
@@ -206,7 +213,7 @@ function PrivateSwapForm() {
   else if (planError) label = planError;
   else if (from === native && value + relayFees > balance + 1e-12)
     label = `Leave ${fmt(relayFees, 6)} ${native} for relayer fees`;
-  else if (relayFees > privateBalance[native] + 1e-12)
+  else if (relayFees > (privateBalance[native] ?? 0) + 1e-12)
     label = `Not enough private ${native} for the relayer fees`;
   else disabled = false;
 
@@ -281,6 +288,7 @@ function PrivateSwapForm() {
         }
       />
 
+      <TokenWarnings tokens={[from, to]} />
       {live && (
         <div className="note">
           <p>
@@ -293,9 +301,18 @@ function PrivateSwapForm() {
               ? '. Your wallet sends it, so it shows as the sender.'
               : '; who swapped stays private.'}
           </p>
-          <p>
-            Prices here come from the local chain's test router, at a fixed rate. It is not Uniswap.
-          </p>
+          {local.pool?.venue === 'test' ? (
+            <p>
+              Prices here come from the local chain's test router, at a fixed rate. It is not
+              Uniswap.
+            </p>
+          ) : (
+            <p>
+              Quotes come straight from Uniswap's v2, v3 and v4 contracts on this chain, read
+              through your own RPC, so no price service learns what you are about to trade.
+              {quote?.route ? ` Route: ${quote.route}.` : ''}
+            </p>
+          )}
         </div>
       )}
       <ActionButton
@@ -437,6 +454,7 @@ function LocalSwapReview({
             strong: true,
           },
           { label: 'Minimum, or nothing swaps', value: `${fmt(floor, dTo)} ${to}` },
+          ...(quote.route ? [{ label: 'Route', value: quote.route }] : []),
           ...recipients.map((r, i) => ({
             label: `Address ${i + 1}`,
             value: (

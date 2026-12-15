@@ -8,6 +8,10 @@
  * and the proving files, then keeps Anvil running until the process is stopped. The Pool, its vaults and the registry
  * run behind proxies only a local Governance with no token can upgrade, as on mainnet before the token (ADR-0046).
  *
+ * With MOOR_DEV_FORK set to a Robinhood Chain RPC URL, Anvil forks that chain instead (keeping chain id 31337) and the
+ * Pool swaps through a real SwapAdapter over Uniswap's v2, v3 and v4 pools there (ADR-0047): any token with a pool
+ * can be swapped into privately, and tokens get their vaults on first use. No DAI and no test router then.
+ *
  *   tsx scripts/dev-chain.ts [port, default 8545]
  *
  * Anvil starts from an empty state every time, so the same deployer nonces give the same addresses on every run.
@@ -21,9 +25,11 @@ import { foundry } from 'viem/chains';
 
 import {
   DAI_UNIT,
+  ROBINHOOD_UNISWAP,
   USDC_UNIT,
   deployGovernedPool,
   deployGovernedRegistry,
+  deploySwapAdapter,
   deploySwapVenue,
   forgeBuild,
   forgeBytecode,
@@ -38,6 +44,8 @@ const UNSTAKE_DELAY = 7n * 24n * 3600n;
 const RELAYER_ACCOUNT = 5;
 const port = Number(process.argv[2] ?? 8545);
 const rpc = `http://127.0.0.1:${port}`;
+/** An RPC URL of Robinhood Chain to fork, or unset for an empty chain. */
+const fork = process.env.MOOR_DEV_FORK?.trim() || null;
 
 async function listening(): Promise<boolean> {
   try {
@@ -58,9 +66,14 @@ async function main() {
     throw new Error(`something already answers on ${rpc}; stop it or pass another port`);
   forgeBuild();
 
-  const anvil = spawn('anvil', ['--hardfork', 'prague', '--port', String(port), '--silent'], {
-    stdio: 'ignore',
-  });
+  const forkArgs = fork ? ['--fork-url', fork, '--chain-id', String(foundry.id)] : [];
+  const anvil = spawn(
+    'anvil',
+    ['--hardfork', 'prague', '--port', String(port), '--silent', ...forkArgs],
+    {
+      stdio: 'ignore',
+    },
+  );
   const stop = () => {
     if (anvil.exitCode === null) anvil.kill();
   };
@@ -91,8 +104,9 @@ async function main() {
     process.exit(1);
   });
 
+  // A fork first reads the chain head over the network, so it gets longer to come up.
   for (let attempt = 0; !(await listening()); attempt++) {
-    if (attempt > 100)
+    if (attempt > (fork ? 600 : 100))
       throw new Error('anvil did not start; is Foundry installed (anvil on PATH)?');
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -110,6 +124,8 @@ async function main() {
     return receipt.contractAddress;
   };
 
+  // A fork starts near Robinhood Chain's head: the app scans the pool's logs from here, not from block 0.
+  const fromBlock = await client.getBlockNumber();
   const verifier = await deploy(
     forgeBytecode('JoinSplitVerifier_UNSAFE_TEST_KEYS.sol', 'JoinSplitVerifier_UNSAFE_TEST_KEYS'),
   );
@@ -123,22 +139,27 @@ async function main() {
     const hash = await deployer.writeContract({ abi: mockAbi, ...request } as never);
     await client.waitForTransactionReceipt({ hash });
   };
-  const venue = await deploySwapVenue((bytecode) => deploy(bytecode), write, usdc);
+  const venue = fork ? null : await deploySwapVenue((bytecode) => deploy(bytecode), write, usdc);
   const { pool, governance } = await deployGovernedPool(
     (bytecode) => deploy(bytecode),
     deployer.account.address,
     {
       verifier,
       nativeDepositCap: parseEther('100'),
-      tokens: [usdc, venue.dai],
-      tokenDepositCaps: [1_000_000n * USDC_UNIT, 1_000_000n * DAI_UNIT],
+      tokens: venue ? [usdc, venue.dai] : [usdc],
+      tokenDepositCaps: venue
+        ? [1_000_000n * USDC_UNIT, 1_000_000n * DAI_UNIT]
+        : [1_000_000n * USDC_UNIT],
       maxRelayerFee: parseEther('0.01'),
       maxRefund: parseEther('0.001'),
-      swapRouter: venue.router,
-      wrappedNative: venue.weth,
+      swapRouter: venue?.router ?? zeroAddress,
+      wrappedNative: venue?.weth ?? ROBINHOOD_UNISWAP.weth,
       // No sanctions oracle on the local chain (ADR-0037).
       sanctionsOracle: zeroAddress,
     },
+    venue
+      ? undefined
+      : (g) => deploySwapAdapter((bytecode) => deploy(bytecode), g, ROBINHOOD_UNISWAP),
   );
   const stakeToken = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
   // No stake burn on the local chain: no MOOR/WETH price pool to read (ADR-0043 F3).
@@ -153,7 +174,7 @@ async function main() {
     write({ address: token, functionName: 'mint', args: [to, amount] });
   for (const to of accounts.slice(0, 2)) {
     await mint(usdc, to, MINTED * USDC_UNIT);
-    await mint(venue.dai, to, MINTED * DAI_UNIT);
+    if (venue) await mint(venue.dai, to, MINTED * DAI_UNIT);
   }
   await mint(stakeToken, accounts[RELAYER_ACCOUNT]!, MIN_STAKE);
 
@@ -162,11 +183,20 @@ async function main() {
     `${JSON.stringify({
       rpc,
       chainId: foundry.id,
+      fromBlock: fromBlock.toString(),
       pool,
       usdc,
-      dai: venue.dai,
-      weth: venue.weth,
-      swapRouter: venue.router,
+      dai: venue?.dai ?? null,
+      weth: venue?.weth ?? ROBINHOOD_UNISWAP.weth,
+      swapRouter: venue?.router ?? null,
+      // On a fork: Uniswap's quoters, which the app reads routes from (ADR-0047).
+      uniswap: venue
+        ? null
+        : {
+            quoter: ROBINHOOD_UNISWAP.quoter,
+            v2Router: ROBINHOOD_UNISWAP.v2Router,
+            v4Quoter: ROBINHOOD_UNISWAP.v4Quoter,
+          },
       registry,
       stakeToken,
       minStake: MIN_STAKE.toString(),

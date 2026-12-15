@@ -4,7 +4,7 @@ description: Where MOOR stands before real funds, what protects your money, and 
 slug: security
 group:
 order: 8
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Security
@@ -26,6 +26,9 @@ The contracts and circuits have their own test suites, which do not replace a re
 - **What a vote could do.** An upgrade replaces the code that holds your funds. If one holder or a group gathered enough tokens to win a vote, they could replace that code with code that takes funds, after the 14-day wait. Watch for proposals and withdraw during the wait if you don't trust one.
 - **Losses stay per token, mostly.** Each token's losses cannot exceed what that token's vault holds, and a bug in one token or a freeze by its issuer does not reach other tokens. A bug in the shared circuit or pool, though, could be used against every token on every chain. Nobody can pause the contracts, and a fix through a vote takes at least 21 days.
 - **Fees go to one address.** MOOR fees sit in each vault apart from user funds, and the current contracts can only send them to one fixed address.
+- **Any token can come in, honest or not.** Anyone can bring any token into MOOR, and its vault is created with no review. A token's contract can be written to charge fees on transfers, shrink balances, block addresses or simply be worthless, and its name can copy a famous one. Whatever it does stays inside that token's vault: it cannot reach ETH, USDG or any other token's funds. The app labels every token MOOR does not list with part of its address and warns before you move it.
+- **A token few people hold hides you less.** Each token's holders form their own crowd. If only a handful of deposits and swaps have brought a token in, a deposit and a later withdrawal of it are easy to link. The app shows when a token's crowd is small.
+- **Swaps use Uniswap's pools as they are.** A Private Swap trades through Uniswap v2, v3 and v4 pools that MOOR does not run. A thin pool gives a bad price; your minimum stops the swap from filling below it. v4 pools with hooks are never used.
 
 More detail: [Contracts](/docs/technical/contracts).
 
@@ -40,8 +43,9 @@ More detail: [Wallet keys](/docs/technical/wallet-keys).
 
 ## What MOOR depends on
 
+- **Uniswap.** Private Swaps go through Uniswap's contracts on each chain. A flaw in them, or a pool that gives a bad price, affects the swaps that use it.
 - **The chain.** Chain operators can delay or block transactions and upgrade their chains. On Robinhood Chain the sequencer screens transactions, and forcing a transaction in through the base layer is not a reliable way around it.
-- **Token issuers.** USDC, USDT and some other tokens can freeze addresses, including a MOOR vault. Tokens bridged by a custodian, such as Binance-Peg tokens on BNB Chain, also depend on that custodian.
+- **Token issuers.** USDC, USDT and some other tokens can freeze addresses, including a MOOR vault. Any token you add by address can do the same, or worse. Tokens bridged by a custodian, such as Binance-Peg tokens on BNB Chain, also depend on that custodian.
 - **The cryptography.** Groth16 on BLS12-381, Poseidon2, ristretto255 and ChaCha20-Poly1305. The note encryption is not quantum-safe. See [Cryptography](/docs/technical/cryptography).
 - **The ceremony.** The setup is safe if, in each of its two phases, at least one participant was honest and destroyed their secret.
 - **Relayers and RPC nodes.** At least one honest relayer, or your own wallet, is needed to get transactions through.

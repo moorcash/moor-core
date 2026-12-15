@@ -178,7 +178,11 @@ contract RobinhoodSwapForkTest is Test {
         _depositEth(5 ether);
         assertEq(address(pool.vaultOf(AAPL)), address(0));
 
+        uint256 gas = gasleft();
         uint256 aapl = _poolSwap(address(0), AAPL, 1 ether, abi.encodePacked(WETH, uint24(500), AAPL));
+        emit log_named_uint(
+            "gas: Pool.swap ETH to AAPL, v3, creating the AAPL vault (helpers included)", gas - gasleft()
+        );
         Vault aaplVault = pool.vaultOf(AAPL);
         assertTrue(address(aaplVault) != address(0));
         assertEq(aaplVault.backed(), aapl);
@@ -195,7 +199,9 @@ contract RobinhoodSwapForkTest is Test {
 
         // Back to the native coin, from a token whose vault the swap above created.
         uint256 nativeBefore = pool.nativeVault().backed();
+        gas = gasleft();
         uint256 eth = _poolSwap(AAPL, address(0), aapl / 2, abi.encodePacked(AAPL, uint24(500), WETH));
+        emit log_named_uint("gas: Pool.swap AAPL to ETH, v3, both vaults exist (helpers included)", gas - gasleft());
         assertEq(pool.nativeVault().backed(), nativeBefore + eth);
         assertEq(address(pool.nativeVault()).balance, pool.nativeVault().backed() + pool.nativeVault().accruedFees());
         assertEq(IERC20Minimal(WETH).balanceOf(address(adapter)), 0);

@@ -70,7 +70,7 @@ export function useRelay(transactions = 1): Relay {
   const band = auto ? relayerBand(chain, native) : [];
   const highest = band.at(-1)?.fee ?? relayerFee(chain, native, settings.relayerId);
   const fee = highest * transactions;
-  if (fee > privateBalance[native] + 1e-12)
+  if (fee > (privateBalance[native] ?? 0) + 1e-12)
     return { ...base, relay: 'self', fee: 0, fallback: 'no-native' };
   return { ...base, relay: 'network', fee, feeFrom: band[0]?.fee ?? highest, fallback: null };
 }

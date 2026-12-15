@@ -1,4 +1,5 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
+import { LOCAL_CHAIN } from './lib/localChain';
 import { chainOf } from './lib/market';
 import { usePoolLive } from './lib/pool';
 import { SessionProvider, useSession } from './lib/session';
@@ -35,8 +36,11 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'withdraw', label: 'Withdraw' },
 ];
 
-const LOCAL_NOTE =
-  'Local test chain: balances, proofs and transactions are real, on UNSAFE test keys and test tokens. Private Swap prices come from a fixed-price test router.';
+const LOCAL_NOTE = `Local test chain: balances, proofs and transactions are real, on UNSAFE test keys and test tokens. ${
+  LOCAL_CHAIN?.swap?.kind === 'uniswap'
+    ? "It forks Robinhood Chain, so Private Swaps trade against Uniswap's real pools there."
+    : 'Private Swap prices come from a fixed-price test router.'
+}`;
 
 const APP_TITLE = 'MOOR · Private balance';
 

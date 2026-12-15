@@ -4,21 +4,24 @@ import {
   COMING_SOON,
   TOKENS,
   fmt,
+  tokenInfo,
   poolLive,
   usdOf,
   usdText,
   type Balances,
-  type Symbol,
 } from '../lib/market';
 import { useMask, useSession } from '../lib/session';
 import { ChainMark, TokenIcon } from '../components/Logos';
 import { Shield } from '../components/Shield';
 
-/** Dollar value of a set of balances; null while any held token has no live price. */
+/**
+ * Dollar value of a set of balances; null while any held listed token has no live price. Tokens MOOR does not list
+ * never have one (the price feed is never asked about them, ADR-0047), so they are left out of the total.
+ */
 function value(b: Balances): number | null {
   let sum = 0;
-  for (const k of Object.keys(b) as Symbol[]) {
-    if (!b[k]) continue;
+  for (const k of Object.keys(b)) {
+    if (!b[k] || tokenInfo(k).custom) continue;
     const v = usdOf(b[k], k);
     if (v === null) return null;
     sum += v;

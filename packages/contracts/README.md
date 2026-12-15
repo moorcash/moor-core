@@ -23,17 +23,20 @@ Solidity contracts for MOOR, built with Foundry.
 | `src/RelayerRegistry.sol` | Relayer listing and staking, deployed once on Robinhood Chain for relayers on every chain. A relayer registers the URL clients send proofs to and stakes the token set at initialization; it is active while its stake is at least the minimum. Clients read the registry; vaults never do. No slashing, no owner, admin or pause, and unstaking waits a delay set at initialization. Runs behind an ERC-1967 proxy only `Governance` can upgrade (ADR-0046). With a burn configured, initializing it deploys one `RelayRouter` proxy, the only caller of `burnFor`. |
 | `src/RelayRouter.sol` | Relayed `transact` and `swap` for any Pool (ADR-0043 F3). Burns, from the calling relayer's stake, MOOR worth `burnBps` of the relayer fee at the MOOR/WETH Uniswap v3 time-weighted price over `twapWindow` (sent to `0x…dEaD`), calls the Pool, and forwards the relayer fee the Pool paid it to the relayer in the same call. Accepts the native coin only during a relay. No owner, admin, pause or setter; behind an ERC-1967 proxy only `Governance` can upgrade. A transaction sent straight to the Pool pays no burn. |
 | `src/libraries/TwapQuote.sol` | Mean tick over a window and a quote at a tick, following Uniswap v3's TickMath, FullMath and OracleLibrary rewritten for Solidity 0.8; checked against a 120-digit reference and a live Robinhood Chain pool. |
-| `src/pool/Pool.sol` | The one shielded pool of a chain: `transact` for deposit, private send and withdrawal, `swap` for the Private Swap (ADR-0030). Checks a `JoinSplit(32, 24)` proof of `@moor/circuits` (2 main inputs and 4 main outputs plus the fee lane, so five notes per transaction), keeps the shared depth-32 Poseidon2 tree, every past root and the nullifier set, and holds no funds. Builds the 20 public inputs itself: `publicAmount` from ExtData by the fee rule, `publicAsset` from the vault's token, `publicAmountOut` and `publicAssetOut` from the swap data (zero outside a swap), `feeAsset` and `domain` from the deployment, `extDataHash = keccak256(abi.encode(extData)) mod r` over the 14-word ExtData, `relayerFee` and `refund` from ExtData after checking them, `assocRoot` from the transaction and `surplusP` from the swap data (zero outside a swap). `transact` requires `swapDataHash == 0`. Deposits go into the asset's vault; a withdrawal pays the recipient from that vault and accrues its 0.10% MOOR fee there; the relayer fee (to `msg.sender`) and the refund (to the recipient) come from the native-coin vault with no MOOR fee on them (ADR-0033). The relayer fee and refund are capped per transaction (`maxRelayerFee`, `maxRefund`). `swap` runs a Private Swap in one transaction: the input vault accrues the 0.20% swap fee and hands `amountIn` to the chain's SwapRouter02 (`exactInput` for every path, one hop included, with `amountOutMinimum = minOut`, ADR-0030 P8), the output vault measures and credits what arrives (no deposit cap), the proof's notes hold `minOut` and the Pool appends the surplus note `H(note-cm; D, surplus, asset_out, P_s)` from the user's `surplusP`. Verifier, vault list, caps, router, wrapped native coin and domain are set once, at initialization, in ERC-7201 storage; no function changes them, but a passed governance vote can replace the implementation (ADR-0046). The domain comes from the proxy's address, which an upgrade keeps. |
-| `src/pool/Vault.sol` | One per asset (native coin or one ERC-20), an ERC-1967 proxy the Pool deploys while it is initialized; under this implementation only that Pool can make it take a deposit, pay out or accrue a fee. Per-deposit cap set at initialization. Two counters: the ADR-0002 `backed` for user funds (measured deposits in, every payout and fee out) and `accruedFees` for MOOR fees not yet swept; balance >= `backed + accruedFees` (more only after a donation or swap input the router left), and a payout or sweep reverts if the balance would fall below what is still owed. `sweepFees()` takes no argument and anyone may call it: it sends `accruedFees` to the fixed fee recipient and never touches `backed`. An issuer freezing one vault blocks only the transactions that touch it. For a swap, `swapOut` approves exactly `amountIn` to the fixed router, lets it take at most that (provisional: what it does not take stays as excess outside `backed`) and leaves no allowance; `prepareSwapCredit` and `creditSwap` bracket the router call in the output vault, holding its guard so nothing else moves its balance while the output is measured. The native coin is wrapped to WETH before the router call and unwrapped by the native vault after it; `receive` accepts the coin only from WETH, in the native vault, and fits WETH9's 2,300 gas stipend behind the proxy because every slot it reads is already warm. |
+| `src/pool/Pool.sol` | The one shielded pool of a chain: `transact` for deposit, private send and withdrawal, `swap` for the Private Swap (ADR-0030). Checks a `JoinSplit(32, 24)` proof of `@moor/circuits` (2 main inputs and 4 main outputs plus the fee lane, so five notes per transaction), keeps the shared depth-32 Poseidon2 tree, every past root and the nullifier set, and holds no funds. Builds the 20 public inputs itself: `publicAmount` from ExtData by the fee rule, `publicAsset` from the vault's token, `publicAmountOut` and `publicAssetOut` from the swap data (zero outside a swap), `feeAsset` and `domain` from the deployment, `extDataHash = keccak256(abi.encode(extData)) mod r` over the 14-word ExtData, `relayerFee` and `refund` from ExtData after checking them, `assocRoot` from the transaction and `surplusP` from the swap data (zero outside a swap). `transact` requires `swapDataHash == 0`. Deposits go into the asset's vault; a withdrawal pays the recipient from that vault and accrues its 0.10% MOOR fee there; the relayer fee (to `msg.sender`) and the refund (to the recipient) come from the native-coin vault with no MOOR fee on them (ADR-0033). The relayer fee and refund are capped per transaction (`maxRelayerFee`, `maxRefund`). `swap` runs a Private Swap in one transaction: the input vault accrues the 0.20% swap fee and hands `amountIn` to the `SwapAdapter` (`exactInput` for every path, one hop included, with `amountOutMinimum = minOut`, ADR-0030 P8, ADR-0047), the output vault measures and credits what arrives (no deposit cap), the proof's notes hold `minOut` and the Pool appends the surplus note `H(note-cm; D, surplus, asset_out, P_s)` from the user's `surplusP`. Any ERC-20 gets its vault, through `VaultFactory`, the first time it is deposited or is a swap's output (uncapped; a withdrawal or swap input never creates one, ADR-0047); the Pool checks only a swap path's first and last token and leaves the rest to the adapter. Verifier, vault factory, the listed tokens' caps, router, wrapped native coin and domain are set once, at initialization, in ERC-7201 storage; no function changes them, but a passed governance vote can replace the implementation (ADR-0046). The domain comes from the proxy's address, which an upgrade keeps. |
+| `src/pool/Vault.sol` | One per asset (native coin or one ERC-20), a beacon proxy `VaultFactory` deploys for the Pool; the beacon belongs to `Governance`, so one vote upgrades every vault (ADR-0047). Under this implementation only that Pool can make it take a deposit, pay out or accrue a fee. Per-deposit cap set at initialization. Two counters: the ADR-0002 `backed` for user funds (measured deposits in, every payout and fee out) and `accruedFees` for MOOR fees not yet swept; balance >= `backed + accruedFees` (more only after a donation or swap input the router left), and a payout or sweep reverts if the balance would fall below what is still owed. `sweepFees()` takes no argument and anyone may call it: it sends `accruedFees` to the fixed fee recipient and never touches `backed`. An issuer freezing one vault blocks only the transactions that touch it. For a swap, `swapOut` approves exactly `amountIn` to the fixed router, lets it take at most that (provisional: what it does not take stays as excess outside `backed`) and leaves no allowance; `prepareSwapCredit` and `creditSwap` bracket the router call in the output vault, holding its guard so nothing else moves its balance while the output is measured. The native coin is wrapped to WETH before the router call and unwrapped by the native vault after it; `receive` accepts the coin only from WETH, in the native vault, and fits WETH9's 2,300 gas stipend behind the beacon proxy because the beacon and every slot it reads are already warm. |
+| `src/pool/VaultFactory.sol` | Stateless. Deploys a vault as a beacon proxy at a CREATE2 address salted with its pool (the caller) and token, so `vaultAddress` gives it before it exists and a depositor can approve it; refuses an address with no code or no one-word `balanceOf` answer. A vault anyone else asks for is theirs, never the Pool's. |
+| `src/pool/SwapAdapter.sol` | The router the vaults call (ADR-0047), behind a governed UUPS proxy. Keeps SwapRouter02's `exactInput` and routes each hop to a Uniswap v2 pair (found through the v2 factory), a v3 pool (through the v3 factory) or a hook-less v4 pool (by key, through the PoolManager's unlock callback), with an ERC-20 or native-ETH side; multi-hop and mixed versions allowed. Path: the first token, then per hop a 3-byte field (below `0x800000` a v3 fee, `0x800000` v2, `0x900000\|fee` v4, `0xA00000\|fee` v4 with the wrapped-native end as native ETH; v4 adds a 3-byte tick spacing) and the next token, so a plain v3 path is valid. Pulls exactly `amountIn`, measures every hop's output and the final output at the recipient against `amountOutMinimum`, reverts on any partial fill, pays a v3 callback only to the pool it is swapping with and runs a v4 callback only for the PoolManager, and holds nothing between calls. |
 | `src/governance/Governance.sol` | The only address that can upgrade the Pool, the vaults, the registry and the router (ADR-0046). Voting power is MOOR locked in it; tokens behind a vote stay locked until that vote ends. A proposal (up to 16 calls) needs its author to have 1% of the supply locked; the vote lasts 7 days and passes when votes for exceed votes against and all votes reach 10% of the supply; a passed proposal waits 14 days, then anyone can execute it for 14 more days. Deployed with no token: until its one-time token setter sets the token, nothing can be locked or proposed, so nobody can upgrade anything. After that only a passed proposal changes the token or these numbers. Not upgradeable itself. |
-| `src/governance/GovernedUpgradeable.sol` | The UUPS base of the four upgradeable contracts: `upgradeToAndCall` answers only `governance()`, and implementations disable their initializers. |
+| `src/governance/GovernedUpgradeable.sol` | The UUPS base of the Pool, the SwapAdapter, the RelayerRegistry and the RelayRouter (vaults upgrade through their beacon instead): `upgradeToAndCall` answers only `governance()`, and implementations disable their initializers. |
 | `storage-layout.json`, `scripts/check-storage-layout.mjs`, `test/layout/StorageLayoutProbe.sol` | The recorded field layout of every ERC-7201 namespace. CI fails if a field already in use moves, changes type or disappears; a new field may only be appended (`node scripts/check-storage-layout.mjs --write` records it). |
 | `src/libraries/Poseidon2T3.sol`, `src/libraries/MerkleZeros.sol` | Generated from `@moor/circuits`: the Poseidon2 permutation (BLS12-381,t = 3, 8/56) unrolled in Yul with its 2-to-1 compression, and the zero hashes and node tags of the tree. Do not edit by hand. |
 | `src/libraries/IncrementalMerkleTree.sol` | Append-only depth-32 tree, the on-chain twin of the TypeScript tree; inserts a transaction's notes as one batch (five, or six with a swap's surplus note). |
-| `src/interfaces/ISwapRouter02.sol`, `src/interfaces/IWETH9.sol` | The `exactInput` call of Uniswap's SwapRouter02 (`IV3SwapRouter`: no deadline field; the Pool checks the deadline) and WETH9's `deposit` and `withdraw`. |
+| `src/interfaces/ISwapRouter02.sol`, `src/interfaces/IWETH9.sol` | The `exactInput` call of Uniswap's SwapRouter02 (`IV3SwapRouter`: no deadline field; the Pool checks the deadline), which the `SwapAdapter` implements, and WETH9's `deposit` and `withdraw`. |
+| `src/interfaces/IUniswap.sol` | The parts of Uniswap v2 (factory, pair), v3 (factory, pool, swap callback) and v4 (PoolManager, unlock callback, `PoolKey`, `SwapParams`) the adapter calls. |
 | `src/interfaces/IJoinSplitVerifier.sol` | The verifier the Pool calls: 512-byte EIP-2537 proof, the 20 public inputs of the ADR-0034 circuit in circuit order (order provisional until the circuit is frozen). |
 | `src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol` | Generated Groth16 verifier on the EIP-2537 precompiles (G1MSM, G1ADD, pairing) with the **UNSAFE test** verification key baked in. Inputs must be below r; malformed points make the precompile call fail and the proof is rejected. |
-| `script/DeployPool.s.sol` | Deploys the Pool and Vault implementations and a Pool proxy (which deploys the vault proxies) from environment variables (below), and a new `Governance` unless `MOOR_POOL_GOVERNANCE` names one. Deploys or accepts the UNSAFE test verifier only on Anvil (31337) and Base Sepolia (84532). |
+| `script/DeployPool.s.sol` | Deploys the Pool implementation and proxy, the Vault implementation behind an `UpgradeableBeacon` owned by `Governance`, the `VaultFactory` (initializing the Pool has it deploy the listed vaults) and, unless `MOOR_POOL_SWAP_ROUTER` names a router, the `SwapAdapter` behind its own proxy, from environment variables (below), and a new `Governance` unless `MOOR_POOL_GOVERNANCE` names one. Deploys or accepts the UNSAFE test verifier only on Anvil (31337) and Base Sepolia (84532). |
 | `test/fixtures/` | Test data only: Poseidon2 and tree vectors from the TypeScript reference, the UNSAFE test verification key, and real proofs of twelve transactions against it (`pool-transactions.json`): eight P1 actions and four Private Swaps. |
 | `test/mocks/PrivateSwapMocks.sol` | Test-only WETH9 (with WETH9's 2,300 gas `withdraw`) and a SwapRouter02 stand-in: fixed rate per token pair, real path parsing for one and more hops, and switches to ignore the minimum, take less than `amountIn` or call back mid-swap. |
 | `src/index.ts` | Typed ABIs for TypeScript (`@moor/contracts`), generated from the Foundry build. |
@@ -49,8 +52,9 @@ interface (recorded, not frozen) and is not reviewed; its verifier runs on UNSAF
 (backing ledger, asset allowlist, verifier and fee registries) were removed on 2026-12-15: the pool never used them.
 
 No contract has an owner, admin, pause, freeze, seize, withdraw-only switch or token recovery function (ADR-0002,
-master spec Part II section 5). There is one upgrade path (ADR-0046, amending ADR-0002 and ADR-0025): the Pool, every
-Vault, the RelayerRegistry and the RelayRouter are UUPS proxies whose `upgradeToAndCall` answers only `Governance`,
+master spec Part II section 5). There is one upgrade path (ADR-0046, amending ADR-0002 and ADR-0025): the Pool, the
+SwapAdapter, the RelayerRegistry and the RelayRouter are UUPS proxies whose `upgradeToAndCall` answers only
+`Governance`, every Vault is a beacon proxy on one beacon only `Governance` owns (ADR-0047),
 and `Governance` acts only through a proposal that passed a token-holder vote and waited 14 days. A new implementation
 can change any rule of these contracts and reach every fund they hold, so the guarantees below hold for the current
 implementations, not for all time; a governance captured by a large enough holder could replace the logic holding
@@ -59,8 +63,9 @@ user funds after the timelock. Before the MOOR token is set in `Governance`, nob
 `test/governance/Upgrades.t.sol` checks that only a passed proposal upgrades, that state and the domain survive it and
 that nothing can be initialized twice. `scripts/export-abis.mjs` also fails if a deployable contract gains a
 state-changing function that is not on its reviewed list (today the relayer's own calls on `RelayerRegistry`,
-`Pool.transact` and `Pool.swap`, the pool-only calls on `Vault` and its argument-free `sweepFees`, `initialize` and
-`upgradeToAndCall` on the four proxies, and the voting calls on `Governance`).
+`Pool.transact` and `Pool.swap`, the pool-only calls on `Vault` and its argument-free `sweepFees`, `createVault` on the
+factory, `exactInput` and the two pool callbacks on the adapter, `initialize` and `upgradeToAndCall` on the UUPS
+proxies, and the voting calls on `Governance`).
 
 ## Open decisions these contracts depend on
 
@@ -135,14 +140,17 @@ most conservative default, to be confirmed):
 - **Surplus bound (provisional, not in ADR-0030).** A surplus above `2^128 - 1` reverts the swap: a note's value is a
   u128 in the circuit, so a larger surplus note could never be spent.
 - **Router input (provisional).** The router may take at most `amountIn`; taking more reverts (`InputOverspent`).
-  SwapRouter02 pays a WETH first hop from its own ETH when it holds enough and then pulls nothing, so anyone who parks
-  ETH in the router could otherwise block native and WETH input swaps. What the router does not take is kept in the
-  input vault as excess outside `backed` (the native vault unwraps it first). Any allowance left after the call is
+  What the router does not take is kept in the input vault as excess outside `backed` (the native vault unwraps it
+  first); the `SwapAdapter` pulls exactly `amountIn`, so with it nothing is left. Any allowance left after the call is
   reset to zero.
 - **Surplus ciphertext.** Its hash is always bound in `SwapData`; the ciphertext is logged only when there is a
   surplus note.
 - **Router and WETH per chain.** Initialization arguments with no setter; the deploy script only checks that
-  they have code. The real addresses are checked on chain before each deployment and are not chosen here.
+  they have code. The real addresses are checked on chain before each deployment and are not chosen here; the
+  Robinhood Chain ones (Uniswap v2 and v3 factories, v4 PoolManager, WETH) are in `deploy/robinhood.env`.
+- **Any token (ADR-0047, provisional choices).** Vaults created on first use have no deposit cap; the factory's
+  token check is a `balanceOf` answer only, so a hostile token can get a vault and bears its own losses; v4 is used
+  only through pools with no hooks.
 
 ## Commands
 
@@ -199,28 +207,32 @@ withdrawal sends 2,212 bytes of calldata, 26,308 gas, and the relayed USDC to DA
 
 | Transaction | Execution gas |
 |---|---:|
-| Deposit USDC | 1,116,050 |
-| Deposit ETH | 1,047,901 |
-| Relayed private send (relayer fee from the fee lane, no MOOR fee) | 979,109 |
-| Self-submitted ETH withdrawal | 1,022,230 |
-| Relayed USDC withdrawal (MOOR fee, relayer fee, refund, proven against an association set) | 1,059,827 |
-| Relayed ETH withdrawal (relayer fee and refund from the fee lane, outside E) | 977,788 |
-| `swap`, relayed USDC to DAI, one hop, with surplus note (first credit of the DAI vault) | 1,365,736 |
-| `swap`, relayed ETH to USDC, native input, with surplus note | 1,166,462 |
-| `swap`, relayed USDC to ETH, native output, with surplus note | 1,130,372 |
-| `swap`, self-submitted USDC to DAI, two hops, with surplus note | 1,096,186 |
-| `sweepFees`, USDC vault (separate transaction, anyone) | 31,136 |
-| `sweepFees`, native vault (separate transaction, anyone) | 40,358 |
+| Deposit USDC | 1,119,182 |
+| Deposit ETH | 1,046,533 |
+| Relayed private send (relayer fee from the fee lane, no MOOR fee) | 979,631 |
+| Self-submitted ETH withdrawal | 1,023,362 |
+| Relayed USDC withdrawal (MOOR fee, relayer fee, refund, proven against an association set) | 1,062,003 |
+| Relayed ETH withdrawal (relayer fee and refund from the fee lane, outside E) | 979,964 |
+| `swap`, relayed USDC to DAI, one hop, with surplus note (first credit of the DAI vault) | 1,366,888 |
+| `swap`, relayed ETH to USDC, native input, with surplus note | 1,169,114 |
+| `swap`, relayed USDC to ETH, native output, with surplus note | 1,133,590 |
+| `swap`, self-submitted USDC to DAI, two hops, with surplus note | 1,098,316 |
+| `sweepFees`, USDC vault (separate transaction, anyone) | 31,658 |
+| `sweepFees`, native vault (separate transaction, anyone) | 40,880 |
 
 Of that, `verifyProof` is about 340,000 (20-input G1MSM, one G1ADD, a 4-pair pairing). Every transaction now inserts
 five notes (six on a swap with a surplus); against the three-note, 15-input measurements of the two-output circuit
 the same six P1 transactions cost between 6,606 and 113,526 gas more, depending mostly on where in the tree the batch
-lands. The swap rows run against the mock router, which costs far less than a real Uniswap pool swap
-(about 100,000 to 180,000 gas per hop [unverified]); real swap gas is to be measured on a fork. Fees accrue in the
+lands. The swap rows run against the mock router, which costs far less than a real Uniswap pool swap. On a fork of
+Robinhood Chain (`test/fork`, an accept-all verifier, so add about 340,000 for the proof, and the test's own helpers
+included) a `Pool.swap` of ETH into AAPL through the v3 0.05% pool that also creates the AAPL vault took 1,503,121
+gas, and AAPL back to ETH with both vaults in place 1,013,135. Fees accrue in the
 vault instead of being transferred, so a withdrawal no longer pays for a transfer to the fee recipient. Behind the
 ERC-1967 proxies (ADR-0046) each call to the Pool or a vault pays a delegatecall and reads its settings from storage
 instead of immutables: against the immutable contracts the same rows cost between 4,759 (a private send) and 49,408
-(the first USDC to DAI swap) gas more, and a sweep about 650 more.
+(the first USDC to DAI swap) gas more, and a sweep about 650 more. Vaults as beacon proxies (ADR-0047) add a call to
+the beacon per vault call; with the Pool's own changes the rows moved by 3,300 gas or less either way (an ETH deposit
+got 1,368 cheaper, a USDC deposit 3,132 dearer).
 
 ## Local chain
 
@@ -234,10 +246,11 @@ Deploying a pool (Anvil started with `anvil --hardfork prague`, or Base Sepolia)
 | `MOOR_POOL_CHAIN_ID` | Required. The chain the arguments were prepared for; the script stops on any other chain |
 | `MOOR_POOL_NATIVE_CAP` | Required. Largest single native-coin deposit, in wei |
 | `MOOR_POOL_MAX_RELAYER_FEE` | Required. Largest relayer fee per transaction, in wei; nonzero; a gas-sized sanity bound |
-| `MOOR_POOL_SWAP_ROUTER` | Required. The chain's Uniswap SwapRouter02, kept unless an upgrade changes it; check the address on chain first |
+| `MOOR_POOL_SWAP_ROUTER` | An already deployed router the vaults call; unset deploys a `SwapAdapter` over the three addresses below |
+| `MOOR_SWAP_V2_FACTORY`, `MOOR_SWAP_V3_FACTORY`, `MOOR_SWAP_V4_POOL_MANAGER` | Required when `MOOR_POOL_SWAP_ROUTER` is unset: the chain's Uniswap v2 factory, v3 factory and v4 PoolManager, kept unless an upgrade changes the adapter; check them on chain first |
 | `MOOR_POOL_WRAPPED_NATIVE` | Required. The chain's wrapped native coin (WETH9), kept unless an upgrade changes it; check it on chain first |
 | `MOOR_POOL_MAX_REFUND` | Largest refund per withdrawal, in wei; default 0.001 ether (refunds are on in P1); set 0 explicitly to turn them off |
-| `MOOR_POOL_TOKENS` | Comma-separated ERC-20 addresses that get a vault (default none) |
+| `MOOR_POOL_TOKENS` | Comma-separated ERC-20 addresses that get a capped vault now (default none); every other token gets an uncapped vault on first use |
 | `MOOR_POOL_GOVERNANCE` | A deployed `Governance`, the only address that can upgrade the Pool and vaults; unset deploys a new one with no token |
 | `MOOR_GOVERNANCE_TOKEN_SETTER` | The one address that may set a new `Governance`'s token, once; required for a new one outside Anvil and Base Sepolia (there it defaults to the sender) |
 | `MOOR_POOL_TOKEN_CAPS` | Comma-separated largest single deposit per token, in its base units |
@@ -246,7 +259,7 @@ Deploying a pool (Anvil started with `anvil --hardfork prague`, or Base Sepolia)
 ```sh
 MOOR_POOL_CHAIN_ID=31337 MOOR_POOL_NATIVE_CAP=10000000000000000000 \
   MOOR_POOL_MAX_RELAYER_FEE=10000000000000000 MOOR_POOL_MAX_REFUND=1000000000000000 \
-  MOOR_POOL_SWAP_ROUTER=<SwapRouter02 on this chain> MOOR_POOL_WRAPPED_NATIVE=<its WETH9> \
+  MOOR_POOL_SWAP_ROUTER=<a router on this chain> MOOR_POOL_WRAPPED_NATIVE=<its WETH9> \
   forge script script/DeployPool.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --private-key <an anvil test key>
 ```
 
@@ -255,7 +268,9 @@ placeholders, are in [docs/networks.md](docs/networks.md).
 
 ## Deploying on Robinhood Chain
 
-MOOR launches on Robinhood Chain mainnet (4663) with ETH and USDG and no per-deposit cap (ADR-0042). The Pool's
+MOOR launches on Robinhood Chain mainnet (4663) with ETH and USDG listed and no per-deposit cap (ADR-0042); any other
+ERC-20 with a Uniswap pool there gets its vault on first use, and swaps route through the `SwapAdapter` over Uniswap
+v2, v3 and hook-less v4 (ADR-0047). The Pool's
 initialization arguments, checked on chain, are in [`deploy/robinhood.env`](deploy/robinhood.env). The same run
 deploys the `Governance` contract (ADR-0046) with no token: until its token setter sets the MOOR token, nobody can
 propose and so nobody can upgrade anything. Deploy only after
@@ -271,8 +286,9 @@ repository or in a command line someone else can read.
    ```
 
 2. Deploy the verifier, then the Pool with it. `DeployPool` stops on any chain but 4663 and refuses the UNSAFE test
-   verifier there. It deploys `Governance` (token setter: the address you name), the Vault and Pool implementations
-   and the Pool proxy, which deploys one vault proxy per asset:
+   verifier there. It deploys `Governance` (token setter: the address you name), the `SwapAdapter`, the Vault
+   implementation and its beacon, the `VaultFactory`, the Pool implementation and the Pool proxy, which has the
+   factory deploy the ETH and USDG vaults:
 
    ```sh
    forge create src/verifiers/JoinSplitVerifierV1.sol:JoinSplitVerifierV1 \
@@ -283,8 +299,8 @@ repository or in a command line someone else can read.
      --rpc-url https://rpc.mainnet.chain.robinhood.com --account <your keystore> --broadcast
    ```
 
-   Without `--broadcast` the script runs against live chain state and changes nothing; on 2026-12-15 that run (with
-   a stand-in contract as the verifier) passed with about 12.8 million gas (about 0.00051 ETH at 0.04 gwei).
+   Without `--broadcast` the script runs against live chain state and changes nothing; on 2026-12-16 that run (with
+   a stand-in contract as the verifier) passed with about 16.6 million gas (about 0.00067 ETH at 0.04 gwei).
 
    When the MOOR token exists, the token setter calls `Governance.setToken(<MOOR address>)` once. From then on only a
    passed proposal changes the token or the voting rules, and the setter keeps no power. `DeployRegistry` takes the

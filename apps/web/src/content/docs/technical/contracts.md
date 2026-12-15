@@ -1,15 +1,15 @@
 ---
 title: Contracts
-description: The Pool, the per-token Vaults, and how a token-holder vote is the only way to upgrade them.
+description: The Pool, the per-token Vaults, the swap adapter, and how a token-holder vote is the only way to upgrade them.
 slug: technical/contracts
 group: Technical
 order: 10
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Contracts
 
-On each chain MOOR deploys one Pool and one Vault per token. None of them has an owner or an admin. Each sits behind an upgradeable proxy, and only the MOOR governance contract can upgrade it (see [Upgrades](#upgrades)).
+On each chain MOOR deploys one Pool, one Vault per token and one swap adapter. None of them has an owner or an admin. Each sits behind an upgradeable proxy, and only the MOOR governance contract can upgrade it (see [Upgrades](#upgrades)).
 
 ## Pool
 
@@ -17,15 +17,22 @@ The Pool checks proofs and keeps the record of notes: which notes exist and whic
 
 ## Vaults
 
-Each Vault holds one token, and only its Pool can move it. Keeping tokens apart means a bug in one token, or a freeze by its issuer, does not reach the others.
+Each Vault holds one token, and only its Pool can move it. Keeping tokens apart means a bug in one token, a token that cheats, or a freeze by its issuer does not reach the others.
 
-- **Per-deposit cap.** Each Vault rejects a single deposit above a limit set at deployment. On Robinhood Chain the limit is the largest amount a note can hold, so in practice there is none.
+- **Any token gets one.** A token with no Vault gets one the first time someone deposits it or swaps into it, created in that same transaction by a separate factory. Nobody approves it and there is no vote. Withdrawals and swaps out of a token never create one. The factory puts each Vault at an address you can compute in advance, so you can approve a deposit before the Vault exists.
+- **Per-deposit cap.** A Vault created at deployment rejects a single deposit above a limit set then. A Vault created later has no limit beyond the largest amount a note can hold, and on Robinhood Chain neither does USDG's.
+- **Amounts are measured.** A deposit counts only what actually arrived, so a token that takes a fee on transfer cannot be deposited. It can still arrive as a swap's output, which counts what came in.
 - **Fees kept apart.** MOOR fees collect in the Vault, counted apart from user funds. Anyone can call a sweep that sends them to one fixed address. If an issuer freezes that address, only the sweep stops; withdrawals keep working.
 - **Refund cap.** Each deployment fixes the most native coin a withdrawal can carry as a refund. It can be zero.
 
 ## Private Swap
 
-A Private Swap goes through one Uniswap router, set for each chain when MOOR is deployed there. The Vault calls the router directly in the same transaction, so the swap is instant. Pointing it at another venue would take an upgrade.
+A Private Swap goes through MOOR's swap adapter, set for each chain when MOOR is deployed there. The Vault hands it the input, and the adapter trades through the Uniswap pools your route names, in the same transaction, so the swap is instant:
+
+- **Uniswap v2, v3 and v4.** Each hop of a route can use a v2 pair, a v3 pool or a v4 pool, and one route can mix them. The adapter finds v2 and v3 pools through Uniswap's own factories and v4 pools by their key in Uniswap's pool manager.
+- **No v4 hooks.** v4 pools with hooks are never used: a hook runs its own code during the swap and could take part of it. Allowing some hooked pools would take a vote.
+- **Your minimum holds.** The adapter checks what actually reached the output Vault against your minimum and reverts the whole swap below it. A pool that takes less than the full input also reverts the swap, so nothing is left behind in the adapter.
+- **Quotes stay on chain.** The app prices routes by asking Uniswap's quoter contracts through your RPC, never a price service, which would see what you are about to trade.
 
 ## What nobody can do
 
@@ -37,7 +44,7 @@ There is no pause, no freeze and no seizure. Through the contracts as deployed, 
 
 ## Upgrades
 
-The Pool, every Vault, the relayer registry and the relay router can be upgraded, which replaces their code while keeping their addresses and balances. One contract holds that right: the MOOR governance contract. No person, team or multisig holds it.
+The Pool, every Vault, the swap adapter, the relayer registry and the relay router can be upgraded, which replaces their code while keeping their addresses and balances. One contract holds that right: the MOOR governance contract. No person, team or multisig holds it. All Vaults read their code from one shared beacon that the governance contract owns, so one vote upgrades every Vault at once, however many tokens have one.
 
 The governance contract acts only on a proposal that MOOR token holders voted for:
 

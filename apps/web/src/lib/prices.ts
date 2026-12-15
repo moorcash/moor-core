@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { NETWORKS } from './onchain';
-import { setPrices, type Symbol } from './market';
+import { setPrices, type ListedSymbol, type Symbol } from './market';
 
 /**
  * Live USD prices from the DefiLlama coins API (public, no key). The request carries only token ids, never a wallet address.
@@ -9,7 +9,7 @@ import { setPrices, type Symbol } from './market';
 const token = (chain: 'ethereum' | 'robinhood', s: Symbol) =>
   `${chain}:${NETWORKS[chain].tokens[s]?.address}`;
 
-const IDS: Record<Symbol, string> = {
+const IDS: Record<ListedSymbol, string> = {
   ETH: 'coingecko:ethereum',
   BNB: 'coingecko:binancecoin',
   USDC: token('ethereum', 'USDC'),
@@ -43,7 +43,7 @@ export function refreshPrices() {
       if (!res.ok) throw new Error(`Prices ${res.status}`);
       const body = (await res.json()) as { coins: Record<string, { price?: number }> };
       const next: Partial<Record<Symbol, number>> = {};
-      for (const [s, id] of Object.entries(IDS) as [Symbol, string][]) {
+      for (const [s, id] of Object.entries(IDS)) {
         const p = body.coins[id]?.price;
         if (typeof p === 'number' && p > 0) next[s] = p;
       }

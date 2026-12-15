@@ -74,6 +74,55 @@ export function encodeV3Path(tokens: readonly bigint[], fees: readonly number[])
   return out;
 }
 
+/**
+ * One hop of a SwapAdapter path (ADR-0047): a Uniswap v2 pair, a v3 pool with its fee tier, or a hook-less v4 pool
+ * with its fee and tick spacing. `native` makes the hop's wrapped-native end the native coin in the v4 pool key.
+ */
+export type SwapHop =
+  | { version: 2 }
+  | { version: 3; fee: number }
+  | { version: 4; fee: number; tickSpacing: number; native?: boolean };
+
+const V2_HOP = 0x800000;
+const V4_HOP = 0x900000;
+const V4_NATIVE_HOP = 0xa00000;
+
+/**
+ * A SwapAdapter path: tokens[0], then per hop a 3-byte field, for v4 a 3-byte tick spacing (two's complement), and
+ * the next token. An all-v3 route encodes exactly as encodeV3Path.
+ */
+export function encodeSwapPath(tokens: readonly bigint[], hops: readonly SwapHop[]): Uint8Array {
+  if (tokens.length < 2 || hops.length !== tokens.length - 1) {
+    throw new RangeError('a path needs at least two tokens and one hop between each pair');
+  }
+  const parts: Uint8Array[] = [word(tokens[0]!, ADDRESS_BOUND, 'tokens[0]').subarray(12)];
+  hops.forEach((hop, i) => {
+    if (hop.version === 2) {
+      parts.push(bigIntToBytesBE(BigInt(V2_HOP), 3));
+    } else {
+      if (!Number.isInteger(hop.fee) || hop.fee < 0 || hop.fee > 1_000_000)
+        throw new RangeError('a pool fee is at most 1,000,000 (100%)');
+      if (hop.version === 3) {
+        parts.push(bigIntToBytesBE(BigInt(hop.fee), 3));
+      } else {
+        const { tickSpacing } = hop;
+        if (!Number.isInteger(tickSpacing) || tickSpacing < 1 || tickSpacing > 32_767)
+          throw new RangeError('a v4 tick spacing is between 1 and 32,767');
+        parts.push(bigIntToBytesBE(BigInt((hop.native ? V4_NATIVE_HOP : V4_HOP) | hop.fee), 3));
+        parts.push(bigIntToBytesBE(BigInt(tickSpacing), 3));
+      }
+    }
+    parts.push(word(tokens[i + 1]!, ADDRESS_BOUND, `tokens[${i + 1}]`).subarray(12));
+  });
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
 const SWAP_FEE_BPS = 20n;
 const BPS = 10_000n;
 

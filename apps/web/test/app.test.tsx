@@ -148,7 +148,7 @@ describe('pages inside the app', () => {
     );
     expect(window.location.pathname).toBe('/terms-of-use');
     expect(screen.getByRole('heading', { level: 1, name: 'Terms of Use' })).toBeInTheDocument();
-    expect(screen.getByText('Last Updated: December 15, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Last Updated: December 16, 2026')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Risk Policy/ })).toBeNull();
     expect(document.title).toBe('Terms of Use · MOOR');
 

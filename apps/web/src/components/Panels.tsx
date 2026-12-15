@@ -23,6 +23,7 @@ import { shortMoor } from '../lib/address';
 import { Review } from './Review';
 import { MetaMaskMark, TokenIcon } from './Logos';
 import { TokenSelect } from './TokenSelect';
+import { TokenWarnings } from '../swap/TokenWarnings';
 import { Shield } from './Shield';
 import { localToken, useLocalAction } from '../lib/localAction';
 import { TestAccounts } from '../dev/DevWallet';
@@ -107,16 +108,17 @@ function Holdings({
   const { chain } = useSession();
   const tokens = tokensFor(chain);
   const mask = useMask();
-  // Unknown while any held token has no live price, rather than a total that silently leaves it out.
+  // Unknown while any held listed token has no live price, rather than a total that silently leaves it out. Tokens
+  // MOOR does not list are never priced (ADR-0047) and are left out; each still shows its own amount below.
   const values = tokens.map((t) =>
-    balances[t.symbol] > 0 ? usdOf(balances[t.symbol], t.symbol) : 0,
+    (balances[t.symbol] ?? 0) > 0 && !t.custom ? usdOf(balances[t.symbol] ?? 0, t.symbol) : 0,
   );
   const total = values.some((v) => v === null)
     ? null
     : values.reduce<number>((s, v) => s + (v ?? 0), 0);
   // Only figures that changed since the panel opened get the bump, so opening the drawer stays still.
   const [first] = useState(balances);
-  const moved = (s: Symbol) => balances[s] !== first[s];
+  const moved = (s: Symbol) => (balances[s] ?? 0) !== first[s];
   const anyMoved = tokens.some((t) => moved(t.symbol));
   return (
     <>
@@ -146,10 +148,10 @@ function Holdings({
                 </span>
               ) : (
                 <span className="hold__amt">
-                  <b className={moved(t.symbol) ? 'tick' : undefined} key={balances[t.symbol]}>
-                    {mask(fmt(balances[t.symbol]))}
+                  <b className={moved(t.symbol) ? 'tick' : undefined} key={balances[t.symbol] ?? 0}>
+                    {mask(fmt(balances[t.symbol] ?? 0))}
                   </b>
-                  <span>{mask(usdText(usdOf(balances[t.symbol], t.symbol)))}</span>
+                  <span>{mask(usdText(usdOf(balances[t.symbol] ?? 0, t.symbol)))}</span>
                 </span>
               )}
             </div>
@@ -195,7 +197,7 @@ function MoveInForm({ onDone }: { onDone: (message: string) => void }) {
     useSanctions(chain, walletAddress, settings.rpc || undefined),
     'wallet',
   );
-  const available = publicBalance[symbol];
+  const available = publicBalance[symbol] ?? 0;
   const [amount, setAmount] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const local = useLocalAction();
@@ -205,8 +207,8 @@ function MoveInForm({ onDone }: { onDone: (message: string) => void }) {
     depositing: symbol,
     native,
     relay: settings.relay,
-    privateNative: privateBalance[native],
-    walletNative: publicBalance[native],
+    privateNative: privateBalance[native] ?? 0,
+    walletNative: publicBalance[native] ?? 0,
     price: priceOf(native),
   });
 
@@ -309,6 +311,7 @@ function MoveInForm({ onDone }: { onDone: (message: string) => void }) {
           </button>
         </p>
       )}
+      <TokenWarnings tokens={[symbol]} />
       <p className="move__note">
         Public onchain: your wallet {walletShort}, {symbol} and the amount.
       </p>
