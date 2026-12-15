@@ -68,7 +68,7 @@ Nobody from MOOR will ever ask for your recovery phrase, your private keys or yo
 
 ### 2.5 Development Status
 
-MOOR is not live. No MOOR contract is deployed on a main network. The first deployment is planned on the Robinhood Chain test network, followed by Robinhood Chain, then Base, Ethereum, Arbitrum, Optimism and BNB Chain. No chain counts as supported until its tests pass. Real funds are not meant to go in before the trusted setup ceremony and an independent cryptographic review are complete. Do not send real funds to anything that claims to be MOOR before an announcement at https://github.com/moorcash.
+MOOR is not live. No MOOR contract is deployed on a main network. The first deployment is planned on Robinhood Chain, then Base, Ethereum, Arbitrum, Optimism and BNB Chain. No chain counts as supported until its tests pass. MOOR opens on Robinhood Chain after the trusted setup ceremony and before any independent cryptographic review, with no limit on deposit size; you use it at your own risk. Do not send real funds to anything that claims to be MOOR before an announcement at https://github.com/moorcash.
 
 ### 2.6 Fees
 

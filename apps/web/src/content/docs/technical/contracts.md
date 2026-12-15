@@ -19,7 +19,7 @@ The Pool checks proofs and keeps the record of notes: which notes exist and whic
 
 Each Vault holds one token, and only its Pool can move it. Keeping tokens apart means a bug in one token, or a freeze by its issuer, does not reach the others.
 
-- **Per-deposit cap.** Each Vault rejects a single deposit above a limit fixed at deployment.
+- **Per-deposit cap.** Each Vault rejects a single deposit above a limit fixed at deployment. On Robinhood Chain the limit is the largest amount a note can hold, so in practice there is none.
 - **Fees kept apart.** MOOR fees collect in the Vault, counted apart from user funds. Anyone can call a sweep that sends them to one fixed address. If an issuer freezes that address, only the sweep stops; withdrawals keep working.
 - **Refund cap.** Each deployment fixes the most native coin a withdrawal can carry as a refund. It can be zero.
 

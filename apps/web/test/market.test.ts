@@ -91,10 +91,10 @@ describe('tokens per chain', () => {
 });
 
 describe('chains', () => {
-  it('has the six chains of ADR-0031, Base first, and no Avalanche', () => {
+  it('has the six chains of ADR-0031, Robinhood Chain first, and no Avalanche', () => {
     expect(CHAINS.map((c) => c.id)).toEqual([
-      'base',
       'robinhood',
+      'base',
       'ethereum',
       'arbitrum',
       'optimism',
@@ -130,8 +130,8 @@ describe('chain availability', () => {
     expect(COMING_SOON).toBe('Coming soon');
   });
 
-  it('starts on Base, or on the local test chain while it runs', () => {
-    expect(startChain(null)).toBe('base');
+  it('starts on Robinhood Chain, or on the local test chain while it runs', () => {
+    expect(startChain(null)).toBe('robinhood');
     expect(startChain(local)).toBe('local');
   });
 });

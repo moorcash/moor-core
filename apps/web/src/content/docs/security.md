@@ -11,18 +11,17 @@ updated: 2026-12-15
 
 ## Where things stand
 
-MOOR is in development. Nothing is deployed on a main network. Before real funds go in, two things have to happen:
+MOOR is in development. Nothing is deployed on a main network yet.
 
-- **The trusted setup ceremony.** Groth16 proofs need a one-time setup for MOOR's circuit. It waits until the circuit is final.
-- **An independent cryptographic review** of the circuit, the contracts and the wallet code.
+- **The trusted setup ceremony.** Groth16 proofs need a one-time setup for MOOR's circuit. The circuit is final, and the setup is a public ceremony anyone can join at [/ceremony](/ceremony). The pool deploys with its result.
+- **No independent review yet.** MOOR opens on Robinhood Chain before an independent cryptographic review of the circuit, the contracts and the wallet code. The review still happens, after launch. Until then, a flaw nobody has found could lose funds, and nobody can step in. Only put in what you can afford to lose.
 
-Neither has happened yet. The contracts and circuits have their own test suites, which do not replace either one.
+The contracts and circuits have their own test suites, which do not replace a review.
 
 ## What protects your funds
 
 - **No admin.** The contracts have no owner, no pause, no freeze, no seizure and no upgrade. Nobody, MOOR included, can change a deployed contract or touch the funds in it. The one exception is a token issuer using its own freeze powers.
 - **Fixes mean a new version.** A bug cannot be patched in place. A fix ships as a new deployment, and you move your funds over yourself. The old version keeps running.
-- **Per-deposit cap.** Each vault rejects a single deposit above a limit fixed at deployment, which limits how much one deposit puts at risk.
 - **Losses stay per token, mostly.** Each token's losses cannot exceed what that token's vault holds, and a bug in one token or a freeze by its issuer does not reach other tokens. A bug in the shared circuit or pool, though, could be used against every token on every chain. Nobody can step in.
 - **Fees cannot be redirected.** MOOR fees sit in each vault apart from user funds and can only go to one fixed address.
 

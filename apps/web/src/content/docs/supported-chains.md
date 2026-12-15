@@ -13,11 +13,10 @@ MOOR is planned for six EVM chains. None of them is supported yet: a chain count
 
 ## Order
 
-1. **Robinhood Chain test network.** The first deployment, for testing. No real funds.
-2. **Robinhood Chain.** The first main network: Deposit, Private Send and Withdraw, then Private Swap.
-3. **Base, Ethereum, Arbitrum, Optimism and BNB Chain.** After an independent cryptographic review.
+1. **Robinhood Chain.** The first network, with no test-network stage first: Deposit, Private Send, Withdraw and Private Swap, for ETH and USDG.
+2. **Base, Ethereum, Arbitrum, Optimism and BNB Chain.** Later, each with its own pool.
 
-Real funds are not meant to go in on any chain before the trusted setup ceremony and the independent cryptographic review are done. See [Security](/docs/security).
+Robinhood Chain opens once the [trusted setup ceremony](/ceremony) is done, before the independent cryptographic review. See [Security](/docs/security).
 
 ## The chains
 

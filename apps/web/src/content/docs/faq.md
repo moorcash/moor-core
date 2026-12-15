@@ -11,11 +11,11 @@ updated: 2026-12-15
 
 ## Is MOOR live?
 
-No. Nothing is deployed on a main network yet. The first deployment is planned on the Robinhood Chain test network. Real funds wait for the trusted setup ceremony and an independent cryptographic review.
+Not yet. Nothing is deployed on a main network. MOOR opens first on Robinhood Chain, for ETH and USDG, once the [trusted setup ceremony](/ceremony) is done. It opens before an independent cryptographic review, so read [Security](/docs/security) first.
 
 ## Which chains will MOOR support?
 
-Robinhood Chain first, tested on its test network, then Base, Ethereum, Arbitrum, Optimism and BNB Chain. No chain counts as supported until its tests pass. See [Supported chains](/docs/supported-chains).
+Robinhood Chain first, then Base, Ethereum, Arbitrum, Optimism and BNB Chain. No chain counts as supported until its tests pass. See [Supported chains](/docs/supported-chains).
 
 ## Does MOOR hold my money?
 
