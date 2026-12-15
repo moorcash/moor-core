@@ -23,6 +23,7 @@
     "@web3icons/react": "^4.1.28",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "snarkjs": "0.7.6",
     "viem": "^2.58.10"
   },
   "devDependencies": {

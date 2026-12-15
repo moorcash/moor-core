@@ -21,6 +21,7 @@ import { Footer } from './components/Footer';
 import { usePriceFeed } from './lib/prices';
 import { navigate, useNavigationScroll, usePath } from './lib/router';
 import { resolveRoute, type Route } from './content/pages';
+import { CeremonyPage } from './pages/CeremonyPage';
 import { LegalPage } from './pages/LegalPage';
 import { DocsPage } from './pages/DocsPage';
 import { NotFound } from './pages/NotFound';
@@ -46,6 +47,8 @@ function titleOf(route: Route): string {
       return `${route.page.title} · MOOR`;
     case 'doc':
       return `${route.page.title} · MOOR Docs`;
+    case 'ceremony':
+      return 'Trusted setup ceremony · MOOR';
     case 'notFound':
       return 'Page not found · MOOR';
   }
@@ -241,6 +244,8 @@ function Shell() {
           <LegalPage page={route.page} />
         ) : route.kind === 'doc' ? (
           <DocsPage key={route.page.slug} page={route.page} />
+        ) : route.kind === 'ceremony' ? (
+          <CeremonyPage />
         ) : route.kind === 'notFound' ? (
           <NotFound />
         ) : page === 'portfolio' ? (

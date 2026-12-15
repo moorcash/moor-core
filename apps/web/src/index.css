@@ -3564,3 +3564,80 @@ p {
   }
 }
 /* ==== End Connect Wallet dialog ==== */
+
+/* Trusted setup ceremony page (ADR-0040) */
+.ceremony__form {
+  display: grid;
+  gap: 14px;
+  margin: 28px 0 8px;
+  max-width: 520px;
+}
+.ceremony__field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ceremony__field input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.ceremony__progress {
+  min-height: 1.5em;
+  margin: 8px 0 0;
+  color: var(--ink-2);
+}
+.ceremony__note {
+  margin: 28px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink-2);
+}
+.ceremony__done {
+  margin: 24px 0;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.ceremony__done h2,
+.ceremony__list h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+.ceremony__hash {
+  margin: 12px 0;
+  padding: 12px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--line);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.ceremony__list {
+  margin: 32px 0;
+}
+.ceremony__list ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ceremony__list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.ceremony__list code {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}

@@ -80,11 +80,13 @@ export type Route =
   | { kind: 'app' }
   | { kind: 'legal'; page: LegalPage }
   | { kind: 'doc'; page: DocPage }
+  | { kind: 'ceremony' }
   | { kind: 'notFound' };
 
 /** Maps a normalized path to the page it shows. `/docs` opens the first doc. */
 export function resolveRoute(path: string): Route {
   if (path === '/') return { kind: 'app' };
+  if (path === '/ceremony') return { kind: 'ceremony' };
   const legal = LEGAL_PAGES.find((p) => p.path === path);
   if (legal) return { kind: 'legal', page: legal };
   const doc = path === '/docs' ? DOC_PAGES[0] : DOC_PAGES.find((p) => p.path === path);
