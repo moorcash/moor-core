@@ -3,26 +3,6 @@
 
 export const relayerRegistryAbi = [
   {
-    type: 'constructor',
-    inputs: [
-      { name: 'stakeToken_', type: 'address', internalType: 'address' },
-      { name: 'minStake_', type: 'uint256', internalType: 'uint256' },
-      { name: 'unstakeDelay_', type: 'uint64', internalType: 'uint64' },
-      {
-        name: 'burn',
-        type: 'tuple',
-        internalType: 'struct RelayerRegistry.BurnConfig',
-        components: [
-          { name: 'priceOracle', type: 'address', internalType: 'contract IUniswapV3PoolOracle' },
-          { name: 'wrappedNative', type: 'address', internalType: 'address' },
-          { name: 'burnBps', type: 'uint16', internalType: 'uint16' },
-          { name: 'twapWindow', type: 'uint32', internalType: 'uint32' },
-        ],
-      },
-    ],
-    stateMutability: 'nonpayable',
-  },
-  {
     type: 'function',
     name: 'BURN_ADDRESS',
     inputs: [],
@@ -73,6 +53,13 @@ export const relayerRegistryAbi = [
   },
   {
     type: 'function',
+    name: 'UPGRADE_INTERFACE_VERSION',
+    inputs: [],
+    outputs: [{ name: '', type: 'string', internalType: 'string' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
     name: 'activeRelayers',
     inputs: [
       { name: 'offset', type: 'uint256', internalType: 'uint256' },
@@ -100,6 +87,37 @@ export const relayerRegistryAbi = [
   },
   {
     type: 'function',
+    name: 'governance',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'initialize',
+    inputs: [
+      { name: 'stakeToken_', type: 'address', internalType: 'address' },
+      { name: 'minStake_', type: 'uint256', internalType: 'uint256' },
+      { name: 'unstakeDelay_', type: 'uint64', internalType: 'uint64' },
+      {
+        name: 'burn',
+        type: 'tuple',
+        internalType: 'struct RelayerRegistry.BurnConfig',
+        components: [
+          { name: 'priceOracle', type: 'address', internalType: 'contract IUniswapV3PoolOracle' },
+          { name: 'wrappedNative', type: 'address', internalType: 'address' },
+          { name: 'burnBps', type: 'uint16', internalType: 'uint16' },
+          { name: 'twapWindow', type: 'uint32', internalType: 'uint32' },
+        ],
+      },
+      { name: 'routerImplementation', type: 'address', internalType: 'address' },
+      { name: 'governance_', type: 'address', internalType: 'address' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
     name: 'isActive',
     inputs: [{ name: 'relayer', type: 'address', internalType: 'address' }],
     outputs: [{ name: '', type: 'bool', internalType: 'bool' }],
@@ -110,6 +128,13 @@ export const relayerRegistryAbi = [
     name: 'minStake',
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'proxiableUUID',
+    inputs: [],
+    outputs: [{ name: '', type: 'bytes32', internalType: 'bytes32' }],
     stateMutability: 'view',
   },
   {
@@ -198,6 +223,16 @@ export const relayerRegistryAbi = [
     outputs: [{ name: '', type: 'uint64', internalType: 'uint64' }],
     stateMutability: 'view',
   },
+  {
+    type: 'function',
+    name: 'upgradeToAndCall',
+    inputs: [
+      { name: 'newImplementation', type: 'address', internalType: 'address' },
+      { name: 'data', type: 'bytes', internalType: 'bytes' },
+    ],
+    outputs: [],
+    stateMutability: 'payable',
+  },
   { type: 'function', name: 'withdraw', inputs: [], outputs: [], stateMutability: 'nonpayable' },
   {
     type: 'event',
@@ -207,6 +242,12 @@ export const relayerRegistryAbi = [
       { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
       { name: 'staked', type: 'uint256', indexed: false, internalType: 'uint256' },
     ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Initialized',
+    inputs: [{ name: 'version', type: 'uint64', indexed: false, internalType: 'uint64' }],
     anonymous: false,
   },
   {
@@ -251,6 +292,12 @@ export const relayerRegistryAbi = [
   },
   {
     type: 'event',
+    name: 'Upgraded',
+    inputs: [{ name: 'implementation', type: 'address', indexed: true, internalType: 'address' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
     name: 'UrlUpdated',
     inputs: [
       { name: 'relayer', type: 'address', indexed: true, internalType: 'address' },
@@ -269,9 +316,21 @@ export const relayerRegistryAbi = [
   },
   {
     type: 'error',
+    name: 'AddressEmptyCode',
+    inputs: [{ name: 'target', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
     name: 'AlreadyRegistered',
     inputs: [{ name: 'relayer', type: 'address', internalType: 'address' }],
   },
+  {
+    type: 'error',
+    name: 'ERC1967InvalidImplementation',
+    inputs: [{ name: 'implementation', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'ERC1967NonPayable', inputs: [] },
+  { type: 'error', name: 'FailedCall', inputs: [] },
   {
     type: 'error',
     name: 'InsufficientStake',
@@ -283,6 +342,12 @@ export const relayerRegistryAbi = [
   { type: 'error', name: 'InvalidBurnConfig', inputs: [] },
   {
     type: 'error',
+    name: 'InvalidGovernance',
+    inputs: [{ name: 'governance', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'InvalidInitialization', inputs: [] },
+  {
+    type: 'error',
     name: 'InvalidToken',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
   },
@@ -292,6 +357,12 @@ export const relayerRegistryAbi = [
     inputs: [{ name: 'delay', type: 'uint64', internalType: 'uint64' }],
   },
   { type: 'error', name: 'InvalidUrl', inputs: [] },
+  {
+    type: 'error',
+    name: 'NotGovernance',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'NotInitializing', inputs: [] },
   {
     type: 'error',
     name: 'NotRegistered',
@@ -311,24 +382,25 @@ export const relayerRegistryAbi = [
     name: 'TokenCallFailed',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
   },
+  { type: 'error', name: 'UUPSUnauthorizedCallContext', inputs: [] },
+  {
+    type: 'error',
+    name: 'UUPSUnsupportedProxiableUUID',
+    inputs: [{ name: 'slot', type: 'bytes32', internalType: 'bytes32' }],
+  },
   { type: 'error', name: 'ZeroAmount', inputs: [] },
   { type: 'error', name: 'ZeroMinStake', inputs: [] },
 ] as const;
 
 export const relayRouterAbi = [
-  {
-    type: 'constructor',
-    inputs: [
-      { name: 'registry_', type: 'address', internalType: 'contract IStakeBurner' },
-      { name: 'priceOracle_', type: 'address', internalType: 'contract IUniswapV3PoolOracle' },
-      { name: 'stakeToken_', type: 'address', internalType: 'address' },
-      { name: 'wrappedNative_', type: 'address', internalType: 'address' },
-      { name: 'burnBps_', type: 'uint16', internalType: 'uint16' },
-      { name: 'twapWindow_', type: 'uint32', internalType: 'uint32' },
-    ],
-    stateMutability: 'nonpayable',
-  },
   { type: 'receive', stateMutability: 'payable' },
+  {
+    type: 'function',
+    name: 'UPGRADE_INTERFACE_VERSION',
+    inputs: [],
+    outputs: [{ name: '', type: 'string', internalType: 'string' }],
+    stateMutability: 'view',
+  },
   {
     type: 'function',
     name: 'burnAmount',
@@ -345,9 +417,38 @@ export const relayRouterAbi = [
   },
   {
     type: 'function',
+    name: 'governance',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'initialize',
+    inputs: [
+      { name: 'registry_', type: 'address', internalType: 'contract IStakeBurner' },
+      { name: 'priceOracle_', type: 'address', internalType: 'contract IUniswapV3PoolOracle' },
+      { name: 'stakeToken_', type: 'address', internalType: 'address' },
+      { name: 'wrappedNative_', type: 'address', internalType: 'address' },
+      { name: 'burnBps_', type: 'uint16', internalType: 'uint16' },
+      { name: 'twapWindow_', type: 'uint32', internalType: 'uint32' },
+      { name: 'governance_', type: 'address', internalType: 'address' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
     name: 'priceOracle',
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'contract IUniswapV3PoolOracle' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'proxiableUUID',
+    inputs: [],
+    outputs: [{ name: '', type: 'bytes32', internalType: 'bytes32' }],
     stateMutability: 'view',
   },
   {
@@ -464,10 +565,26 @@ export const relayRouterAbi = [
   },
   {
     type: 'function',
+    name: 'upgradeToAndCall',
+    inputs: [
+      { name: 'newImplementation', type: 'address', internalType: 'address' },
+      { name: 'data', type: 'bytes', internalType: 'bytes' },
+    ],
+    outputs: [],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
     name: 'wrappedNative',
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'address' }],
     stateMutability: 'view',
+  },
+  {
+    type: 'event',
+    name: 'Initialized',
+    inputs: [{ name: 'version', type: 'uint64', indexed: false, internalType: 'uint64' }],
+    anonymous: false,
   },
   {
     type: 'event',
@@ -481,36 +598,57 @@ export const relayRouterAbi = [
     anonymous: false,
   },
   {
+    type: 'event',
+    name: 'Upgraded',
+    inputs: [{ name: 'implementation', type: 'address', indexed: true, internalType: 'address' }],
+    anonymous: false,
+  },
+  {
+    type: 'error',
+    name: 'AddressEmptyCode',
+    inputs: [{ name: 'target', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'ERC1967InvalidImplementation',
+    inputs: [{ name: 'implementation', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'ERC1967NonPayable', inputs: [] },
+  { type: 'error', name: 'FailedCall', inputs: [] },
+  {
     type: 'error',
     name: 'ForwardFailed',
     inputs: [{ name: 'relayer', type: 'address', internalType: 'address' }],
   },
+  {
+    type: 'error',
+    name: 'InvalidGovernance',
+    inputs: [{ name: 'governance', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'InvalidInitialization', inputs: [] },
   { type: 'error', name: 'MulDivOverflow', inputs: [] },
+  {
+    type: 'error',
+    name: 'NotGovernance',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'NotInitializing', inputs: [] },
   { type: 'error', name: 'Reentrancy', inputs: [] },
   {
     type: 'error',
     name: 'TickOutOfRange',
     inputs: [{ name: 'tick', type: 'int24', internalType: 'int24' }],
   },
+  { type: 'error', name: 'UUPSUnauthorizedCallContext', inputs: [] },
+  {
+    type: 'error',
+    name: 'UUPSUnsupportedProxiableUUID',
+    inputs: [{ name: 'slot', type: 'bytes32', internalType: 'bytes32' }],
+  },
   { type: 'error', name: 'UnexpectedNative', inputs: [] },
 ] as const;
 
 export const poolAbi = [
-  {
-    type: 'constructor',
-    inputs: [
-      { name: 'verifier_', type: 'address', internalType: 'contract IJoinSplitVerifier' },
-      { name: 'nativeDepositCap', type: 'uint256', internalType: 'uint256' },
-      { name: 'tokens', type: 'address[]', internalType: 'address[]' },
-      { name: 'tokenDepositCaps', type: 'uint256[]', internalType: 'uint256[]' },
-      { name: 'maxRelayerFee_', type: 'uint256', internalType: 'uint256' },
-      { name: 'maxRefund_', type: 'uint256', internalType: 'uint256' },
-      { name: 'swapRouter_', type: 'address', internalType: 'contract ISwapRouter02' },
-      { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
-      { name: 'sanctionsOracle_', type: 'address', internalType: 'contract ISanctionsOracle' },
-    ],
-    stateMutability: 'nonpayable',
-  },
   {
     type: 'function',
     name: 'FIELD_SIZE',
@@ -537,6 +675,13 @@ export const poolAbi = [
     name: 'SWAP_FEE_BPS',
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'UPGRADE_INTERFACE_VERSION',
+    inputs: [],
+    outputs: [{ name: '', type: 'string', internalType: 'string' }],
     stateMutability: 'view',
   },
   {
@@ -573,6 +718,39 @@ export const poolAbi = [
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
     stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'governance',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'initialize',
+    inputs: [
+      {
+        name: 'config',
+        type: 'tuple',
+        internalType: 'struct Pool.Config',
+        components: [
+          { name: 'verifier', type: 'address', internalType: 'contract IJoinSplitVerifier' },
+          { name: 'nativeDepositCap', type: 'uint256', internalType: 'uint256' },
+          { name: 'tokens', type: 'address[]', internalType: 'address[]' },
+          { name: 'tokenDepositCaps', type: 'uint256[]', internalType: 'uint256[]' },
+          { name: 'maxRelayerFee', type: 'uint256', internalType: 'uint256' },
+          { name: 'maxRefund', type: 'uint256', internalType: 'uint256' },
+          { name: 'swapRouter', type: 'address', internalType: 'contract ISwapRouter02' },
+          { name: 'wrappedNative', type: 'address', internalType: 'contract IWETH9' },
+          { name: 'sanctionsOracle', type: 'address', internalType: 'contract ISanctionsOracle' },
+        ],
+      },
+      { name: 'vaultImplementation', type: 'address', internalType: 'address' },
+      { name: 'governance_', type: 'address', internalType: 'address' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
   },
   {
     type: 'function',
@@ -621,6 +799,13 @@ export const poolAbi = [
     name: 'nextLeafIndex',
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'proxiableUUID',
+    inputs: [],
+    outputs: [{ name: '', type: 'bytes32', internalType: 'bytes32' }],
     stateMutability: 'view',
   },
   {
@@ -742,6 +927,16 @@ export const poolAbi = [
   },
   {
     type: 'function',
+    name: 'upgradeToAndCall',
+    inputs: [
+      { name: 'newImplementation', type: 'address', internalType: 'address' },
+      { name: 'data', type: 'bytes', internalType: 'bytes' },
+    ],
+    outputs: [],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
     name: 'vaultOf',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
     outputs: [{ name: '', type: 'address', internalType: 'contract Vault' }],
@@ -765,6 +960,12 @@ export const poolAbi = [
     type: 'event',
     name: 'AssociationRoot',
     inputs: [{ name: 'root', type: 'uint256', indexed: true, internalType: 'uint256' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Initialized',
+    inputs: [{ name: 'version', type: 'uint64', indexed: false, internalType: 'uint64' }],
     anonymous: false,
   },
   {
@@ -808,6 +1009,17 @@ export const poolAbi = [
     ],
     anonymous: false,
   },
+  {
+    type: 'event',
+    name: 'Upgraded',
+    inputs: [{ name: 'implementation', type: 'address', indexed: true, internalType: 'address' }],
+    anonymous: false,
+  },
+  {
+    type: 'error',
+    name: 'AddressEmptyCode',
+    inputs: [{ name: 'target', type: 'address', internalType: 'address' }],
+  },
   { type: 'error', name: 'AmountOutOfRange', inputs: [] },
   { type: 'error', name: 'AssocRootOutOfField', inputs: [] },
   {
@@ -820,17 +1032,30 @@ export const poolAbi = [
     name: 'DuplicateToken',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
   },
+  {
+    type: 'error',
+    name: 'ERC1967InvalidImplementation',
+    inputs: [{ name: 'implementation', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'ERC1967NonPayable', inputs: [] },
   { type: 'error', name: 'EmptyBatch', inputs: [] },
   {
     type: 'error',
     name: 'Expired',
     inputs: [{ name: 'deadline', type: 'uint256', internalType: 'uint256' }],
   },
+  { type: 'error', name: 'FailedCall', inputs: [] },
   {
     type: 'error',
     name: 'HeightOutOfRange',
     inputs: [{ name: 'height', type: 'uint256', internalType: 'uint256' }],
   },
+  {
+    type: 'error',
+    name: 'InvalidGovernance',
+    inputs: [{ name: 'governance', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'InvalidInitialization', inputs: [] },
   {
     type: 'error',
     name: 'InvalidMoorFee',
@@ -878,6 +1103,12 @@ export const poolAbi = [
     name: 'NotAFieldElement',
     inputs: [{ name: 'value', type: 'uint256', internalType: 'uint256' }],
   },
+  {
+    type: 'error',
+    name: 'NotGovernance',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'NotInitializing', inputs: [] },
   {
     type: 'error',
     name: 'NullifierAlreadySpent',
@@ -935,6 +1166,12 @@ export const poolAbi = [
   { type: 'error', name: 'SwapRefundNotAllowed', inputs: [] },
   { type: 'error', name: 'TokenWithZeroAmount', inputs: [] },
   { type: 'error', name: 'TreeFull', inputs: [] },
+  { type: 'error', name: 'UUPSUnauthorizedCallContext', inputs: [] },
+  {
+    type: 'error',
+    name: 'UUPSUnsupportedProxiableUUID',
+    inputs: [{ name: 'slot', type: 'bytes32', internalType: 'bytes32' }],
+  },
   { type: 'error', name: 'UnexpectedRecipient', inputs: [] },
   { type: 'error', name: 'UnexpectedSwapData', inputs: [] },
   {
@@ -952,22 +1189,19 @@ export const poolAbi = [
 ] as const;
 
 export const vaultAbi = [
-  {
-    type: 'constructor',
-    inputs: [
-      { name: 'token_', type: 'address', internalType: 'address' },
-      { name: 'depositCap_', type: 'uint256', internalType: 'uint256' },
-      { name: 'swapRouter_', type: 'address', internalType: 'contract ISwapRouter02' },
-      { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
-    ],
-    stateMutability: 'nonpayable',
-  },
   { type: 'receive', stateMutability: 'payable' },
   {
     type: 'function',
     name: 'MOOR_FEE_RECIPIENT',
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'UPGRADE_INTERFACE_VERSION',
+    inputs: [],
+    outputs: [{ name: '', type: 'string', internalType: 'string' }],
     stateMutability: 'view',
   },
   {
@@ -1024,6 +1258,26 @@ export const vaultAbi = [
   },
   {
     type: 'function',
+    name: 'governance',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'initialize',
+    inputs: [
+      { name: 'token_', type: 'address', internalType: 'address' },
+      { name: 'depositCap_', type: 'uint256', internalType: 'uint256' },
+      { name: 'swapRouter_', type: 'address', internalType: 'contract ISwapRouter02' },
+      { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
+      { name: 'governance_', type: 'address', internalType: 'address' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
     name: 'pay',
     inputs: [
       { name: 'to', type: 'address', internalType: 'address' },
@@ -1045,6 +1299,13 @@ export const vaultAbi = [
     inputs: [],
     outputs: [],
     stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'proxiableUUID',
+    inputs: [],
+    outputs: [{ name: '', type: 'bytes32', internalType: 'bytes32' }],
+    stateMutability: 'view',
   },
   {
     type: 'function',
@@ -1081,6 +1342,16 @@ export const vaultAbi = [
   },
   {
     type: 'function',
+    name: 'upgradeToAndCall',
+    inputs: [
+      { name: 'newImplementation', type: 'address', internalType: 'address' },
+      { name: 'data', type: 'bytes', internalType: 'bytes' },
+    ],
+    outputs: [],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
     name: 'wrappedNative',
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'contract IWETH9' }],
@@ -1112,6 +1383,12 @@ export const vaultAbi = [
   },
   {
     type: 'event',
+    name: 'Initialized',
+    inputs: [{ name: 'version', type: 'uint64', indexed: false, internalType: 'uint64' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
     name: 'Paid',
     inputs: [
       { name: 'to', type: 'address', indexed: true, internalType: 'address' },
@@ -1133,6 +1410,17 @@ export const vaultAbi = [
       { name: 'amountIn', type: 'uint256', indexed: false, internalType: 'uint256' },
     ],
     anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Upgraded',
+    inputs: [{ name: 'implementation', type: 'address', indexed: true, internalType: 'address' }],
+    anonymous: false,
+  },
+  {
+    type: 'error',
+    name: 'AddressEmptyCode',
+    inputs: [{ name: 'target', type: 'address', internalType: 'address' }],
   },
   {
     type: 'error',
@@ -1168,6 +1456,13 @@ export const vaultAbi = [
   },
   {
     type: 'error',
+    name: 'ERC1967InvalidImplementation',
+    inputs: [{ name: 'implementation', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'ERC1967NonPayable', inputs: [] },
+  { type: 'error', name: 'FailedCall', inputs: [] },
+  {
+    type: 'error',
     name: 'InputOverspent',
     inputs: [
       { name: 'minBalance', type: 'uint256', internalType: 'uint256' },
@@ -1184,10 +1479,22 @@ export const vaultAbi = [
   },
   {
     type: 'error',
+    name: 'InvalidGovernance',
+    inputs: [{ name: 'governance', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'InvalidInitialization', inputs: [] },
+  {
+    type: 'error',
     name: 'NativeTransferFailed',
     inputs: [{ name: 'to', type: 'address', internalType: 'address' }],
   },
   { type: 'error', name: 'NoSwapPending', inputs: [] },
+  {
+    type: 'error',
+    name: 'NotGovernance',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'NotInitializing', inputs: [] },
   {
     type: 'error',
     name: 'NotPool',
@@ -1200,12 +1507,396 @@ export const vaultAbi = [
     name: 'TokenCallFailed',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
   },
+  { type: 'error', name: 'UUPSUnauthorizedCallContext', inputs: [] },
+  {
+    type: 'error',
+    name: 'UUPSUnsupportedProxiableUUID',
+    inputs: [{ name: 'slot', type: 'bytes32', internalType: 'bytes32' }],
+  },
   {
     type: 'error',
     name: 'UnexpectedNative',
     inputs: [{ name: 'from', type: 'address', internalType: 'address' }],
   },
   { type: 'error', name: 'WrongAssetKind', inputs: [] },
+  { type: 'error', name: 'ZeroAmount', inputs: [] },
+] as const;
+
+export const governanceAbi = [
+  {
+    type: 'constructor',
+    inputs: [{ name: 'tokenSetter_', type: 'address', internalType: 'address' }],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'BPS',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'EXECUTION_WINDOW',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint64', internalType: 'uint64' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MAX_ACTIONS',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MAX_TIMELOCK_DELAY',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint32', internalType: 'uint32' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MAX_VOTING_PERIOD',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint32', internalType: 'uint32' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MIN_TIMELOCK_DELAY',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint32', internalType: 'uint32' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'MIN_VOTING_PERIOD',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint32', internalType: 'uint32' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'castVote',
+    inputs: [
+      { name: 'id', type: 'uint256', internalType: 'uint256' },
+      { name: 'support', type: 'bool', internalType: 'bool' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'execute',
+    inputs: [
+      { name: 'id', type: 'uint256', internalType: 'uint256' },
+      { name: 'targets', type: 'address[]', internalType: 'address[]' },
+      { name: 'calldatas', type: 'bytes[]', internalType: 'bytes[]' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'lock',
+    inputs: [{ name: 'amount', type: 'uint256', internalType: 'uint256' }],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'lockedBalance',
+    inputs: [
+      { name: 'lockedToken', type: 'address', internalType: 'contract IGovernanceToken' },
+      { name: 'account', type: 'address', internalType: 'address' },
+    ],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'parameters',
+    inputs: [],
+    outputs: [
+      {
+        name: '',
+        type: 'tuple',
+        internalType: 'struct Governance.Parameters',
+        components: [
+          { name: 'proposalThresholdBps', type: 'uint16', internalType: 'uint16' },
+          { name: 'quorumBps', type: 'uint16', internalType: 'uint16' },
+          { name: 'votingPeriod', type: 'uint32', internalType: 'uint32' },
+          { name: 'timelockDelay', type: 'uint32', internalType: 'uint32' },
+        ],
+      },
+    ],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'proposal',
+    inputs: [{ name: 'id', type: 'uint256', internalType: 'uint256' }],
+    outputs: [
+      {
+        name: '',
+        type: 'tuple',
+        internalType: 'struct Governance.Proposal',
+        components: [
+          { name: 'proposer', type: 'address', internalType: 'address' },
+          { name: 'token', type: 'address', internalType: 'contract IGovernanceToken' },
+          { name: 'voteEnd', type: 'uint64', internalType: 'uint64' },
+          { name: 'executableAt', type: 'uint64', internalType: 'uint64' },
+          { name: 'executed', type: 'bool', internalType: 'bool' },
+          { name: 'quorum', type: 'uint256', internalType: 'uint256' },
+          { name: 'forVotes', type: 'uint256', internalType: 'uint256' },
+          { name: 'againstVotes', type: 'uint256', internalType: 'uint256' },
+          { name: 'actionsHash', type: 'bytes32', internalType: 'bytes32' },
+        ],
+      },
+    ],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'proposalCount',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'propose',
+    inputs: [
+      { name: 'targets', type: 'address[]', internalType: 'address[]' },
+      { name: 'calldatas', type: 'bytes[]', internalType: 'bytes[]' },
+      { name: 'description', type: 'string', internalType: 'string' },
+    ],
+    outputs: [{ name: 'id', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'receipt',
+    inputs: [
+      { name: 'id', type: 'uint256', internalType: 'uint256' },
+      { name: 'voter', type: 'address', internalType: 'address' },
+    ],
+    outputs: [
+      {
+        name: '',
+        type: 'tuple',
+        internalType: 'struct Governance.Receipt',
+        components: [
+          { name: 'hasVoted', type: 'bool', internalType: 'bool' },
+          { name: 'support', type: 'bool', internalType: 'bool' },
+          { name: 'votes', type: 'uint256', internalType: 'uint256' },
+        ],
+      },
+    ],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'setParameters',
+    inputs: [
+      {
+        name: 'parameters_',
+        type: 'tuple',
+        internalType: 'struct Governance.Parameters',
+        components: [
+          { name: 'proposalThresholdBps', type: 'uint16', internalType: 'uint16' },
+          { name: 'quorumBps', type: 'uint16', internalType: 'uint16' },
+          { name: 'votingPeriod', type: 'uint32', internalType: 'uint32' },
+          { name: 'timelockDelay', type: 'uint32', internalType: 'uint32' },
+        ],
+      },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'setToken',
+    inputs: [{ name: 'newToken', type: 'address', internalType: 'contract IGovernanceToken' }],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'state',
+    inputs: [{ name: 'id', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: '', type: 'uint8', internalType: 'enum Governance.ProposalState' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'token',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IGovernanceToken' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'tokenSetter',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'unlock',
+    inputs: [
+      { name: 'lockedToken', type: 'address', internalType: 'contract IGovernanceToken' },
+      { name: 'amount', type: 'uint256', internalType: 'uint256' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'unlockAt',
+    inputs: [{ name: 'account', type: 'address', internalType: 'address' }],
+    outputs: [{ name: '', type: 'uint64', internalType: 'uint64' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'event',
+    name: 'Locked',
+    inputs: [
+      { name: 'account', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'token', type: 'address', indexed: true, internalType: 'contract IGovernanceToken' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'locked', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'ParametersSet',
+    inputs: [
+      { name: 'proposalThresholdBps', type: 'uint16', indexed: false, internalType: 'uint16' },
+      { name: 'quorumBps', type: 'uint16', indexed: false, internalType: 'uint16' },
+      { name: 'votingPeriod', type: 'uint32', indexed: false, internalType: 'uint32' },
+      { name: 'timelockDelay', type: 'uint32', indexed: false, internalType: 'uint32' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'ProposalCreated',
+    inputs: [
+      { name: 'id', type: 'uint256', indexed: true, internalType: 'uint256' },
+      { name: 'proposer', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'targets', type: 'address[]', indexed: false, internalType: 'address[]' },
+      { name: 'calldatas', type: 'bytes[]', indexed: false, internalType: 'bytes[]' },
+      { name: 'description', type: 'string', indexed: false, internalType: 'string' },
+      { name: 'voteEnd', type: 'uint64', indexed: false, internalType: 'uint64' },
+      { name: 'executableAt', type: 'uint64', indexed: false, internalType: 'uint64' },
+      { name: 'quorum', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'ProposalExecuted',
+    inputs: [{ name: 'id', type: 'uint256', indexed: true, internalType: 'uint256' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'TokenSet',
+    inputs: [
+      { name: 'token', type: 'address', indexed: true, internalType: 'contract IGovernanceToken' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Unlocked',
+    inputs: [
+      { name: 'account', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'token', type: 'address', indexed: true, internalType: 'contract IGovernanceToken' },
+      { name: 'amount', type: 'uint256', indexed: false, internalType: 'uint256' },
+      { name: 'locked', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'VoteCast',
+    inputs: [
+      { name: 'id', type: 'uint256', indexed: true, internalType: 'uint256' },
+      { name: 'voter', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'support', type: 'bool', indexed: false, internalType: 'bool' },
+      { name: 'votes', type: 'uint256', indexed: false, internalType: 'uint256' },
+    ],
+    anonymous: false,
+  },
+  {
+    type: 'error',
+    name: 'ActionFailed',
+    inputs: [{ name: 'index', type: 'uint256', internalType: 'uint256' }],
+  },
+  { type: 'error', name: 'ActionsMismatch', inputs: [] },
+  {
+    type: 'error',
+    name: 'BelowProposalThreshold',
+    inputs: [
+      { name: 'locked', type: 'uint256', internalType: 'uint256' },
+      { name: 'threshold', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'InsufficientLocked',
+    inputs: [
+      { name: 'requested', type: 'uint256', internalType: 'uint256' },
+      { name: 'locked', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'InvalidActions', inputs: [] },
+  { type: 'error', name: 'InvalidParameters', inputs: [] },
+  {
+    type: 'error',
+    name: 'InvalidToken',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'NoToken', inputs: [] },
+  { type: 'error', name: 'NoVotes', inputs: [] },
+  {
+    type: 'error',
+    name: 'NotExecutable',
+    inputs: [
+      { name: 'id', type: 'uint256', internalType: 'uint256' },
+      { name: 'state', type: 'uint8', internalType: 'enum Governance.ProposalState' },
+    ],
+  },
+  { type: 'error', name: 'NothingReceived', inputs: [] },
+  { type: 'error', name: 'OnlyGovernance', inputs: [] },
+  { type: 'error', name: 'Reentrancy', inputs: [] },
+  {
+    type: 'error',
+    name: 'StillLocked',
+    inputs: [{ name: 'unlockAt', type: 'uint64', internalType: 'uint64' }],
+  },
+  { type: 'error', name: 'TokenAlreadySet', inputs: [] },
+  {
+    type: 'error',
+    name: 'TokenCallFailed',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'UnknownProposal',
+    inputs: [{ name: 'id', type: 'uint256', internalType: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'VotingClosed',
+    inputs: [{ name: 'id', type: 'uint256', internalType: 'uint256' }],
+  },
   { type: 'error', name: 'ZeroAmount', inputs: [] },
 ] as const;
 

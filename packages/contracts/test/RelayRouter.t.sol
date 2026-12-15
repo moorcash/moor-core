@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Proxies} from "./helpers/Proxies.sol";
 import {IUniswapV3PoolOracle} from "../src/interfaces/IUniswapV3PoolOracle.sol";
 import {RelayRouter} from "../src/RelayRouter.sol";
 import {RelayerRegistry} from "../src/RelayerRegistry.sol";
@@ -10,7 +11,7 @@ import {Pool} from "../src/pool/Pool.sol";
 import {MockERC20} from "./mocks/MockTokens.sol";
 import {MockPriceOracle, MockRelayPool, RefusingRelayer} from "./mocks/RelayMocks.sol";
 
-contract RelayRouterTest is Test {
+contract RelayRouterTest is Test, Proxies {
     uint256 internal constant MIN_STAKE = 1_000e18;
     uint16 internal constant BURN_BPS = 1_000; // 10% of each relayer fee
     uint32 internal constant WINDOW = 30 minutes;
@@ -28,7 +29,7 @@ contract RelayRouterTest is Test {
         moor = new MockERC20();
         weth = new MockERC20();
         oracle = new MockPriceOracle(address(moor), address(weth));
-        registry = new RelayerRegistry(address(moor), MIN_STAKE, 7 days, _burn(BURN_BPS, WINDOW));
+        registry = _newRegistry(address(moor), MIN_STAKE, 7 days, _burn(BURN_BPS, WINDOW));
         router = RelayRouter(payable(registry.router()));
         pool = new MockRelayPool();
         vm.deal(address(pool), 100 ether);
@@ -143,7 +144,7 @@ contract RelayRouterTest is Test {
     function test_onlyTheRouterCanBurn() public {
         vm.expectRevert(RelayerRegistry.OnlyRouter.selector);
         registry.burnFor(relayer, 1);
-        RelayerRegistry plain = new RelayerRegistry(
+        RelayerRegistry plain = _newRegistry(
             address(moor),
             MIN_STAKE,
             7 days,
@@ -201,7 +202,7 @@ contract RelayRouterTest is Test {
         ];
         for (uint256 i; i < bad.length; ++i) {
             vm.expectRevert(RelayerRegistry.InvalidBurnConfig.selector);
-            new RelayerRegistry(address(moor), MIN_STAKE, 7 days, bad[i]);
+            _newRegistry(address(moor), MIN_STAKE, 7 days, bad[i]);
         }
     }
 

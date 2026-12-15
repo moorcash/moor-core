@@ -90,7 +90,7 @@ We do not send emails, newsletters or notifications, and we have no list to send
 
 ### 2.6 Legal Requests
 
-We hold no personal data, so we have none to hand over in response to a legal request. We also cannot freeze, move or reveal funds in the Protocol, because the contracts give nobody that power.
+We hold no personal data, so we have none to hand over in response to a legal request. We also cannot freeze, move or reveal funds in the Protocol, because the contracts give nobody that power. Changing the contracts takes a vote of MOOR token holders and a 14-day wait, which a legal request to us cannot shortcut.
 
 Nobody from MOOR will ever ask you for your wallet's recovery phrase, your private keys or your "MOOR account key" signature. Anyone who asks is trying to steal from you.
 

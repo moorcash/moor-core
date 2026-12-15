@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {DeployPool} from "../script/DeployPool.s.sol";
+import {Governance} from "../src/governance/Governance.sol";
 import {Pool} from "../src/pool/Pool.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
 import {MockERC20} from "./mocks/MockTokens.sol";
@@ -26,8 +27,16 @@ contract DeployPoolTest is Test {
         address weth = address(new MockWETH9());
         vm.setEnv("MOOR_POOL_SWAP_ROUTER", vm.toString(router));
         vm.setEnv("MOOR_POOL_WRAPPED_NATIVE", vm.toString(weth));
+        vm.setEnv("MOOR_POOL_GOVERNANCE", "");
+        vm.setEnv("MOOR_GOVERNANCE_TOKEN_SETTER", "");
 
         Pool pool = new DeployPool().run();
+        // No governance given on a test chain: a new one with no token, which the sender may set once.
+        Governance governance = Governance(pool.governance());
+        assertEq(address(governance.token()), address(0));
+        assertEq(governance.tokenSetter(), address(this));
+        assertEq(pool.nativeVault().governance(), address(governance));
+        assertEq(pool.vaultOf(usdc).governance(), address(governance));
         assertTrue(JoinSplitVerifier_UNSAFE_TEST_KEYS(address(pool.verifier())).UNSAFE_TEST_KEYS());
         assertEq(pool.nativeVault().depositCap(), 10 ether);
         assertEq(pool.vaultOf(usdc).depositCap(), 10_000e6);
@@ -46,12 +55,21 @@ contract DeployPoolTest is Test {
         vm.setEnv("MOOR_POOL_CHAIN_ID", "84532");
         vm.setEnv("MOOR_POOL_VERIFIER", vm.toString(unsafeVerifier));
         vm.setEnv("MOOR_POOL_MAX_REFUND", "0");
+        vm.setEnv("MOOR_POOL_GOVERNANCE", vm.toString(address(governance)));
         pool = new DeployPool().run();
         assertEq(address(pool.verifier()), unsafeVerifier);
         assertEq(pool.maxRefund(), 0);
+        assertEq(pool.governance(), address(governance));
 
         vm.chainId(8_453);
         vm.setEnv("MOOR_POOL_CHAIN_ID", "8453");
+        // A new governance outside the test chains needs its token setter named.
+        vm.setEnv("MOOR_POOL_GOVERNANCE", "");
+        vm.setEnv("MOOR_POOL_VERIFIER", vm.toString(address(new MockERC20())));
+        DeployPool noSetter = new DeployPool();
+        vm.expectRevert(abi.encodeWithSelector(DeployPool.TokenSetterRequired.selector, 8_453));
+        noSetter.run();
+        vm.setEnv("MOOR_POOL_VERIFIER", vm.toString(unsafeVerifier));
         DeployPool script = new DeployPool();
         vm.expectRevert(abi.encodeWithSelector(DeployPool.UnsafeVerifierOnlyOnTestChains.selector, 8_453));
         script.run();
@@ -69,6 +87,7 @@ contract DeployPoolTest is Test {
         vm.setEnv("MOOR_POOL_MAX_REFUND", "");
         vm.setEnv("MOOR_POOL_SWAP_ROUTER", "");
         vm.setEnv("MOOR_POOL_WRAPPED_NATIVE", "");
+        vm.setEnv("MOOR_POOL_GOVERNANCE", "");
     }
 
     /// @dev Pure, so it does not touch the environment the other test sets. Addresses checked on 2026-12-15 (ADR-0037).

@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Proxies} from "./helpers/Proxies.sol";
 import {IUniswapV3PoolOracle} from "../src/interfaces/IUniswapV3PoolOracle.sol";
 import {RelayerRegistry} from "../src/RelayerRegistry.sol";
 import {ISanctionsOracle} from "../src/interfaces/ISanctionsOracle.sol";
@@ -14,10 +15,11 @@ import {MockSwapRouter02, MockWETH9} from "./mocks/PrivateSwapMocks.sol";
 import {ISwapRouter02} from "../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../src/interfaces/IWETH9.sol";
 
-/// @notice ADR-0002 and master spec Part II section 5: no contract here has an owner, admin, pause, freeze, seize,
-///         withdraw-only switch, upgrade or recovery function, and nobody can move or freeze backed funds through
-///         the pool's or a vault's external surface.
-contract NoPrivilegedPowersTest is Test {
+/// @notice ADR-0002 and master spec Part II section 5, as amended by ADR-0046: no contract here has an owner, admin,
+///         pause, freeze, seize, withdraw-only switch or recovery function, and nobody can move or freeze backed funds
+///         through the pool's or a vault's external surface. The one privileged path is `upgradeToAndCall`, which only
+///         the Governance contract can use, after a passed vote and its timelock (test/governance/Upgrades.t.sol).
+contract NoPrivilegedPowersTest is Test, Proxies {
     address internal constant FEE_RECIPIENT = 0xAC5555B2d2A5774DE73595Aefac02DB2F0A0d74d;
 
     MockERC20 internal token;
@@ -29,7 +31,7 @@ contract NoPrivilegedPowersTest is Test {
     function setUp() public {
         token = new MockERC20();
         address depositor = makeAddr("depositor");
-        relayers = new RelayerRegistry(
+        relayers = _newRegistry(
             address(token), 1, 7 days, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
         );
 
@@ -37,16 +39,18 @@ contract NoPrivilegedPowersTest is Test {
         poolTokens[0] = address(token);
         uint256[] memory caps = new uint256[](1);
         caps[0] = 1000;
-        pool = new Pool(
-            new JoinSplitVerifier_UNSAFE_TEST_KEYS(),
-            1 ether,
-            poolTokens,
-            caps,
-            0.01 ether,
-            0.01 ether,
-            ISwapRouter02(address(new MockSwapRouter02())),
-            IWETH9(address(new MockWETH9())),
-            ISanctionsOracle(address(0))
+        pool = _newPool(
+            Pool.Config(
+                new JoinSplitVerifier_UNSAFE_TEST_KEYS(),
+                1 ether,
+                poolTokens,
+                caps,
+                0.01 ether,
+                0.01 ether,
+                ISwapRouter02(address(new MockSwapRouter02())),
+                IWETH9(address(new MockWETH9())),
+                ISanctionsOracle(address(0))
+            )
         );
         tokenVault = pool.vaultOf(address(token));
         nativeVault = pool.nativeVault();
@@ -130,7 +134,7 @@ contract NoPrivilegedPowersTest is Test {
     ///      count moves, and the only funds that can move are accrued fees, to the fixed fee recipient. Only a valid
     ///      proof through `Pool.transact` moves user funds.
     function testFuzz_arbitraryCallsCannotMovePoolOrVaultFunds(address caller, bytes calldata data) public {
-        vm.assume(caller != address(pool) && caller != FEE_RECIPIENT);
+        vm.assume(caller != address(pool) && caller != FEE_RECIPIENT && caller != address(governance));
         uint256 rootBefore = pool.currentRoot();
         vm.deal(caller, 1 ether);
         vm.startPrank(caller);

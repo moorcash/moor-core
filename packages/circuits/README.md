@@ -165,9 +165,9 @@ hashes include it.
 |  13 | `publicAssetOut`  | asset of `publicAmountOut`; free when it is 0                                    |
 |  14 | `relayerFee`      | native coin, from ExtData                                                        |
 |  15 | `refund`          | native coin, from ExtData                                                        |
-|  16 | `feeAsset`        | the chain's native-coin `asset_id`, from immutable contract config               |
+|  16 | `feeAsset`        | the chain's native-coin `asset_id`, from the Pool's configuration                  |
 |  17 | `extDataHash`     | `keccak256(abi.encode(ExtData)) mod r`                                           |
-|  18 | `domain`          | `D`, from immutable contract config                                              |
+|  18 | `domain`          | `D`, from the Pool's configuration                                                |
 |  19 | `assocRoot`       | root of the association set the user proves against; 0 for no proof              |
 |  20 | `surplusP`        | P of a swap's surplus note, bound in the circuit; free (0) outside a swap        |
 

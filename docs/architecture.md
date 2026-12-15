@@ -289,14 +289,18 @@ avoid recording; nothing past preview may rely on it. Their shape may still chan
 ## Contracts
 
 `packages/contracts` contains experimental contracts; use them at your own risk. No contract has an owner, admin
-role, freeze, seize, pause, withdraw-only switch or upgrade path (ADR-0002), and `NoPrivilegedPowers.t.sol` probes
-for them.
+role, freeze, seize, pause or withdraw-only switch (ADR-0002), and `NoPrivilegedPowers.t.sol` probes for them. The
+Pool, every Vault, `RelayerRegistry` and `RelayRouter` are UUPS proxies that only `Governance` can upgrade, after a
+vote of MOOR holders who lock tokens to vote (1% of supply to propose, 7 days, 10% quorum) and a 14-day timelock; with
+no token set, nobody can (ADR-0046). State lives in ERC-7201 namespaces checked by `scripts/check-storage-layout.mjs`.
 
 - `Pool` and `Vault`: the shielded pool of a chain and one vault per asset (ADR-0025, ADR-0030). The pool checks
   proofs and keeps the tree and nullifiers; vaults hold funds and keep the ADR-0002 `backed` counter. Verifier, vault
-  list, caps, router and wrapped native coin are fixed at deployment. The vault invariants are fuzzed.
+  list, caps, router and wrapped native coin are set at initialization, with no setter. The vault invariants are
+  fuzzed.
 - `JoinSplitVerifier_UNSAFE_TEST_KEYS`: the generated Groth16 verifier with test keys, until the ceremony.
-- `RelayerRegistry`: relayer URLs and stakes, no admin, a fixed unstake delay.
+- `RelayerRegistry`: relayer URLs and stakes, no admin, an unstake delay set at initialization.
+- `Governance`: the token-lock vote and timelock that alone can upgrade the four proxies (ADR-0046).
 - `MoorSwap` and `MoorLimit`: public swaps and limit orders, parked by ADR-0031 (kept with their tests, not deployed).
 
 The Phase A prototypes (backing ledger, asset allowlist, verifier and fee registries, the `IShieldedPool` and

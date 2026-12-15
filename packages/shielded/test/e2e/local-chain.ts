@@ -6,7 +6,10 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { encodeDeployData, encodeFunctionData, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
+
+import { governanceAbi, poolAbi, relayerRegistryAbi } from '@moor/contracts';
 
 const PACKAGES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const CIRCUITS = join(PACKAGES, 'circuits');
@@ -196,3 +199,86 @@ export async function deploySwapVenue(
 }
 
 export { mockAbi };
+
+const proxyAbi = [
+  {
+    type: 'constructor',
+    inputs: [
+      { name: 'implementation', type: 'address' },
+      { name: '_data', type: 'bytes' },
+    ],
+    stateMutability: 'payable',
+  },
+] as const;
+
+/** The Pool's initialization arguments (`Pool.Config`). */
+export interface PoolConfig {
+  verifier: Address;
+  nativeDepositCap: bigint;
+  tokens: readonly Address[];
+  tokenDepositCaps: readonly bigint[];
+  maxRelayerFee: bigint;
+  maxRefund: bigint;
+  swapRouter: Address;
+  wrappedNative: Address;
+  sanctionsOracle: Address;
+}
+
+function proxy(implementation: Address, init: Hex): Hex {
+  return encodeDeployData({
+    abi: proxyAbi,
+    bytecode: forgeBytecode('ERC1967Proxy.sol', 'ERC1967Proxy'),
+    args: [implementation, init],
+  });
+}
+
+/**
+ * Deploys the Pool as DeployPool.s.sol does (ADR-0046): a Governance with no token, so nobody can upgrade anything,
+ * the Vault and Pool implementations, and a Pool proxy that deploys one vault proxy per asset.
+ */
+export async function deployGovernedPool(
+  deploy: Deploy,
+  tokenSetter: Address,
+  config: PoolConfig,
+): Promise<{ pool: Address; governance: Address }> {
+  const governance = await deploy(
+    encodeDeployData({
+      abi: governanceAbi,
+      bytecode: forgeBytecode('Governance.sol', 'Governance'),
+      args: [tokenSetter],
+    }),
+  );
+  const vaultImplementation = await deploy(forgeBytecode('Vault.sol', 'Vault'));
+  const poolImplementation = await deploy(forgeBytecode('Pool.sol', 'Pool'));
+  const init = encodeFunctionData({
+    abi: poolAbi,
+    functionName: 'initialize',
+    args: [config, vaultImplementation, governance],
+  });
+  const pool = await deploy(proxy(poolImplementation, init));
+  return { pool, governance };
+}
+
+/** A RelayerRegistry proxy with no stake burn (no router), upgradeable only by `governance`. */
+export async function deployGovernedRegistry(
+  deploy: Deploy,
+  governance: Address,
+  stakeToken: Address,
+  minStake: bigint,
+  unstakeDelay: bigint,
+): Promise<Address> {
+  const implementation = await deploy(forgeBytecode('RelayerRegistry.sol', 'RelayerRegistry'));
+  const init = encodeFunctionData({
+    abi: relayerRegistryAbi,
+    functionName: 'initialize',
+    args: [
+      stakeToken,
+      minStake,
+      unstakeDelay,
+      { priceOracle: zeroAddress, wrappedNative: zeroAddress, burnBps: 0, twapWindow: 0 },
+      zeroAddress,
+      governance,
+    ],
+  });
+  return deploy(proxy(implementation, init));
+}

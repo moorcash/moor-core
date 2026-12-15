@@ -103,6 +103,8 @@ jobs:
       - run: forge build --sizes
       # Fails on a stale src/index.ts or a deployable contract that gained an unreviewed state-changing function.
       - run: node scripts/export-abis.mjs --check
+      # Fails if an upgradeable contract's storage moved or changed against storage-layout.json (ADR-0046).
+      - run: node scripts/check-storage-layout.mjs
       - run: forge test
 
   e2e:

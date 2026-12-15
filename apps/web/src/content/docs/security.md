@@ -20,10 +20,12 @@ The contracts and circuits have their own test suites, which do not replace a re
 
 ## What protects your funds
 
-- **No admin.** The contracts have no owner, no pause, no freeze, no seizure and no upgrade. Nobody, MOOR included, can change a deployed contract or touch the funds in it. The one exception is a token issuer using its own freeze powers.
-- **Fixes mean a new version.** A bug cannot be patched in place. A fix ships as a new deployment, and you move your funds over yourself. The old version keeps running.
-- **Losses stay per token, mostly.** Each token's losses cannot exceed what that token's vault holds, and a bug in one token or a freeze by its issuer does not reach other tokens. A bug in the shared circuit or pool, though, could be used against every token on every chain. Nobody can step in.
-- **Fees cannot be redirected.** MOOR fees sit in each vault apart from user funds and can only go to one fixed address.
+- **No admin.** The contracts have no owner, no pause, no freeze and no seizure. Nobody, MOOR included, can touch the funds in them through the code as it is. A token issuer using its own freeze powers is the exception.
+- **Upgrades go through a vote.** The Pool, the Vaults, the relayer registry and the relay router can be upgraded. Only the MOOR governance contract can do it, and only after MOOR token holders vote for it: holders lock tokens to vote, a proposal needs 1% of the supply locked behind it, the vote lasts 7 days, and it passes only if more tokens vote for than against and at least 10% of the supply votes. A passed upgrade then waits 14 days before anyone can apply it, so you have time to withdraw first.
+- **Before the token, no upgrades.** Until the MOOR token exists and is set in the governance contract, nobody can propose anything, so nobody can upgrade anything. The deployer can set the token address once and has no other power.
+- **What a vote could do.** An upgrade replaces the code that holds your funds. If one holder or a group gathered enough tokens to win a vote, they could replace that code with code that takes funds, after the 14-day wait. Watch for proposals and withdraw during the wait if you don't trust one.
+- **Losses stay per token, mostly.** Each token's losses cannot exceed what that token's vault holds, and a bug in one token or a freeze by its issuer does not reach other tokens. A bug in the shared circuit or pool, though, could be used against every token on every chain. Nobody can pause the contracts, and a fix through a vote takes at least 21 days.
+- **Fees go to one address.** MOOR fees sit in each vault apart from user funds, and the current contracts can only send them to one fixed address.
 
 More detail: [Contracts](/docs/technical/contracts).
 

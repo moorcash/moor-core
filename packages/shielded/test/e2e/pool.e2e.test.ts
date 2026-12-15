@@ -45,6 +45,7 @@ import type { PoolContext, PreparedTransaction, Prover, ShieldedKeys } from '../
 import {
   DAI_UNIT,
   USDC_UNIT,
+  deployGovernedPool,
   deploySwapVenue,
   forgeBuild,
   forgeBytecode,
@@ -68,16 +69,8 @@ let usdc: Address;
 let venue: SwapVenue;
 let prover: Prover;
 
-async function deploy(
-  wallet: Wallet,
-  bytecode: Hex,
-  args?: { abi: typeof poolAbi; args: readonly unknown[] },
-) {
-  const hash = await wallet.deployContract({
-    abi: args?.abi ?? [],
-    bytecode,
-    args: (args?.args ?? []) as never,
-  });
+async function deploy(wallet: Wallet, bytecode: Hex) {
+  const hash = await wallet.deployContract({ abi: [], bytecode });
   const receipt = await client.waitForTransactionReceipt({ hash });
   if (receipt.status !== 'success' || !receipt.contractAddress)
     throw new Error('deployment failed');
@@ -203,20 +196,21 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
       await client.waitForTransactionReceipt({ hash });
     };
     venue = await deploySwapVenue((bytecode) => deploy(deployer, bytecode), write, usdc);
-    const poolAddress = await deploy(deployer, forgeBytecode('Pool.sol', 'Pool'), {
-      abi: poolAbi,
-      args: [
+    const { pool: poolAddress } = await deployGovernedPool(
+      (bytecode) => deploy(deployer, bytecode),
+      deployer.account.address,
+      {
         verifier,
-        parseEther('100'),
-        [usdc, venue.dai],
-        [1_000_000n * USDC_UNIT, 1_000_000n * DAI_UNIT],
-        parseEther('0.01'),
-        parseEther('0.001'),
-        venue.router,
-        venue.weth,
-        zeroAddress,
-      ],
-    });
+        nativeDepositCap: parseEther('100'),
+        tokens: [usdc, venue.dai],
+        tokenDepositCaps: [1_000_000n * USDC_UNIT, 1_000_000n * DAI_UNIT],
+        maxRelayerFee: parseEther('0.01'),
+        maxRefund: parseEther('0.001'),
+        swapRouter: venue.router,
+        wrappedNative: venue.weth,
+        sanctionsOracle: zeroAddress,
+      },
+    );
     pool = await readPoolContext(client, poolAddress);
     expect(pool.wrappedNative).toBe(venue.weth);
     await write({

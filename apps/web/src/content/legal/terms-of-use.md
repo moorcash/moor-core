@@ -6,7 +6,7 @@ Last Updated: December 15, 2026
 
 These Terms of Use (the "Terms") apply when you use the MOOR app (the "Interface"), including the documentation, Privacy Policy and Terms of Use pages inside it (together, the "Services"). "MOOR", "we", "us" and "our" mean the MOOR contributors, the people who write and publish the MOOR software. MOOR is not a company and has no legal entity. "You" means the person using the Services, or the organisation that person acts for.
 
-The MOOR smart contracts deployed on public blockchains (the "Protocol") are not part of the Services. Once deployed, nobody runs them, us included. These Terms cover the Interface you use to reach the Protocol, not the Protocol itself.
+The MOOR smart contracts deployed on public blockchains (the "Protocol") are not part of the Services. Once deployed, nobody runs them, us included. Only a vote of MOOR token holders can upgrade them (see section 3.1). These Terms cover the Interface you use to reach the Protocol, not the Protocol itself.
 
 By using the Services you agree to these Terms and to our [Privacy Policy](/privacy-policy). If you do not agree, do not use the Services.
 
@@ -56,7 +56,7 @@ The Interface offers private features only. Private Swap comes after Deposit, Pr
 
 ### 2.3 Non-Custodial Nature
 
-We never hold your funds or your keys. Your funds sit in contracts that have no owner and no admin. Nobody, MOOR included, can move, freeze or recover them through the contracts. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions (see section 3.1).
+We never hold your funds or your keys. Your funds sit in contracts that have no owner and no admin. Nobody, MOOR included, can move, freeze or recover them through the contracts as deployed. A vote of MOOR token holders can replace the contracts' code after a 14-day wait (see section 3.1). Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions (see section 3.1).
 
 We are not a bank, exchange, broker or money transmitter. We do not take deposits, match orders, set prices or move money for anyone.
 
@@ -80,7 +80,7 @@ MOOR is not live. No MOOR contract is deployed on a main network. The first depl
 | Withdraw to any wallet, your own included | 0.10% of the amount entered |
 | Private Swap | 0.20% of the amount entered |
 
-The MOOR fee is written into the contracts and cannot be changed in a live deployment. Fees collect in each token's vault, apart from user funds, and anyone can send them on to one fixed fee address. Nobody can redirect them.
+The MOOR fee is written into the contracts. Changing it takes a contract upgrade approved by a vote of MOOR token holders, which then waits 14 days before it applies. Fees collect in each token's vault, apart from user funds, and anyone can send them on to one fixed fee address. Nobody can redirect them.
 
 If a relayer sends your transaction, you also pay that relayer's own fee. The relayer sets it, and it is paid in the chain's native coin from your private balance. MOOR takes no share of it. If you send a transaction from your own wallet, you pay network gas. The Interface shows every fee before you confirm. The [Fees](/docs/fees) page has the details.
 
@@ -92,7 +92,8 @@ Using MOOR carries real risk. By using the Services you accept these risks:
 
 - **Experimental software.** MOOR is new. The circuit, contracts and Interface may contain bugs that lose funds. The trusted setup ceremony and the independent cryptographic review have not happened yet.
 - **Circuit and proof risk.** MOOR relies on one zero-knowledge circuit and its proofs (Groth16 on BLS12-381). A bug in the circuit, or a flaw in the setup ceremony, could let someone make false proofs and take funds. A bug in the shared circuit or pool could be used against every token on every chain where MOOR is deployed.
-- **Contract risk.** The contracts have no admin, no pause and no upgrade. A bug cannot be fixed in place. A fix means a new deployment, and you move your funds to it yourself. If someone exploits a bug, nobody can stop it. Each token's losses are limited to what that token's vault holds.
+- **Contract risk.** The contracts have no admin and no pause. If someone exploits a bug, nobody can stop it in time. A fix needs an upgrade through a token-holder vote and its 14-day wait. Each token's losses are limited to what that token's vault holds.
+- **Governance risk.** The Pool, the Vaults, the relayer registry and the relay router can be upgraded through the MOOR governance contract, after MOOR token holders vote for it (1% of the supply locked to propose, a 7-day vote, at least 10% of the supply voting, more votes for than against) and a 14-day wait. An upgrade replaces the code that holds your funds. If one holder or a group controls enough tokens to pass a proposal, they could replace that code with code that takes funds once the wait ends. Before the MOOR token exists and is set in the governance contract, nobody can upgrade anything. Watch for proposals and withdraw during the wait if you don't accept one.
 - **Cryptographic risk.** MOOR relies on Groth16, the Poseidon2 hash and standard encryption. A break in any of them, including one by a future quantum computer, could expose or endanger funds and history. The note encryption is not quantum-safe.
 - **Chain risk.** Each blockchain has operators with their own powers. On Robinhood Chain, the first chain, the operator screens transactions, can block or delay them, and can upgrade the chain itself. The same kind of risk applies to every later chain. MOOR works only as well as the chain under it.
 - **Token risk.** Some token issuers can freeze addresses. If an issuer freezes the MOOR vault for its token, that token is stuck there. Other tokens are not affected. Tokens bridged by a custodian, such as Binance-Peg tokens on BNB Chain, also depend on that custodian.
@@ -208,7 +209,7 @@ We try to keep the Interface and its documentation accurate, but they can be inc
 
 ### 8.6 No Control Over the Protocol
 
-Once a MOOR deployment is on chain, nobody can change it: not us, not a relayer, not you. We cannot reverse a transaction, freeze or seize funds, recover a lost balance, block an address or return funds sent by mistake. We cannot do those things on anyone's request either, because the contracts offer no way to do them.
+We do not control a MOOR deployment, and neither does a relayer. The only way to change one is an upgrade approved by a vote of MOOR token holders, which applies 14 days after the vote at the earliest; we hold no vote except through any tokens we own, like any holder. We cannot reverse a transaction, freeze or seize funds, recover a lost balance, block an address or return funds sent by mistake. We cannot do those things on anyone's request either, because the contracts offer no way to do them.
 
 ## 9.0 Limitation of Liability
 
@@ -242,7 +243,7 @@ If a claim covered by section 10.1 is made, we may take part in the defence with
 
 ### 11.1 Changes to Terms
 
-We may change these Terms. We will post the new version on this page and update the "Last Updated" date before it applies. Changes to these Terms cannot change a contract that is already deployed.
+We may change these Terms. We will post the new version on this page and update the "Last Updated" date before it applies. Changes to these Terms cannot change a contract that is already deployed; only a token-holder vote can (section 3.1).
 
 ### 11.2 Your Acceptance
 

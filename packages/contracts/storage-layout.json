@@ -1,0 +1,224 @@
+{
+  "namespaces": {
+    "moor.storage.Governed": [
+      {
+        "label": "governance",
+        "slot": "0",
+        "offset": 0,
+        "type": "address"
+      }
+    ],
+    "moor.storage.Pool": [
+      {
+        "label": "verifier",
+        "slot": "0",
+        "offset": 0,
+        "type": "contract IJoinSplitVerifier"
+      },
+      {
+        "label": "nativeVault",
+        "slot": "1",
+        "offset": 0,
+        "type": "contract Vault"
+      },
+      {
+        "label": "domain",
+        "slot": "2",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "feeAsset",
+        "slot": "3",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "deploymentChainId",
+        "slot": "4",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "maxRelayerFee",
+        "slot": "5",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "maxRefund",
+        "slot": "6",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "swapRouter",
+        "slot": "7",
+        "offset": 0,
+        "type": "contract ISwapRouter02"
+      },
+      {
+        "label": "wrappedNative",
+        "slot": "8",
+        "offset": 0,
+        "type": "contract IWETH9"
+      },
+      {
+        "label": "sanctionsOracle",
+        "slot": "9",
+        "offset": 0,
+        "type": "contract ISanctionsOracle"
+      },
+      {
+        "label": "vaults",
+        "slot": "10",
+        "offset": 0,
+        "type": "mapping(address => contract Vault)"
+      },
+      {
+        "label": "tokens",
+        "slot": "11",
+        "offset": 0,
+        "type": "address[]"
+      },
+      {
+        "label": "isKnownRoot",
+        "slot": "12",
+        "offset": 0,
+        "type": "mapping(uint256 => bool)"
+      },
+      {
+        "label": "isSpent",
+        "slot": "13",
+        "offset": 0,
+        "type": "mapping(uint256 => bool)"
+      },
+      {
+        "label": "tree",
+        "slot": "14",
+        "offset": 0,
+        "type": "struct{nextIndex:uint256@0+0,root:uint256@1+0,filledSubtrees:uint256[32]@2+0}"
+      }
+    ],
+    "moor.storage.Vault": [
+      {
+        "label": "pool",
+        "slot": "0",
+        "offset": 0,
+        "type": "address"
+      },
+      {
+        "label": "token",
+        "slot": "1",
+        "offset": 0,
+        "type": "address"
+      },
+      {
+        "label": "depositCap",
+        "slot": "2",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "swapRouter",
+        "slot": "3",
+        "offset": 0,
+        "type": "contract ISwapRouter02"
+      },
+      {
+        "label": "wrappedNative",
+        "slot": "4",
+        "offset": 0,
+        "type": "contract IWETH9"
+      },
+      {
+        "label": "backed",
+        "slot": "5",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "accruedFees",
+        "slot": "6",
+        "offset": 0,
+        "type": "uint256"
+      }
+    ],
+    "moor.storage.RelayerRegistry": [
+      {
+        "label": "stakeToken",
+        "slot": "0",
+        "offset": 0,
+        "type": "contract IERC20Minimal"
+      },
+      {
+        "label": "minStake",
+        "slot": "1",
+        "offset": 0,
+        "type": "uint256"
+      },
+      {
+        "label": "unstakeDelay",
+        "slot": "2",
+        "offset": 0,
+        "type": "uint64"
+      },
+      {
+        "label": "router",
+        "slot": "2",
+        "offset": 8,
+        "type": "address"
+      },
+      {
+        "label": "relayers",
+        "slot": "3",
+        "offset": 0,
+        "type": "mapping(address => struct{url:string@0+0,staked:uint256@1+0,pending:uint256@2+0,unlockAt:uint64@3+0,registered:bool@3+8})"
+      },
+      {
+        "label": "relayerList",
+        "slot": "4",
+        "offset": 0,
+        "type": "address[]"
+      }
+    ],
+    "moor.storage.RelayRouter": [
+      {
+        "label": "registry",
+        "slot": "0",
+        "offset": 0,
+        "type": "contract IStakeBurner"
+      },
+      {
+        "label": "priceOracle",
+        "slot": "1",
+        "offset": 0,
+        "type": "contract IUniswapV3PoolOracle"
+      },
+      {
+        "label": "stakeToken",
+        "slot": "2",
+        "offset": 0,
+        "type": "address"
+      },
+      {
+        "label": "wrappedNative",
+        "slot": "3",
+        "offset": 0,
+        "type": "address"
+      },
+      {
+        "label": "burnBps",
+        "slot": "3",
+        "offset": 20,
+        "type": "uint16"
+      },
+      {
+        "label": "twapWindow",
+        "slot": "3",
+        "offset": 22,
+        "type": "uint32"
+      }
+    ]
+  }
+}

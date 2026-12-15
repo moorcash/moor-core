@@ -3,12 +3,13 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Proxies} from "../helpers/Proxies.sol";
 import {IUniswapV3PoolOracle} from "../../src/interfaces/IUniswapV3PoolOracle.sol";
 import {RelayerRegistry} from "../../src/RelayerRegistry.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {RelayerRegistryHandler} from "./RelayerRegistryHandler.sol";
 
-contract RelayerRegistryInvariantTest is Test {
+contract RelayerRegistryInvariantTest is Test, Proxies {
     uint256 internal constant MIN_STAKE = 1_000e18;
 
     MockERC20 internal token;
@@ -17,7 +18,7 @@ contract RelayerRegistryInvariantTest is Test {
 
     function setUp() public {
         token = new MockERC20();
-        registry = new RelayerRegistry(
+        registry = _newRegistry(
             address(token),
             MIN_STAKE,
             7 days,

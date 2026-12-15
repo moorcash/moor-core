@@ -6,13 +6,14 @@ import {Test} from "forge-std/Test.sol";
 import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Vault} from "../../src/pool/Vault.sol";
+import {Proxies} from "../helpers/Proxies.sol";
 import {MockSwapRouter02, MockWETH9} from "../mocks/PrivateSwapMocks.sol";
 import {BlocklistToken, FeeOnTransferToken, MockERC20, ShrinkableToken} from "../mocks/MockTokens.sol";
 
 contract RejectsNative {}
 
 /// @notice The vault on its own; this test contract deploys the vaults, so it is their pool.
-contract VaultTest is Test {
+contract VaultTest is Test, Proxies {
     uint256 internal constant CAP = 1_000e6;
 
     MockERC20 internal token;
@@ -26,14 +27,14 @@ contract VaultTest is Test {
         router = ISwapRouter02(address(new MockSwapRouter02()));
         weth = IWETH9(address(new MockWETH9()));
         token = new MockERC20();
-        tokenVault = new Vault(address(token), CAP, router, weth);
-        nativeVault = new Vault(address(0), 1 ether, router, weth);
+        tokenVault = _newVault(address(token), CAP, router, weth);
+        nativeVault = _newVault(address(0), 1 ether, router, weth);
         token.mint(user, 10_000e6);
         vm.prank(user);
         token.approve(address(tokenVault), type(uint256).max);
     }
 
-    function test_constructorFixesPoolTokenAndCap() public view {
+    function test_initializeFixesPoolTokenAndCap() public view {
         assertEq(tokenVault.pool(), address(this));
         assertEq(tokenVault.token(), address(token));
         assertEq(tokenVault.depositCap(), CAP);
@@ -90,7 +91,7 @@ contract VaultTest is Test {
 
     function test_rejectsFeeOnTransferDeposits() public {
         FeeOnTransferToken fot = new FeeOnTransferToken();
-        Vault vault = new Vault(address(fot), CAP, router, weth);
+        Vault vault = _newVault(address(fot), CAP, router, weth);
         fot.mint(user, 1_000);
         vm.prank(user);
         fot.approve(address(vault), 1_000);
@@ -100,7 +101,7 @@ contract VaultTest is Test {
 
     function test_payoutRevertsWhenBalanceFallsBelowBacked() public {
         ShrinkableToken shrinking = new ShrinkableToken();
-        Vault vault = new Vault(address(shrinking), CAP, router, weth);
+        Vault vault = _newVault(address(shrinking), CAP, router, weth);
         shrinking.mint(user, 1_000);
         vm.prank(user);
         shrinking.approve(address(vault), 1_000);
@@ -176,7 +177,7 @@ contract VaultTest is Test {
 
     function test_frozenFeeRecipientBlocksOnlyTheSweep() public {
         BlocklistToken blocklist = new BlocklistToken();
-        Vault vault = new Vault(address(blocklist), CAP, router, weth);
+        Vault vault = _newVault(address(blocklist), CAP, router, weth);
         blocklist.mint(user, 100e6);
         vm.prank(user);
         blocklist.approve(address(vault), 100e6);
@@ -196,7 +197,7 @@ contract VaultTest is Test {
     /// @dev A sweep leaves the balance covering `backed`; a token that lost balance under the vault fails the sweep.
     function test_sweepRevertsWhenBalanceWouldFallBelowBacked() public {
         ShrinkableToken shrinking = new ShrinkableToken();
-        Vault vault = new Vault(address(shrinking), CAP, router, weth);
+        Vault vault = _newVault(address(shrinking), CAP, router, weth);
         shrinking.mint(user, 1_000);
         vm.prank(user);
         shrinking.approve(address(vault), 1_000);

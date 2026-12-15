@@ -19,7 +19,7 @@ Robinhood Chain first, then Base, Ethereum, Arbitrum, Optimism and BNB Chain. No
 
 ## Does MOOR hold my money?
 
-No. Your funds sit in contracts that have no owner or admin. Nobody, MOOR included, can move or recover them through the contracts. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions. See [Security](/docs/security).
+No. Your funds sit in contracts that have no owner or admin. Nobody, MOOR included, can move or recover them through the contracts as they are. The contracts can be upgraded, but only by a vote of MOOR token holders followed by a 14-day wait, and nobody can upgrade them before the MOOR token exists. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions. See [Security](/docs/security).
 
 ## Does MOOR make me anonymous?
 
@@ -39,7 +39,7 @@ You lose your private balance too. There is no separate recovery phrase and nobo
 
 ## Can MOOR undo a transaction or get my funds back?
 
-No. The contracts offer no way to reverse, freeze or recover anything.
+No. The contracts offer no way to reverse, freeze or recover anything. A token-holder vote could in principle replace the contracts' code, but that takes at least 21 days from proposal to effect and the current code has no such function.
 
 ## Does MOOR see my data?
 

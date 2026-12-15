@@ -5,7 +5,8 @@
  * test WETH9 (`deploySwapVenue`), not Uniswap. Also a
  * RelayerRegistry over a mock stake token, with the minimum stake minted to Anvil account 5 so a local relayer can
  * register with it (the app's dev-chain runner starts moor-relayer that way). Prints one JSON line with the addresses
- * and the proving files, then keeps Anvil running until the process is stopped.
+ * and the proving files, then keeps Anvil running until the process is stopped. The Pool, its vaults and the registry
+ * run behind proxies only a local Governance with no token can upgrade, as on mainnet before the token (ADR-0046).
  *
  *   tsx scripts/dev-chain.ts [port, default 8545]
  *
@@ -18,11 +19,11 @@ import { createPublicClient, createWalletClient, http, parseEther, zeroAddress }
 import type { Address, Hex } from 'viem';
 import { foundry } from 'viem/chains';
 
-import { poolAbi, relayerRegistryAbi } from '@moor/contracts';
-
 import {
   DAI_UNIT,
   USDC_UNIT,
+  deployGovernedPool,
+  deployGovernedRegistry,
   deploySwapVenue,
   forgeBuild,
   forgeBytecode,
@@ -101,16 +102,8 @@ async function main() {
   const accounts = await createWalletClient({ chain: foundry, transport }).getAddresses();
   const deployer = createWalletClient({ account: accounts[0]!, chain: foundry, transport });
 
-  const deploy = async (
-    bytecode: Hex,
-    constructor?: readonly unknown[],
-    abi: typeof poolAbi | typeof relayerRegistryAbi = poolAbi,
-  ): Promise<Address> => {
-    const hash = await deployer.deployContract({
-      abi: constructor ? abi : [],
-      bytecode,
-      args: (constructor ?? []) as never,
-    });
+  const deploy = async (bytecode: Hex): Promise<Address> => {
+    const hash = await deployer.deployContract({ abi: [], bytecode });
     const receipt = await client.waitForTransactionReceipt({ hash });
     if (receipt.status !== 'success' || !receipt.contractAddress)
       throw new Error('deployment failed');
@@ -131,29 +124,30 @@ async function main() {
     await client.waitForTransactionReceipt({ hash });
   };
   const venue = await deploySwapVenue((bytecode) => deploy(bytecode), write, usdc);
-  const pool = await deploy(forgeBytecode('Pool.sol', 'Pool'), [
-    verifier,
-    parseEther('100'),
-    [usdc, venue.dai],
-    [1_000_000n * USDC_UNIT, 1_000_000n * DAI_UNIT],
-    parseEther('0.01'),
-    parseEther('0.001'),
-    venue.router,
-    venue.weth,
-    // No sanctions oracle on the local chain (ADR-0037).
-    zeroAddress,
-  ]);
+  const { pool, governance } = await deployGovernedPool(
+    (bytecode) => deploy(bytecode),
+    deployer.account.address,
+    {
+      verifier,
+      nativeDepositCap: parseEther('100'),
+      tokens: [usdc, venue.dai],
+      tokenDepositCaps: [1_000_000n * USDC_UNIT, 1_000_000n * DAI_UNIT],
+      maxRelayerFee: parseEther('0.01'),
+      maxRefund: parseEther('0.001'),
+      swapRouter: venue.router,
+      wrappedNative: venue.weth,
+      // No sanctions oracle on the local chain (ADR-0037).
+      sanctionsOracle: zeroAddress,
+    },
+  );
   const stakeToken = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
-  const registry = await deploy(
-    forgeBytecode('RelayerRegistry.sol', 'RelayerRegistry'),
-    [
-      stakeToken,
-      MIN_STAKE,
-      UNSTAKE_DELAY,
-      // No stake burn on the local chain: no MOOR/WETH price pool to read (ADR-0043 F3).
-      { priceOracle: zeroAddress, wrappedNative: zeroAddress, burnBps: 0, twapWindow: 0 },
-    ],
-    relayerRegistryAbi,
+  // No stake burn on the local chain: no MOOR/WETH price pool to read (ADR-0043 F3).
+  const registry = await deployGovernedRegistry(
+    (bytecode) => deploy(bytecode),
+    governance,
+    stakeToken,
+    MIN_STAKE,
+    UNSTAKE_DELAY,
   );
   const mint = (token: Address, to: Address, amount: bigint) =>
     write({ address: token, functionName: 'mint', args: [to, amount] });

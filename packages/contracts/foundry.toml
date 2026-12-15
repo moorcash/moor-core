@@ -9,7 +9,13 @@ solc_version = "0.8.28"
 evm_version = "prague"
 optimizer = true
 optimizer_runs = 200
-remappings = ["forge-std/=lib/forge-std/src/"]
+# scripts/check-storage-layout.mjs reads the layout from the build, whichever build ran last (ADR-0046).
+extra_output = ["storageLayout"]
+remappings = [
+    "forge-std/=lib/forge-std/src/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+]
 # The pool tests read committed fixtures and deploy contracts at the addresses the fixtures were proved for.
 fs_permissions = [{ access = "read", path = "./test/fixtures" }, { access = "read", path = "./out" }]
 

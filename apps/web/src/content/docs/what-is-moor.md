@@ -30,7 +30,7 @@ The app offers private features only. There is no public trading mode.
 
 ## What MOOR is not
 
-- **Not a custodian.** MOOR never holds your funds or your keys. The contracts have no owner and no admin.
+- **Not a custodian.** MOOR never holds your funds or your keys. The contracts have no owner and no admin; only a vote of MOOR token holders can upgrade them, after a 14-day wait.
 - **Not a relayer operator.** MOOR runs no relayer and takes no share of relayer fees.
 - **Not a bridge.** Each chain has its own pool. Funds do not move between chains inside MOOR.
 - **Not a promise of anonymity.** MOOR hides some links between transactions, not all of them. See [How privacy works](/docs/how-privacy-works).

@@ -6,12 +6,14 @@ import {IERC20Minimal} from "../interfaces/IERC20Minimal.sol";
 import {ISwapRouter02} from "../interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../interfaces/IWETH9.sol";
 import {SafeTransfer} from "../libraries/SafeTransfer.sol";
+import {GovernedUpgradeable} from "../governance/GovernedUpgradeable.sol";
 
 /// @title Vault: holds one asset for one Pool
 /// @notice Holds exactly one asset, the chain's native coin (`token == address(0)`) or one ERC-20, for the Pool that
-///         deployed it. Only that Pool can move user funds in or out, and only inside one of its transactions; nobody
-///         else can, MOOR included. Keeping each asset in its own vault means an issuer freezing one vault's address
-///         stops only the transactions that touch that vault.
+///         deployed it. Under this implementation only that Pool can move user funds in or out, and only inside one
+///         of its transactions; nobody else can, MOOR included. A passed governance vote can replace the
+///         implementation after its timelock (ADR-0046). Keeping each asset in its own vault means an issuer freezing
+///         one vault's address stops only the transactions that touch that vault.
 ///
 ///         MOOR fees stay here until swept. The Pool moves each fee from `backed` to `accruedFees`; `sweepFees`, which
 ///         anyone may call and which takes no argument, sends all of `accruedFees` to the fixed `MOOR_FEE_RECIPIENT`.
@@ -22,8 +24,12 @@ import {SafeTransfer} from "../libraries/SafeTransfer.sol";
 ///         directly. The output vault measures its own balance change and adds it to `backed`; no deposit cap applies
 ///         to a swap's output (ADR-0030 P7). The native coin is wrapped to the chain's wrapped native coin before the
 ///         router call and unwrapped after it, in the same transaction, so the native vault only ever holds the coin.
-/// @dev No owner, admin, pause, freeze, seizure, upgrade or recovery path (master spec Part II section 5, ADR-0002).
-///      Pool, token, per-deposit cap and fee recipient are fixed. Two counters split the balance:
+/// @dev No owner, admin, pause, freeze, seizure or recovery path (master spec Part II section 5, ADR-0002). Upgradeable
+///      only by the MOOR Governance contract, after a passed token-holder vote and its timelock (ADR-0046): a new
+///      implementation can change any rule below, so these hold for the current implementation, not for all time.
+///      Each vault is an ERC-1967 proxy the Pool deploys while it is initialized; pool, token, per-deposit cap and
+///      fee recipient are set then and no function of this implementation changes them. Two counters split the
+///      balance:
 ///      - `backed`, the ADR-0002 counter for user funds of this asset on this chain: it rises by the measured balance
 ///        change on every deposit and falls on every payout and every fee accrued;
 ///      - `accruedFees`, MOOR fees not yet swept: it rises only by a fee moved out of `backed` and falls only to zero,
@@ -35,28 +41,25 @@ import {SafeTransfer} from "../libraries/SafeTransfer.sol";
 ///      are refused, because their deposits do not arrive in full.
 ///      The router and the wrapped native coin are fixed per chain by the Pool's constructor. They give nobody a power
 ///      over this vault: only the Pool can start a swap, and only after it has checked a proof.
-contract Vault {
+contract Vault is GovernedUpgradeable {
     using SafeTransfer for address;
+
+    /// @custom:storage-location erc7201:moor.storage.Vault
+    struct VaultStorage {
+        address pool;
+        address token;
+        uint256 depositCap;
+        ISwapRouter02 swapRouter;
+        IWETH9 wrappedNative;
+        uint256 backed;
+        uint256 accruedFees;
+    }
 
     /// @notice The only address MOOR fees can go to (ADR-0021).
     address public constant MOOR_FEE_RECIPIENT = 0xAC5555B2d2A5774DE73595Aefac02DB2F0A0d74d;
 
-    address public immutable pool;
-    /// @notice The asset this vault holds; `address(0)` is the native coin.
-    address public immutable token;
-    /// @notice Largest single deposit this vault accepts, fixed at deployment. Swap output is not a deposit and is
-    ///         not capped (ADR-0030 P7).
-    uint256 public immutable depositCap;
-    /// @notice The chain's Uniswap SwapRouter02, the only router a Private Swap can call (ADR-0030 P8).
-    ISwapRouter02 public immutable swapRouter;
-    /// @notice The chain's wrapped native coin, which the router trades in place of the native coin (ADR-0030 P9).
-    IWETH9 public immutable wrappedNative;
-
-    /// @notice ADR-0002 backing counter of user funds: deposits in, minus every payout (withdrawals, relayer fees,
-    ///         refunds) and every MOOR fee accrued.
-    uint256 public backed;
-    /// @notice MOOR fees taken out of `backed` and not yet swept to `MOOR_FEE_RECIPIENT`. Not user funds.
-    uint256 public accruedFees;
+    /// @dev keccak256(abi.encode(uint256(keccak256("moor.storage.Vault")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant VAULT_STORAGE = 0xead3c37fa50a326ee1bf803771384d8a63913e9e213538debfe32f01d59b6700;
 
     /// @dev Transient (EIP-1153): set while a deposit, payout or sweep runs, so a token or recipient hook cannot
     ///      start another one mid-way.
@@ -91,7 +94,7 @@ contract Vault {
     event SwapCredited(uint256 amountOut);
 
     modifier onlyPool() {
-        if (msg.sender != pool) revert NotPool(msg.sender);
+        if (msg.sender != _vaultStorage().pool) revert NotPool(msg.sender);
         _;
     }
 
@@ -102,55 +105,109 @@ contract Vault {
         _entered = false;
     }
 
-    /// @dev Deployed by the Pool in its constructor, so `pool` is that Pool for the life of this vault.
-    constructor(address token_, uint256 depositCap_, ISwapRouter02 swapRouter_, IWETH9 wrappedNative_) {
-        pool = msg.sender;
-        token = token_;
-        depositCap = depositCap_;
-        swapRouter = swapRouter_;
-        wrappedNative = wrappedNative_;
+    /// @dev Called through the proxy's constructor by the Pool while the Pool is initialized, so `pool` is that Pool.
+    function initialize(
+        address token_,
+        uint256 depositCap_,
+        ISwapRouter02 swapRouter_,
+        IWETH9 wrappedNative_,
+        address governance_
+    ) external initializer {
+        __Governed_init(governance_);
+        VaultStorage storage $ = _vaultStorage();
+        $.pool = msg.sender;
+        $.token = token_;
+        $.depositCap = depositCap_;
+        $.swapRouter = swapRouter_;
+        $.wrappedNative = wrappedNative_;
     }
 
     /// @notice Accepts the native coin only from the wrapped native coin, when this native vault unwraps a swap's
-    ///         output. Kept within WETH9's 2,300 gas stipend: it reads immutables only.
+    ///         output. It must run within WETH9's 2,300 gas stipend behind the proxy: the unwrap comes after
+    ///         `swapOut` or `creditSwap` read the proxy's implementation slot and both fields below in the same
+    ///         transaction, so every read here is warm (EIP-2929).
     receive() external payable {
-        if (token != address(0) || msg.sender != address(wrappedNative)) revert UnexpectedNative(msg.sender);
+        VaultStorage storage $ = _vaultStorage();
+        if ($.token != address(0) || msg.sender != address($.wrappedNative)) revert UnexpectedNative(msg.sender);
+    }
+
+    /// @notice The Pool that deployed this vault, the only caller that can move user funds.
+    function pool() external view returns (address) {
+        return _vaultStorage().pool;
+    }
+
+    /// @notice The asset this vault holds; `address(0)` is the native coin.
+    function token() external view returns (address) {
+        return _vaultStorage().token;
+    }
+
+    /// @notice Largest single deposit this vault accepts, set at deployment. Swap output is not a deposit and is not
+    ///         capped (ADR-0030 P7).
+    function depositCap() external view returns (uint256) {
+        return _vaultStorage().depositCap;
+    }
+
+    /// @notice The chain's Uniswap SwapRouter02, the only router a Private Swap can call (ADR-0030 P8).
+    function swapRouter() external view returns (ISwapRouter02) {
+        return _vaultStorage().swapRouter;
+    }
+
+    /// @notice The chain's wrapped native coin, which the router trades in place of the native coin (ADR-0030 P9).
+    function wrappedNative() external view returns (IWETH9) {
+        return _vaultStorage().wrappedNative;
+    }
+
+    /// @notice ADR-0002 backing counter of user funds: deposits in, minus every payout (withdrawals, relayer fees,
+    ///         refunds) and every MOOR fee accrued.
+    function backed() external view returns (uint256) {
+        return _vaultStorage().backed;
+    }
+
+    /// @notice MOOR fees taken out of `backed` and not yet swept to `MOOR_FEE_RECIPIENT`. Not user funds.
+    function accruedFees() external view returns (uint256) {
+        return _vaultStorage().accruedFees;
     }
 
     /// @notice Pulls an ERC-20 deposit from `from`, who approved this vault. Called by the Pool for a deposit.
     function depositToken(address from, uint256 amount) external onlyPool nonReentrant {
-        if (token == address(0)) revert WrongAssetKind();
-        _checkDeposit(amount);
-        uint256 before = _balance();
-        token.safeTransferFrom(from, address(this), amount);
-        uint256 received = _balance() - before;
+        VaultStorage storage $ = _vaultStorage();
+        address asset = $.token;
+        if (asset == address(0)) revert WrongAssetKind();
+        _checkDeposit($, amount);
+        uint256 before = _balance(asset);
+        asset.safeTransferFrom(from, address(this), amount);
+        uint256 received = _balance(asset) - before;
         if (received != amount) revert DepositShortfall(amount, received);
-        backed += amount;
+        $.backed += amount;
         emit Deposited(from, amount);
     }
 
     /// @notice Takes a native-coin deposit the Pool forwards with the call.
     function depositNative(address from) external payable onlyPool nonReentrant {
-        if (token != address(0)) revert WrongAssetKind();
-        _checkDeposit(msg.value);
-        backed += msg.value;
+        VaultStorage storage $ = _vaultStorage();
+        if ($.token != address(0)) revert WrongAssetKind();
+        _checkDeposit($, msg.value);
+        $.backed += msg.value;
         emit Deposited(from, msg.value);
     }
 
     /// @notice Pays `amount` of this vault's asset to `to` out of `backed`. Called by the Pool after a proof is
     ///         accepted.
     function pay(address to, uint256 amount) external onlyPool nonReentrant {
-        uint256 remaining = _takeFromBacked(amount);
-        _send(to, amount);
-        _checkCovered(remaining + accruedFees);
+        VaultStorage storage $ = _vaultStorage();
+        uint256 remaining = _takeFromBacked($, amount);
+        address asset = $.token;
+        _send(asset, to, amount);
+        _checkCovered(asset, remaining + $.accruedFees);
         emit Paid(to, amount);
     }
 
     /// @notice Moves a MOOR fee of `amount` from `backed` to `accruedFees`; nothing leaves the vault. Called by the
     ///         Pool after a proof is accepted.
     function accrueFee(uint256 amount) external onlyPool nonReentrant {
-        _takeFromBacked(amount);
-        accruedFees += amount;
+        VaultStorage storage $ = _vaultStorage();
+        _takeFromBacked($, amount);
+        $.accruedFees += amount;
         emit FeeAccrued(amount);
     }
 
@@ -169,27 +226,31 @@ contract Vault {
         nonReentrant
     {
         if (path.length < 43) revert PathTooShort();
-        uint256 remaining = _takeFromBacked(amountIn);
-        address tokenIn = token;
-        if (tokenIn == address(0)) {
-            tokenIn = address(wrappedNative);
-            wrappedNative.deposit{value: amountIn}();
+        VaultStorage storage $ = _vaultStorage();
+        uint256 remaining = _takeFromBacked($, amountIn);
+        address asset = $.token;
+        IWETH9 wrapped = $.wrappedNative;
+        ISwapRouter02 router = $.swapRouter;
+        address tokenIn = asset;
+        if (asset == address(0)) {
+            tokenIn = address(wrapped);
+            wrapped.deposit{value: amountIn}();
         }
         uint256 floor = IERC20Minimal(tokenIn).balanceOf(address(this)) - amountIn;
-        tokenIn.forceApprove(address(swapRouter), amountIn);
-        swapRouter.exactInput(
+        tokenIn.forceApprove(address(router), amountIn);
+        router.exactInput(
             ISwapRouter02.ExactInputParams({
                 path: path, recipient: recipient, amountIn: amountIn, amountOutMinimum: minOut
             })
         );
         uint256 balanceIn = IERC20Minimal(tokenIn).balanceOf(address(this));
         if (balanceIn < floor) revert InputOverspent(floor, balanceIn);
-        if (IERC20Minimal(tokenIn).allowance(address(this), address(swapRouter)) != 0) {
-            tokenIn.forceApprove(address(swapRouter), 0);
+        if (IERC20Minimal(tokenIn).allowance(address(this), address(router)) != 0) {
+            tokenIn.forceApprove(address(router), 0);
         }
         uint256 unspent = balanceIn - floor;
-        if (unspent != 0 && token == address(0)) wrappedNative.withdraw(unspent);
-        _checkCovered(remaining + accruedFees);
+        if (unspent != 0 && asset == address(0)) wrapped.withdraw(unspent);
+        _checkCovered(asset, remaining + $.accruedFees);
         emit SwapSent(recipient, amountIn);
     }
 
@@ -200,7 +261,7 @@ contract Vault {
         if (_entered) revert Reentrancy();
         _entered = true;
         _crediting = true;
-        _creditBase = IERC20Minimal(_routerToken()).balanceOf(address(this));
+        _creditBase = IERC20Minimal(_routerToken(_vaultStorage())).balanceOf(address(this));
     }
 
     /// @notice Adds what arrived since `prepareSwapCredit` to `backed` (unwrapping it first in the native vault) and
@@ -208,11 +269,14 @@ contract Vault {
     /// @return amountOut The measured output.
     function creditSwap(uint256 minOut) external onlyPool returns (uint256 amountOut) {
         if (!_crediting) revert NoSwapPending();
-        amountOut = IERC20Minimal(_routerToken()).balanceOf(address(this)) - _creditBase;
+        VaultStorage storage $ = _vaultStorage();
+        amountOut = IERC20Minimal(_routerToken($)).balanceOf(address(this)) - _creditBase;
         if (amountOut < minOut) revert InsufficientOutput(amountOut, minOut);
-        if (token == address(0)) wrappedNative.withdraw(amountOut);
-        backed += amountOut;
-        _checkCovered(backed + accruedFees);
+        address asset = $.token;
+        if (asset == address(0)) $.wrappedNative.withdraw(amountOut);
+        uint256 backedAfter = $.backed + amountOut;
+        $.backed = backedAfter;
+        _checkCovered(asset, backedAfter + $.accruedFees);
         _crediting = false;
         _entered = false;
         emit SwapCredited(amountOut);
@@ -223,48 +287,52 @@ contract Vault {
     ///         transfer fails (for example an issuer froze the recipient); user withdrawals are unaffected.
     /// @return amount The amount swept; zero, with nothing sent, when no fee has accrued.
     function sweepFees() external nonReentrant returns (uint256 amount) {
-        amount = accruedFees;
+        VaultStorage storage $ = _vaultStorage();
+        amount = $.accruedFees;
         if (amount == 0) return 0;
-        accruedFees = 0;
-        _send(MOOR_FEE_RECIPIENT, amount);
-        _checkCovered(backed);
+        $.accruedFees = 0;
+        address asset = $.token;
+        _send(asset, MOOR_FEE_RECIPIENT, amount);
+        _checkCovered(asset, $.backed);
         emit FeesSwept(MOOR_FEE_RECIPIENT, amount);
     }
 
     /// @dev The token the router trades for this vault's asset.
-    function _routerToken() private view returns (address) {
-        return token == address(0) ? address(wrappedNative) : token;
+    function _routerToken(VaultStorage storage $) private view returns (address) {
+        address asset = $.token;
+        return asset == address(0) ? address($.wrappedNative) : asset;
     }
 
-    function _takeFromBacked(uint256 amount) private returns (uint256 remaining) {
+    function _takeFromBacked(VaultStorage storage $, uint256 amount) private returns (uint256 remaining) {
         if (amount == 0) revert ZeroAmount();
-        uint256 current = backed;
+        uint256 current = $.backed;
         if (amount > current) revert BackingExceeded(amount, current);
         remaining = current - amount;
-        backed = remaining;
+        $.backed = remaining;
     }
 
-    function _send(address to, uint256 amount) private {
-        if (token == address(0)) {
+    function _send(address asset, address to, uint256 amount) private {
+        if (asset == address(0)) {
             _sendNative(to, amount);
         } else {
-            token.safeTransfer(to, amount);
+            asset.safeTransfer(to, amount);
         }
     }
 
     /// @dev After funds leave: the balance must still cover what the vault owes, user funds plus unswept fees.
-    function _checkCovered(uint256 owed) private view {
-        uint256 balance = _balance();
+    function _checkCovered(address asset, uint256 owed) private view {
+        uint256 balance = _balance(asset);
         if (balance < owed) revert BalanceBelowBacked(balance, owed);
     }
 
-    function _checkDeposit(uint256 amount) private view {
+    function _checkDeposit(VaultStorage storage $, uint256 amount) private view {
         if (amount == 0) revert ZeroAmount();
-        if (amount > depositCap) revert DepositAboveCap(amount, depositCap);
+        uint256 cap = $.depositCap;
+        if (amount > cap) revert DepositAboveCap(amount, cap);
     }
 
-    function _balance() private view returns (uint256) {
-        return token == address(0) ? address(this).balance : IERC20Minimal(token).balanceOf(address(this));
+    function _balance(address asset) private view returns (uint256) {
+        return asset == address(0) ? address(this).balance : IERC20Minimal(asset).balanceOf(address(this));
     }
 
     /// @dev Forwards all remaining gas, so contract wallets can receive, and copies no return data, so a recipient
@@ -276,5 +344,11 @@ contract Vault {
             ok := call(gas(), to, amount, 0, 0, 0, 0)
         }
         if (!ok) revert NativeTransferFailed(to);
+    }
+
+    function _vaultStorage() private pure returns (VaultStorage storage $) {
+        assembly ("memory-safe") {
+            $.slot := VAULT_STORAGE
+        }
     }
 }

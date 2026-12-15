@@ -4,16 +4,21 @@ pragma solidity 0.8.28;
 
 import {Script} from "forge-std/Script.sol";
 import {IUniswapV3PoolOracle} from "../src/interfaces/IUniswapV3PoolOracle.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {RelayRouter} from "../src/RelayRouter.sol";
 import {RelayerRegistry} from "../src/RelayerRegistry.sol";
 
-/// @notice Deploys the relayer registry. It is deployed once, on Robinhood Chain, and lists relayers for every chain.
-///         Every constructor argument comes from the environment and is fixed for the life of the contract, so check
-///         them before broadcasting. No key is read here: pass the signer to forge (`--account`, `--ledger` or
+/// @notice Deploys the relayer registry behind an ERC-1967 proxy, with its implementation and, when a burn is
+///         configured, the RelayRouter implementation its proxy runs. It is deployed once, on Robinhood Chain, and
+///         lists relayers for every chain. Only the MOOR Governance contract the Pool uses can upgrade the registry or
+///         its router (ADR-0046). Every argument comes from the environment and is kept unless a passed governance
+///         vote upgrades the registry, so check them before broadcasting. No key is read here: pass the signer to forge (`--account`, `--ledger` or
 ///         `--interactive`), never through a file in the repo.
 ///         Required environment variables:
 ///         MOOR_REGISTRY_CHAIN_ID        chain id the arguments were prepared for; the script stops on any other chain
 ///         MOOR_REGISTRY_STAKE_TOKEN     ERC-20 address relayers stake
 ///         MOOR_REGISTRY_MIN_STAKE       stake a relayer needs to be listed as active, in the token's base units
+///         MOOR_REGISTRY_GOVERNANCE      the deployed Governance contract, the only address that can upgrade them
 ///         Optional:
 ///         MOOR_REGISTRY_UNSTAKE_DELAY   seconds between an unstake request and withdrawal (default 604800, 7 days)
 ///         MOOR_REGISTRY_PRICE_ORACLE    the MOOR/WETH Uniswap v3 pool that prices stake burns (ADR-0043 F3); unset
@@ -34,6 +39,7 @@ contract DeployRegistry is Script {
 
         address stakeToken = vm.envAddress("MOOR_REGISTRY_STAKE_TOKEN");
         uint256 minStake = vm.envUint("MOOR_REGISTRY_MIN_STAKE");
+        address governance = vm.envAddress("MOOR_REGISTRY_GOVERNANCE");
         uint256 delay = vm.envOr("MOOR_REGISTRY_UNSTAKE_DELAY", uint256(DEFAULT_UNSTAKE_DELAY));
         if (delay > type(uint64).max) revert DelayTooLarge(delay);
 
@@ -50,7 +56,12 @@ contract DeployRegistry is Script {
         }
 
         vm.startBroadcast();
-        registry = new RelayerRegistry(stakeToken, minStake, uint64(delay), burn);
+        address routerImplementation = address(burn.priceOracle) == address(0) ? address(0) : address(new RelayRouter());
+        address registryImplementation = address(new RelayerRegistry());
+        bytes memory init = abi.encodeCall(
+            RelayerRegistry.initialize, (stakeToken, minStake, uint64(delay), burn, routerImplementation, governance)
+        );
+        registry = RelayerRegistry(address(new ERC1967Proxy(registryImplementation, init)));
         vm.stopBroadcast();
     }
 }

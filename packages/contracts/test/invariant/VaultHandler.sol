@@ -5,7 +5,9 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
+import {Governance} from "../../src/governance/Governance.sol";
 import {Vault} from "../../src/pool/Vault.sol";
+import {Deploy} from "../helpers/Deploy.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 
 /// @notice Stands in for the Pool (it deploys both vaults, so it is their pool) and moves them with random valid
@@ -31,8 +33,13 @@ contract VaultHandler is Test {
     constructor(MockERC20 token_) {
         token = token_;
         // No swaps here: the swap path is covered with real proofs in PoolSwap.t.sol.
-        tokenVault = new Vault(address(token_), CAP, ISwapRouter02(address(0)), IWETH9(address(0)));
-        nativeVault = new Vault(address(0), CAP, ISwapRouter02(address(0)), IWETH9(address(0)));
+        Vault implementation = new Vault();
+        address governance = address(new Governance(address(this)));
+        tokenVault = Deploy.vault(
+            implementation, address(token_), CAP, ISwapRouter02(address(0)), IWETH9(address(0)), governance
+        );
+        nativeVault =
+            Deploy.vault(implementation, address(0), CAP, ISwapRouter02(address(0)), IWETH9(address(0)), governance);
     }
 
     function depositToken(uint256 amount, uint256 fromSeed) external {

@@ -9,12 +9,14 @@ import {IWETH9} from "../interfaces/IWETH9.sol";
 import {IncrementalMerkleTree} from "../libraries/IncrementalMerkleTree.sol";
 import {MerkleZeros} from "../libraries/MerkleZeros.sol";
 import {Poseidon2T3} from "../libraries/Poseidon2T3.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {GovernedUpgradeable} from "../governance/GovernedUpgradeable.sol";
 import {Vault} from "./Vault.sol";
 
 /// @title Pool: the one shielded pool of a chain (deposit, private send, withdrawal, Private Swap)
 /// @notice Checks every join-split proof and keeps the shared state: one depth-32 note tree, every root it ever had,
-///         and the set of spent nullifiers. It holds no funds. Each asset sits in its own `Vault`, deployed by this
-///         Pool's constructor, and only this Pool can tell a vault to take a deposit or pay out.
+///         and the set of spent nullifiers. It holds no funds. Each asset sits in its own `Vault`, an ERC-1967 proxy
+///         deployed while this Pool is initialized, and only this Pool can tell a vault to take a deposit or pay out.
 ///
 ///         One circuit for every action (ADR-0022 D7, ADR-0030 P1): 2 main inputs, 4 main outputs and the fee lane's
 ///         1 input and 1 output, so every transaction inserts five notes. The main lane moves one asset (a swap: one
@@ -48,16 +50,61 @@ import {Vault} from "./Vault.sol";
 ///         Not private by itself: deposits and withdrawals show their asset, amount and address; a relayed send shows
 ///         its relayer fee; a swap shows both tokens, the path, amountIn, the swap fee, amountOut, minOut and the
 ///         surplus. A Pool on the UNSAFE test verifier must never hold value.
-/// @dev No owner, admin, pause, freeze, seizure, upgrade or recovery path (master spec Part II section 5, ADR-0002).
-///      The verifier, the vault list, every deposit cap, the fee-lane caps, the swap router, the wrapped native coin,
-///      the domain and the fee rules are fixed at deployment; a new version is a new deployment. The circuit's public inputs (PUBLIC_INPUTS in
+/// @dev No owner, admin, pause, freeze, seizure or recovery path (master spec Part II section 5, ADR-0002). The Pool
+///      runs behind an ERC-1967 proxy that only the MOOR Governance contract can upgrade, after a passed token-holder
+///      vote and a 14-day timelock (ADR-0046); a new implementation can change any rule here, the fee rules included.
+///      This implementation sets the verifier, the vault list, every deposit cap, the fee-lane caps, the swap router,
+///      the wrapped native coin and the domain once, at initialization, and has no function that changes them. The
+///      domain is computed from the proxy's address, which an upgrade keeps. The circuit's public inputs (PUBLIC_INPUTS in
 ///      `packages/circuits/src/joinsplit.ts`) are built here: `publicAmount` from ExtData by the fee rule,
 ///      `publicAsset` from the vault's token, `publicAmountOut` and `publicAssetOut` (zero outside a swap) from the
 ///      swap data, `feeAsset` and `domain` from this deployment, `extDataHash` =
 ///      keccak256(abi.encode(extData)) mod r; `relayerFee` and `refund` are copied from ExtData after the checks
 ///      below; `assocRoot` from the transaction; `surplusP` from the swap data (zero outside a swap).
-contract Pool {
+contract Pool is GovernedUpgradeable {
     using IncrementalMerkleTree for IncrementalMerkleTree.Tree;
+
+    /// @notice What the Pool is initialized with; every field is set once and kept for the life of this
+    ///         implementation.
+    struct Config {
+        /// The join-split verifier.
+        IJoinSplitVerifier verifier;
+        /// Largest single native-coin deposit.
+        uint256 nativeDepositCap;
+        /// ERC-20 tokens that get a vault; the native coin always has one.
+        address[] tokens;
+        /// Largest single deposit of each token, in its base units.
+        uint256[] tokenDepositCaps;
+        /// Largest relayer fee per transaction, in wei; must be nonzero.
+        uint256 maxRelayerFee;
+        /// Largest refund per withdrawal, in wei; zero turns refunds off.
+        uint256 maxRefund;
+        /// The chain's Uniswap SwapRouter02 (checked on chain before deployment, ADR-0030 P8).
+        ISwapRouter02 swapRouter;
+        /// The chain's wrapped native coin (WETH9).
+        IWETH9 wrappedNative;
+        /// The onchain sanctions oracle deposits are checked against; zero for none (ADR-0037).
+        ISanctionsOracle sanctionsOracle;
+    }
+
+    /// @custom:storage-location erc7201:moor.storage.Pool
+    struct PoolStorage {
+        IJoinSplitVerifier verifier;
+        Vault nativeVault;
+        uint256 domain;
+        uint256 feeAsset;
+        uint256 deploymentChainId;
+        uint256 maxRelayerFee;
+        uint256 maxRefund;
+        ISwapRouter02 swapRouter;
+        IWETH9 wrappedNative;
+        ISanctionsOracle sanctionsOracle;
+        mapping(address token => Vault) vaults;
+        address[] tokens;
+        mapping(uint256 root => bool) isKnownRoot;
+        mapping(uint256 nullifier => bool) isSpent;
+        IncrementalMerkleTree.Tree tree;
+    }
 
     /// @notice Data the proof binds through `extDataHash` (ADR-0024 C4). Field order is the order of `ExtData` in
     ///         `packages/circuits/src/ext-data.ts`; every field is static, so abi.encode gives 14 words. The layout,
@@ -132,35 +179,8 @@ contract Pool {
     uint256 private constant PATH_HOP = 23;
     /// @dev Gas given to the sanctions oracle; the Chainalysis oracle's `isSanctioned` needs a few thousand.
     uint256 private constant ORACLE_GAS = 100_000;
-
-    IJoinSplitVerifier public immutable verifier;
-    Vault public immutable nativeVault;
-    /// @notice Domain value D of this pool (`domainValue` in `packages/circuits/src/note.ts`): chain family EVM, the
-    ///         deployment chain id and pool id = this contract's address left-padded to 32 bytes.
-    uint256 public immutable domain;
-    /// @notice asset_id of the native coin (token address zero) on this chain, the fee lane's asset.
-    uint256 public immutable feeAsset;
-    /// @notice Chain id the domain and asset ids were computed for.
-    uint256 public immutable deploymentChainId;
-    /// @notice Largest relayer fee one transaction may pay, in wei.
-    /// @dev A sanity bound: the relayer fee pays no MOOR fee (ADR-0033 F1) and is meant to cover gas, and under binding
-    ///      ANY the submitter can be the user's own fresh address.
-    uint256 public immutable maxRelayerFee;
-    /// @notice Largest refund one withdrawal may pay, in wei (gas money for a fresh recipient address). Zero turns
-    ///         refunds off, as an explicit deployment choice.
-    uint256 public immutable maxRefund;
-    /// @notice The chain's Uniswap SwapRouter02, fixed at deployment (ADR-0030 P8).
-    ISwapRouter02 public immutable swapRouter;
-    /// @notice The chain's wrapped native coin (WETH9), fixed at deployment (ADR-0030 P9).
-    IWETH9 public immutable wrappedNative;
-    /// @notice The onchain sanctions oracle deposits are checked against, fixed at deployment; zero for none.
-    ISanctionsOracle public immutable sanctionsOracle;
-
-    mapping(address token => Vault) private _vaults;
-    address[] private _tokens;
-    mapping(uint256 root => bool) public isKnownRoot;
-    mapping(uint256 nullifier => bool) public isSpent;
-    IncrementalMerkleTree.Tree private _tree;
+    /// @dev keccak256(abi.encode(uint256(keccak256("moor.storage.Pool")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant POOL_STORAGE = 0x3c953286bcc3d809d4fc802386f0fbe16f3ed20e0f04fc2e95ac8694895a9400;
 
     /// @dev Transient (EIP-1153): set only for the duration of `transact` or `swap`.
     bool private transient _entered;
@@ -233,59 +253,34 @@ contract Pool {
         _entered = false;
     }
 
-    /// @param verifier_ The join-split verifier. Fixed for the life of this pool.
-    /// @param nativeDepositCap Largest single native-coin deposit.
-    /// @param tokens ERC-20 tokens that get a vault; the native coin always has one.
-    /// @param tokenDepositCaps Largest single deposit of each token, in its base units.
-    /// @param maxRelayerFee_ Largest relayer fee per transaction, in wei; must be nonzero.
-    /// @param maxRefund_ Largest refund per withdrawal, in wei; zero turns refunds off.
-    /// @param swapRouter_ The chain's Uniswap SwapRouter02 (checked on chain before deployment, ADR-0030 P8).
-    /// @param wrappedNative_ The chain's wrapped native coin (WETH9).
-    constructor(
-        IJoinSplitVerifier verifier_,
-        uint256 nativeDepositCap,
-        address[] memory tokens,
-        uint256[] memory tokenDepositCaps,
-        uint256 maxRelayerFee_,
-        uint256 maxRefund_,
-        ISwapRouter02 swapRouter_,
-        IWETH9 wrappedNative_,
-        ISanctionsOracle sanctionsOracle_
-    ) {
-        if (address(verifier_).code.length == 0) revert InvalidVerifier();
-        if (address(swapRouter_).code.length == 0) revert InvalidSwapRouter();
-        if (address(wrappedNative_).code.length == 0) revert InvalidWrappedNative();
-        swapRouter = swapRouter_;
-        wrappedNative = wrappedNative_;
-        if (address(sanctionsOracle_) != address(0) && address(sanctionsOracle_).code.length == 0) {
-            revert InvalidSanctionsOracle();
-        }
-        sanctionsOracle = sanctionsOracle_;
-        if (tokens.length != tokenDepositCaps.length) revert LengthMismatch();
-        if (maxRelayerFee_ == 0) revert ZeroCap();
-        if (maxRelayerFee_ > MAX_AMOUNT || maxRefund_ > MAX_AMOUNT) revert AmountOutOfRange();
-        verifier = verifier_;
-        maxRelayerFee = maxRelayerFee_;
-        maxRefund = maxRefund_;
-        deploymentChainId = block.chainid;
-        domain = _domainOf(block.chainid, address(this));
-        feeAsset = _assetIdOf(block.chainid, address(0));
+    /// @notice Sets the Pool up behind its proxy and deploys one vault proxy per asset, all on `vaultImplementation`
+    ///         and all upgradeable only by `governance_`. Runs once, from the proxy's constructor.
+    function initialize(Config calldata config, address vaultImplementation, address governance_) external initializer {
+        __Governed_init(governance_);
+        if (address(config.verifier).code.length == 0) revert InvalidVerifier();
+        if (address(config.swapRouter).code.length == 0) revert InvalidSwapRouter();
+        if (address(config.wrappedNative).code.length == 0) revert InvalidWrappedNative();
+        ISanctionsOracle oracle = config.sanctionsOracle;
+        if (address(oracle) != address(0) && address(oracle).code.length == 0) revert InvalidSanctionsOracle();
+        if (config.tokens.length != config.tokenDepositCaps.length) revert LengthMismatch();
+        if (config.maxRelayerFee == 0) revert ZeroCap();
+        if (config.maxRelayerFee > MAX_AMOUNT || config.maxRefund > MAX_AMOUNT) revert AmountOutOfRange();
+        if (config.nativeDepositCap == 0) revert ZeroCap();
 
-        if (nativeDepositCap == 0) revert ZeroCap();
-        Vault native = new Vault(address(0), nativeDepositCap, swapRouter_, wrappedNative_);
-        nativeVault = native;
-        _vaults[address(0)] = native;
-        for (uint256 i; i < tokens.length; ++i) {
-            address token = tokens[i];
-            if (token == address(0) || token.code.length == 0) revert InvalidToken(token);
-            if (address(_vaults[token]) != address(0)) revert DuplicateToken(token);
-            if (tokenDepositCaps[i] == 0) revert ZeroCap();
-            _vaults[token] = new Vault(token, tokenDepositCaps[i], swapRouter_, wrappedNative_);
-            _tokens.push(token);
-        }
+        PoolStorage storage $ = _poolStorage();
+        $.verifier = config.verifier;
+        $.swapRouter = config.swapRouter;
+        $.wrappedNative = config.wrappedNative;
+        $.sanctionsOracle = oracle;
+        $.maxRelayerFee = config.maxRelayerFee;
+        $.maxRefund = config.maxRefund;
+        $.deploymentChainId = block.chainid;
+        $.domain = _domainOf(block.chainid, address(this));
+        $.feeAsset = _assetIdOf(block.chainid, address(0));
 
-        _tree.init();
-        isKnownRoot[MerkleZeros.EMPTY_ROOT] = true;
+        _deployVaults($, config, vaultImplementation, governance_);
+        $.tree.init();
+        $.isKnownRoot[MerkleZeros.EMPTY_ROOT] = true;
     }
 
     /// @notice Deposit, private send or withdrawal, by one join-split proof. Anyone may submit it; the submitter gets
@@ -386,36 +381,96 @@ contract Pool {
     /// @notice asset_id of `token` on this pool's chain (`assetIdOf` in `packages/circuits/src/note.ts`);
     ///         `address(0)` is the native coin.
     function assetId(address token) external view returns (uint256) {
-        return _assetIdOf(deploymentChainId, token);
+        return _assetIdOf(_poolStorage().deploymentChainId, token);
     }
 
     /// @notice The vault holding `token` (`address(0)`: the native coin), or `address(0)` if this pool has none.
     function vaultOf(address token) external view returns (Vault) {
-        return _vaults[token];
+        return _poolStorage().vaults[token];
     }
 
-    /// @notice ERC-20 tokens with a vault, in constructor order.
+    /// @notice ERC-20 tokens with a vault, in initialization order.
     function tokens() external view returns (address[] memory) {
-        return _tokens;
+        return _poolStorage().tokens;
     }
 
     function currentRoot() external view returns (uint256) {
-        return _tree.root;
+        return _poolStorage().tree.root;
     }
 
     /// @notice Leaf index the next output note will get.
     function nextLeafIndex() external view returns (uint256) {
-        return _tree.nextIndex;
+        return _poolStorage().tree.nextIndex;
+    }
+
+    function isKnownRoot(uint256 root) external view returns (bool) {
+        return _poolStorage().isKnownRoot[root];
+    }
+
+    function isSpent(uint256 nullifier) external view returns (bool) {
+        return _poolStorage().isSpent[nullifier];
+    }
+
+    function verifier() external view returns (IJoinSplitVerifier) {
+        return _poolStorage().verifier;
+    }
+
+    function nativeVault() external view returns (Vault) {
+        return _poolStorage().nativeVault;
+    }
+
+    /// @notice Domain value D of this pool (`domainValue` in `packages/circuits/src/note.ts`): chain family EVM, the
+    ///         deployment chain id and pool id = the proxy's address left-padded to 32 bytes.
+    function domain() external view returns (uint256) {
+        return _poolStorage().domain;
+    }
+
+    /// @notice asset_id of the native coin (token address zero) on this chain, the fee lane's asset.
+    function feeAsset() external view returns (uint256) {
+        return _poolStorage().feeAsset;
+    }
+
+    /// @notice Chain id the domain and asset ids were computed for.
+    function deploymentChainId() external view returns (uint256) {
+        return _poolStorage().deploymentChainId;
+    }
+
+    /// @notice Largest relayer fee one transaction may pay, in wei.
+    /// @dev A sanity bound: the relayer fee pays no MOOR fee (ADR-0033 F1) and is meant to cover gas, and under binding
+    ///      ANY the submitter can be the user's own fresh address.
+    function maxRelayerFee() external view returns (uint256) {
+        return _poolStorage().maxRelayerFee;
+    }
+
+    /// @notice Largest refund one withdrawal may pay, in wei (gas money for a fresh recipient address). Zero turns
+    ///         refunds off, as an explicit deployment choice.
+    function maxRefund() external view returns (uint256) {
+        return _poolStorage().maxRefund;
+    }
+
+    /// @notice The chain's Uniswap SwapRouter02 (ADR-0030 P8).
+    function swapRouter() external view returns (ISwapRouter02) {
+        return _poolStorage().swapRouter;
+    }
+
+    /// @notice The chain's wrapped native coin (WETH9, ADR-0030 P9).
+    function wrappedNative() external view returns (IWETH9) {
+        return _poolStorage().wrappedNative;
+    }
+
+    /// @notice The onchain sanctions oracle deposits are checked against; zero for none.
+    function sanctionsOracle() external view returns (ISanctionsOracle) {
+        return _poolStorage().sanctionsOracle;
     }
 
     /// @dev Refuses a deposit whose sender the sanctions oracle lists (ADR-0037). Fails open: with no oracle, or when the
     ///      call reverts, runs out of its gas or returns anything but one ABI word, the deposit goes ahead, so a broken
     ///      or hostile oracle can never stop deposits, let alone anything else.
     function _checkDepositor(address depositor) private view {
-        if (address(sanctionsOracle) == address(0)) return;
-        (bool ok, bytes memory answer) = address(sanctionsOracle).staticcall{gas: ORACLE_GAS}(
-            abi.encodeCall(ISanctionsOracle.isSanctioned, (depositor))
-        );
+        ISanctionsOracle oracle = _poolStorage().sanctionsOracle;
+        if (address(oracle) == address(0)) return;
+        (bool ok, bytes memory answer) =
+            address(oracle).staticcall{gas: ORACLE_GAS}(abi.encodeCall(ISanctionsOracle.isSanctioned, (depositor)));
         if (ok && answer.length == 32 && abi.decode(answer, (uint256)) == 1) revert SanctionedDepositor(depositor);
     }
 
@@ -424,14 +479,17 @@ contract Pool {
         private
         view
     {
+        PoolStorage storage $ = _poolStorage();
         if (extData.relayer != address(0)) revert RelayerMustBeZero();
-        if (extData.relayerFee > maxRelayerFee) revert RelayerFeeAboveCap(maxRelayerFee, extData.relayerFee);
-        if (extData.refund > maxRefund) revert RefundAboveCap(maxRefund, extData.refund);
+        uint256 relayerFeeCap = $.maxRelayerFee;
+        if (extData.relayerFee > relayerFeeCap) revert RelayerFeeAboveCap(relayerFeeCap, extData.relayerFee);
+        uint256 refundCap = $.maxRefund;
+        if (extData.refund > refundCap) revert RefundAboveCap(refundCap, extData.refund);
         if (block.timestamp > extData.deadline) revert Expired(extData.deadline);
         for (uint256 i; i < OUTPUTS; ++i) {
             if (keccak256(ciphertexts[i]) != extData.ciphertextHashes[i]) revert CiphertextMismatch(i);
         }
-        if (!isKnownRoot[txn.root]) revert UnknownRoot(txn.root);
+        if (!$.isKnownRoot[txn.root]) revert UnknownRoot(txn.root);
     }
 
     /// @dev The swap's rules on ExtData and SwapData (ADR-0030 P5, P6): a negative extAmount, no recipient, refund or
@@ -453,9 +511,10 @@ contract Pool {
 
         address tokenIn = extData.token;
         address tokenOut = swapData.tokenOut;
-        vaultIn = _vaults[tokenIn];
+        PoolStorage storage $ = _poolStorage();
+        vaultIn = $.vaults[tokenIn];
         if (address(vaultIn) == address(0)) revert UnknownToken(tokenIn);
-        vaultOut = _vaults[tokenOut];
+        vaultOut = $.vaults[tokenOut];
         if (address(vaultOut) == address(0)) revert UnknownToken(tokenOut);
         address routerIn = _routerToken(tokenIn);
         address routerOut = _routerToken(tokenOut);
@@ -485,11 +544,12 @@ contract Pool {
     }
 
     function _routerToken(address token) private view returns (address) {
-        return token == address(0) ? address(wrappedNative) : token;
+        return token == address(0) ? address(_poolStorage().wrappedNative) : token;
     }
 
     function _assetOf(address token) private view returns (uint256) {
-        return token == address(0) ? feeAsset : _assetIdOf(deploymentChainId, token);
+        PoolStorage storage $ = _poolStorage();
+        return token == address(0) ? $.feeAsset : _assetIdOf($.deploymentChainId, token);
     }
 
     /// @dev Applies the rules on ExtData that the circuit cannot see and returns the main lane's public amount
@@ -514,7 +574,7 @@ contract Pool {
         }
 
         address token = extData.token;
-        vault = _vaults[token];
+        vault = _poolStorage().vaults[token];
         if (address(vault) == address(0)) revert UnknownToken(token);
         publicAsset = _assetOf(token);
 
@@ -548,7 +608,10 @@ contract Pool {
         private
     {
         if (txn.assocRoot >= FIELD_SIZE) revert AssocRootOutOfField();
-        if (!verifier.verifyProof(txn.proof, _publicInputs(txn, extData, amounts, surplusP))) revert InvalidProof();
+        IJoinSplitVerifier proofVerifier = _poolStorage().verifier;
+        if (!proofVerifier.verifyProof(txn.proof, _publicInputs(txn, extData, amounts, surplusP))) {
+            revert InvalidProof();
+        }
         if (txn.assocRoot != 0) emit AssociationRoot(txn.assocRoot);
     }
 
@@ -570,18 +633,20 @@ contract Pool {
         }
         inputs[13] = extData.relayerFee;
         inputs[14] = extData.refund;
-        inputs[15] = feeAsset;
+        PoolStorage storage $ = _poolStorage();
+        inputs[15] = $.feeAsset;
         inputs[16] = uint256(keccak256(abi.encode(extData))) % FIELD_SIZE;
-        inputs[17] = domain;
+        inputs[17] = $.domain;
         inputs[18] = txn.assocRoot;
         inputs[19] = surplusP;
     }
 
     function _spend(Transaction calldata txn) private {
+        mapping(uint256 => bool) storage spent = _poolStorage().isSpent;
         for (uint256 i; i < 3; ++i) {
             uint256 nullifier = txn.nullifiers[i];
-            if (isSpent[nullifier]) revert NullifierAlreadySpent(nullifier);
-            isSpent[nullifier] = true;
+            if (spent[nullifier]) revert NullifierAlreadySpent(nullifier);
+            spent[nullifier] = true;
             emit NullifierSpent(nullifier);
         }
     }
@@ -598,9 +663,10 @@ contract Pool {
             leaves[i] = txn.commitments[i];
         }
         if (extraLeaf != 0) leaves[OUTPUTS] = extraLeaf;
+        PoolStorage storage $ = _poolStorage();
         uint256 root;
-        (firstIndex, root) = _tree.insert(leaves);
-        isKnownRoot[root] = true;
+        (firstIndex, root) = $.tree.insert(leaves);
+        $.isKnownRoot[root] = true;
         for (uint256 i; i < OUTPUTS; ++i) {
             emit NoteCommitted(firstIndex + i, leaves[i], ciphertexts[i]);
         }
@@ -609,7 +675,7 @@ contract Pool {
     /// @dev cm = H(MOOR/v1/note-cm; D, value, asset_id, P), the 4-input sponge of `packages/circuits/src/hash.ts`
     ///      over Poseidon2: two permutations, rate 2, output cell 1 (ADR-0030 P2). The owner stays inside P.
     function _noteCommitment(uint256 value, uint256 asset, uint256 ownerCommitment) private view returns (uint256) {
-        (uint256 s0, uint256 s1, uint256 s2) = Poseidon2T3.permute(NOTE_CM_CAPACITY, domain, value);
+        (uint256 s0, uint256 s1, uint256 s2) = Poseidon2T3.permute(NOTE_CM_CAPACITY, _poolStorage().domain, value);
         (, s1,) = Poseidon2T3.permute(s0, addmod(s1, asset, FIELD_SIZE), addmod(s2, ownerCommitment, FIELD_SIZE));
         return s1;
     }
@@ -635,8 +701,45 @@ contract Pool {
     /// @dev The fee lane's payouts, both from the native-coin vault: the relayer fee to the submitter and the refund to
     ///      the recipient (never on a swap).
     function _payFeeLane(ExtData calldata extData) private {
-        if (extData.relayerFee != 0) nativeVault.pay(msg.sender, extData.relayerFee);
-        if (extData.refund != 0) nativeVault.pay(extData.recipient, extData.refund);
+        if (extData.relayerFee == 0 && extData.refund == 0) return;
+        Vault native = _poolStorage().nativeVault;
+        if (extData.relayerFee != 0) native.pay(msg.sender, extData.relayerFee);
+        if (extData.refund != 0) native.pay(extData.recipient, extData.refund);
+    }
+
+    /// @dev One vault proxy per asset, the native coin first, each initialized in its proxy's constructor so nobody
+    ///      can initialize it first; every vault records the caller, this Pool, as its pool.
+    function _deployVaults(
+        PoolStorage storage $,
+        Config calldata config,
+        address vaultImplementation,
+        address governance_
+    ) private {
+        Vault native = _deployVault(config, vaultImplementation, governance_, address(0), config.nativeDepositCap);
+        $.nativeVault = native;
+        $.vaults[address(0)] = native;
+        for (uint256 i; i < config.tokens.length; ++i) {
+            address token = config.tokens[i];
+            if (token == address(0) || token.code.length == 0) revert InvalidToken(token);
+            if (address($.vaults[token]) != address(0)) revert DuplicateToken(token);
+            uint256 cap = config.tokenDepositCaps[i];
+            if (cap == 0) revert ZeroCap();
+            $.vaults[token] = _deployVault(config, vaultImplementation, governance_, token, cap);
+            $.tokens.push(token);
+        }
+    }
+
+    function _deployVault(
+        Config calldata config,
+        address vaultImplementation,
+        address governance_,
+        address token,
+        uint256 depositCap
+    ) private returns (Vault) {
+        bytes memory init = abi.encodeCall(
+            Vault.initialize, (token, depositCap, config.swapRouter, config.wrappedNative, governance_)
+        );
+        return Vault(payable(address(new ERC1967Proxy(vaultImplementation, init))));
     }
 
     /// @dev D = SHA-256("MOOR/v1/domain" || chain_family || chain_id (32 B) || pool_id (32 B)), last 31 bytes
@@ -652,5 +755,11 @@ contract Pool {
 
     function _chainScopedId(string memory label, uint256 chainId, bytes32 item) private pure returns (uint256) {
         return uint256(sha256(abi.encodePacked(label, CHAIN_FAMILY_EVM, chainId, item))) & LOW_248_BITS;
+    }
+
+    function _poolStorage() private pure returns (PoolStorage storage $) {
+        assembly ("memory-safe") {
+            $.slot := POOL_STORAGE
+        }
     }
 }

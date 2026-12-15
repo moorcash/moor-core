@@ -1,5 +1,7 @@
 // Writes src/index.ts with typed ABIs from the Foundry build in out/, and fails if any deployable contract gains a
-// state-changing function that is not on the reviewed list below (ADR-0002: no admin, pause or freeze paths).
+// state-changing function that is not on the reviewed list below (ADR-0002: no admin, pause or freeze paths; ADR-0046:
+// the one upgrade path, upgradeToAndCall, answers only the Governance contract, and initialize runs once, from the
+// proxy's constructor, and is disabled on every implementation).
 // Usage: forge build && node scripts/export-abis.mjs [--check]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -9,6 +11,8 @@ import prettier from 'prettier';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const target = join(root, 'src', 'index.ts');
 const checkOnly = process.argv.includes('--check');
+
+const upgradeable = ['initialize', 'upgradeToAndCall'];
 
 const contracts = [
   // burnFor answers only the RelayRouter the registry deployed itself, and only burns the stake of the relayer sending
@@ -23,16 +27,17 @@ const contracts = [
       'cancelUnstake',
       'withdraw',
       'burnFor',
+      ...upgradeable,
     ],
   },
   // RelayRouter only relays a caller's Pool transaction after burning that caller's stake; its receive accepts the
   // native coin only during a relay, as the Pool pays the relayer fee, and forwards it in the same call.
-  { name: 'RelayRouter', mutating: ['transact', 'swap'], receive: true },
+  { name: 'RelayRouter', mutating: ['transact', 'swap', ...upgradeable], receive: true },
   // Pool's only state-changing entry points are the proof-checked transact and swap. A Vault obeys only its Pool
   // (the swap calls included), except sweepFees: anyone may call it, it takes no argument and only sends accrued fees
   // to the fixed fee recipient. Its receive accepts the native coin only from the fixed wrapped native coin, in the
   // native vault, when that vault unwraps a swap's output.
-  { name: 'Pool', mutating: ['transact', 'swap'] },
+  { name: 'Pool', mutating: ['transact', 'swap', ...upgradeable] },
   {
     name: 'Vault',
     mutating: [
@@ -44,8 +49,16 @@ const contracts = [
       'swapOut',
       'prepareSwapCredit',
       'creditSwap',
+      ...upgradeable,
     ],
     receive: true,
+  },
+  // Governance (ADR-0046): anyone may lock and unlock their own tokens, propose with enough locked, vote and execute a
+  // passed proposal after its timelock; setToken answers the one-time token setter while no token is set and
+  // otherwise, like setParameters, only a passed proposal executed by the contract itself.
+  {
+    name: 'Governance',
+    mutating: ['setToken', 'setParameters', 'lock', 'unlock', 'propose', 'castVote', 'execute'],
   },
   { name: 'IJoinSplitVerifier', interface: true },
 ];

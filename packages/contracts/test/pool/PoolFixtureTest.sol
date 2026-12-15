@@ -13,13 +13,14 @@ import {Vault} from "../../src/pool/Vault.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {MockSwapRouter02, MockWETH9} from "../mocks/PrivateSwapMocks.sol";
+import {Proxies} from "../helpers/Proxies.sol";
 
 /// @notice Loads the real proofs of `test/fixtures/pool-transactions.json` (UNSAFE test keys, written by
 ///         the `sol:fixtures` script of packages/circuits) and deploys a fresh Pool where they were proved: the
 ///         fixture's chain id and pool address, with the USDC and DAI stand-ins and the WETH9 mock at the fixture's
 ///         token addresses (swap paths name them). The mock router is pre-funded and quotes the fixture's reference
 ///         rates, so each swap fixture pays its `referenceAmountOut` unless a test changes the rate.
-abstract contract PoolFixtureTest is Test {
+abstract contract PoolFixtureTest is Test, Proxies {
     using stdJson for string;
 
     struct Fixture {
@@ -163,15 +164,41 @@ abstract contract PoolFixtureTest is Test {
         uint256[] memory caps = new uint256[](2);
         caps[0] = usdcCap;
         caps[1] = DAI_CAP;
-        deployCodeTo(
-            "Pool.sol:Pool",
-            abi.encode(verifier, nativeCap, tokens, caps, MAX_RELAYER_FEE, MAX_REFUND, router, weth, sanctionsOracle),
-            at
+        Pool.Config memory config = Pool.Config(
+            verifier,
+            nativeCap,
+            tokens,
+            caps,
+            MAX_RELAYER_FEE,
+            MAX_REFUND,
+            _swapRouter(),
+            _wrappedNative(),
+            sanctionsOracle
         );
+        bytes memory init = abi.encodeCall(Pool.initialize, (config, address(vaultImplementation), address(governance)));
+        // The proxy sits at the fixture address, so the domain the proofs were made for is its own.
+        deployCodeTo("ERC1967Proxy.sol:ERC1967Proxy", abi.encode(poolImplementation, init), at);
         pool = Pool(at);
         usdcVault = pool.vaultOf(usdcAddress);
         daiVault = pool.vaultOf(daiAddress);
         nativeVault = pool.nativeVault();
+    }
+
+    /// @dev A fresh Pool proxy at a new address, on the shared implementations and governance.
+    function _newPool(
+        IJoinSplitVerifier verifier_,
+        uint256 nativeCap,
+        address[] memory tokens,
+        uint256[] memory caps,
+        uint256 maxRelayerFee,
+        uint256 maxRefund,
+        ISwapRouter02 swapRouter,
+        IWETH9 wrappedNative,
+        ISanctionsOracle oracle
+    ) internal returns (Pool) {
+        return _newPool(
+            Pool.Config(verifier_, nativeCap, tokens, caps, maxRelayerFee, maxRefund, swapRouter, wrappedNative, oracle)
+        );
     }
 
     function _fundAlice() internal {

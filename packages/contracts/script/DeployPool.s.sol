@@ -7,12 +7,18 @@ import {IJoinSplitVerifier} from "../src/interfaces/IJoinSplitVerifier.sol";
 import {ISanctionsOracle} from "../src/interfaces/ISanctionsOracle.sol";
 import {ISwapRouter02} from "../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../src/interfaces/IWETH9.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {Governance} from "../src/governance/Governance.sol";
 import {Pool} from "../src/pool/Pool.sol";
+import {Vault} from "../src/pool/Vault.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
 
-/// @notice Deploys a chain's Pool; its constructor deploys one Vault per asset and wires each to the Pool for good.
-///         Every argument comes from the environment and is fixed for the life of the contracts, so check them before
-///         broadcasting. No key is read here: pass the signer to forge (`--account`, `--ledger` or `--interactive`).
+/// @notice Deploys a chain's Pool behind an ERC-1967 proxy, with the Pool and Vault implementations; initializing the
+///         proxy deploys one Vault proxy per asset and wires each to the Pool. Only the MOOR Governance contract can
+///         upgrade any of them (ADR-0046): pass one in `MOOR_POOL_GOVERNANCE`, or leave it unset and the script deploys
+///         a new one with no token, which nobody can use to upgrade until its token setter sets the token, once.
+///         Every argument comes from the environment and is kept unless a passed governance vote upgrades the Pool,
+///         so check them before broadcasting. No key is read here: pass the signer to forge (`--account`, `--ledger` or `--interactive`).
 ///         The verifier from the UNSAFE test keys is only deployed or accepted on a local Anvil chain (31337) or Base
 ///         Sepolia (84532): anyone can forge proofs against it.
 ///         Required environment variables:
@@ -30,6 +36,9 @@ import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVeri
 ///         MOOR_POOL_VERIFIER          deployed join-split verifier; unset deploys the UNSAFE test verifier
 ///         MOOR_POOL_TOKENS            comma-separated ERC-20 addresses that get a vault (default none)
 ///         MOOR_POOL_TOKEN_CAPS        comma-separated largest single deposit of each token, in its base units
+///         MOOR_POOL_GOVERNANCE        deployed Governance contract; unset deploys a new one
+///         MOOR_GOVERNANCE_TOKEN_SETTER  the one address that may set a new Governance's token, once; required for a
+///                                     new Governance outside Anvil and Base Sepolia, where it defaults to the sender
 contract DeployPool is Script {
     uint256 internal constant ANVIL_CHAIN_ID = 31_337;
     uint256 internal constant BASE_SEPOLIA_CHAIN_ID = 84_532;
@@ -38,37 +47,32 @@ contract DeployPool is Script {
 
     error WrongChain(uint256 expected, uint256 actual);
     error UnsafeVerifierOnlyOnTestChains(uint256 chainId);
+    error TokenSetterRequired(uint256 chainId);
 
     function run() external returns (Pool pool) {
         uint256 expectedChainId = vm.envUint("MOOR_POOL_CHAIN_ID");
         if (block.chainid != expectedChainId) revert WrongChain(expectedChainId, block.chainid);
-
-        uint256 nativeCap = vm.envUint("MOOR_POOL_NATIVE_CAP");
-        uint256 maxRelayerFee = vm.envUint("MOOR_POOL_MAX_RELAYER_FEE");
-        uint256 maxRefund = vm.envOr("MOOR_POOL_MAX_REFUND", DEFAULT_MAX_REFUND);
-        ISwapRouter02 swapRouter = ISwapRouter02(vm.envAddress("MOOR_POOL_SWAP_ROUTER"));
-        IWETH9 wrappedNative = IWETH9(vm.envAddress("MOOR_POOL_WRAPPED_NATIVE"));
-        address[] memory tokens = vm.envOr("MOOR_POOL_TOKENS", ",", new address[](0));
-        uint256[] memory caps = vm.envOr("MOOR_POOL_TOKEN_CAPS", ",", new uint256[](0));
-        address verifier = vm.envOr("MOOR_POOL_VERIFIER", address(0));
         bool testChain = block.chainid == ANVIL_CHAIN_ID || block.chainid == BASE_SEPOLIA_CHAIN_ID;
 
+        Pool.Config memory config = _configFromEnv();
+        address verifier = address(config.verifier);
         bool unsafeVerifier = verifier == address(0) || _isUnsafe(verifier);
         if (unsafeVerifier && !testChain) revert UnsafeVerifierOnlyOnTestChains(block.chainid);
 
+        address governance = vm.envOr("MOOR_POOL_GOVERNANCE", address(0));
+        address tokenSetter = vm.envOr("MOOR_GOVERNANCE_TOKEN_SETTER", address(0));
+        if (governance == address(0) && tokenSetter == address(0)) {
+            if (!testChain) revert TokenSetterRequired(block.chainid);
+            tokenSetter = msg.sender;
+        }
+
         vm.startBroadcast();
-        if (verifier == address(0)) verifier = address(new JoinSplitVerifier_UNSAFE_TEST_KEYS());
-        pool = new Pool(
-            IJoinSplitVerifier(verifier),
-            nativeCap,
-            tokens,
-            caps,
-            maxRelayerFee,
-            maxRefund,
-            swapRouter,
-            wrappedNative,
-            sanctionsOracleFor(block.chainid)
-        );
+        if (verifier == address(0)) config.verifier = new JoinSplitVerifier_UNSAFE_TEST_KEYS();
+        if (governance == address(0)) governance = address(new Governance(tokenSetter));
+        address vaultImplementation = address(new Vault());
+        address poolImplementation = address(new Pool());
+        bytes memory init = abi.encodeCall(Pool.initialize, (config, vaultImplementation, governance));
+        pool = Pool(address(new ERC1967Proxy(poolImplementation, init)));
         vm.stopBroadcast();
     }
 
@@ -80,6 +84,21 @@ contract DeployPool is Script {
         }
         if (chainId == 8453) return ISanctionsOracle(0x3A91A31cB3dC49b4db9Ce721F50a9D076c8D739B);
         return ISanctionsOracle(address(0));
+    }
+
+    /// @dev The Pool's arguments; a zero verifier stands for "deploy the UNSAFE test verifier".
+    function _configFromEnv() internal view returns (Pool.Config memory) {
+        return Pool.Config({
+            verifier: IJoinSplitVerifier(vm.envOr("MOOR_POOL_VERIFIER", address(0))),
+            nativeDepositCap: vm.envUint("MOOR_POOL_NATIVE_CAP"),
+            tokens: vm.envOr("MOOR_POOL_TOKENS", ",", new address[](0)),
+            tokenDepositCaps: vm.envOr("MOOR_POOL_TOKEN_CAPS", ",", new uint256[](0)),
+            maxRelayerFee: vm.envUint("MOOR_POOL_MAX_RELAYER_FEE"),
+            maxRefund: vm.envOr("MOOR_POOL_MAX_REFUND", DEFAULT_MAX_REFUND),
+            swapRouter: ISwapRouter02(vm.envAddress("MOOR_POOL_SWAP_ROUTER")),
+            wrappedNative: IWETH9(vm.envAddress("MOOR_POOL_WRAPPED_NATIVE")),
+            sanctionsOracle: sanctionsOracleFor(block.chainid)
+        });
     }
 
     function _isUnsafe(address verifier) internal view returns (bool) {

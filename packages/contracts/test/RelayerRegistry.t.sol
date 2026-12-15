@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Proxies} from "./helpers/Proxies.sol";
 import {IUniswapV3PoolOracle} from "../src/interfaces/IUniswapV3PoolOracle.sol";
 import {RelayerRegistry} from "../src/RelayerRegistry.sol";
 import {SafeTransfer} from "../src/libraries/SafeTransfer.sol";
@@ -10,7 +11,7 @@ import {FeeOnTransferToken, MockERC20, ReentrantToken} from "./mocks/MockTokens.
 import {FalseReturnToken, HollowToken} from "./mocks/RegistryMocks.sol";
 import {UsdtLikeToken} from "./mocks/SwapMocks.sol";
 
-contract RelayerRegistryTest is Test {
+contract RelayerRegistryTest is Test, Proxies {
     uint256 internal constant MIN_STAKE = 1_000e18;
     uint64 internal constant DELAY = 7 days;
     string internal constant URL = "https://relay.example.org/v1";
@@ -30,7 +31,7 @@ contract RelayerRegistryTest is Test {
 
     function setUp() public {
         token = new MockERC20();
-        registry = new RelayerRegistry(
+        registry = _newRegistry(
             address(token),
             MIN_STAKE,
             DELAY,
@@ -58,45 +59,45 @@ contract RelayerRegistryTest is Test {
 
     // ---- constructor ----
 
-    function test_constructorStoresParameters() public view {
+    function test_initializeStoresParameters() public view {
         assertEq(address(registry.stakeToken()), address(token));
         assertEq(registry.minStake(), MIN_STAKE);
         assertEq(registry.unstakeDelay(), DELAY);
         assertEq(registry.relayerCount(), 0);
     }
 
-    function test_constructorRejectsZeroToken() public {
+    function test_initializeRejectsZeroToken() public {
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidToken.selector, address(0)));
-        new RelayerRegistry(
+        _newRegistry(
             address(0), MIN_STAKE, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
         );
     }
 
-    function test_constructorRejectsTokenWithoutCode() public {
+    function test_initializeRejectsTokenWithoutCode() public {
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidToken.selector, alice));
-        new RelayerRegistry(
+        _newRegistry(
             alice, MIN_STAKE, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
         );
     }
 
-    function test_constructorRejectsZeroMinStake() public {
+    function test_initializeRejectsZeroMinStake() public {
         vm.expectRevert(RelayerRegistry.ZeroMinStake.selector);
-        new RelayerRegistry(
+        _newRegistry(
             address(token), 0, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
         );
     }
 
-    function test_constructorRejectsZeroDelay() public {
+    function test_initializeRejectsZeroDelay() public {
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidUnstakeDelay.selector, uint64(0)));
-        new RelayerRegistry(
+        _newRegistry(
             address(token), MIN_STAKE, 0, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
         );
     }
 
-    function test_constructorRejectsDelayAboveMax() public {
+    function test_initializeRejectsDelayAboveMax() public {
         uint64 tooLong = 90 days + 1;
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidUnstakeDelay.selector, tooLong));
-        new RelayerRegistry(
+        _newRegistry(
             address(token),
             MIN_STAKE,
             tooLong,
@@ -104,8 +105,8 @@ contract RelayerRegistryTest is Test {
         );
     }
 
-    function test_constructorAcceptsMaxDelay() public {
-        RelayerRegistry r = new RelayerRegistry(
+    function test_initializeAcceptsMaxDelay() public {
+        RelayerRegistry r = _newRegistry(
             address(token), 1, 90 days, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
         );
         assertEq(r.unstakeDelay(), 90 days);
@@ -494,7 +495,7 @@ contract RelayerRegistryTest is Test {
 
     function test_feeOnTransferTokenCreditsWhatArrived() public {
         FeeOnTransferToken fot = new FeeOnTransferToken();
-        RelayerRegistry r = new RelayerRegistry(
+        RelayerRegistry r = _newRegistry(
             address(fot),
             MIN_STAKE,
             DELAY,
@@ -523,7 +524,7 @@ contract RelayerRegistryTest is Test {
 
     function test_tokenWithoutReturnValueWorks() public {
         UsdtLikeToken usdt = new UsdtLikeToken();
-        RelayerRegistry r = new RelayerRegistry(
+        RelayerRegistry r = _newRegistry(
             address(usdt),
             MIN_STAKE,
             DELAY,
@@ -543,7 +544,7 @@ contract RelayerRegistryTest is Test {
 
     function test_tokenReturningFalseReverts() public {
         FalseReturnToken f = new FalseReturnToken();
-        RelayerRegistry r = new RelayerRegistry(
+        RelayerRegistry r = _newRegistry(
             address(f), MIN_STAKE, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
         );
         vm.prank(alice);
@@ -553,7 +554,7 @@ contract RelayerRegistryTest is Test {
 
     function test_depositThatDeliversNothingReverts() public {
         HollowToken hollow = new HollowToken();
-        RelayerRegistry r = new RelayerRegistry(
+        RelayerRegistry r = _newRegistry(
             address(hollow),
             MIN_STAKE,
             DELAY,
@@ -569,7 +570,7 @@ contract RelayerRegistryTest is Test {
 
     function test_reentrantTokenCannotReenter() public {
         ReentrantToken evil = new ReentrantToken();
-        RelayerRegistry r = new RelayerRegistry(
+        RelayerRegistry r = _newRegistry(
             address(evil),
             MIN_STAKE,
             DELAY,

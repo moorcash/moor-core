@@ -16,6 +16,7 @@
     "forge:test": "forge test -vv",
     "abi:export": "forge build && node scripts/export-abis.mjs",
     "abi:check": "forge build && node scripts/export-abis.mjs --check",
+    "layout:check": "node scripts/check-storage-layout.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

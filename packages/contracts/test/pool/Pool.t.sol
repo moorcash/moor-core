@@ -43,7 +43,7 @@ contract PoolTest is PoolFixtureTest {
         assertEq(nativeVault.MOOR_FEE_RECIPIENT(), FEE_RECIPIENT);
     }
 
-    function test_constructorWiresOneVaultPerAssetToThisPool() public view {
+    function test_initializeWiresOneVaultPerAssetToThisPool() public view {
         assertEq(usdcVault.pool(), address(pool));
         assertEq(usdcVault.token(), usdcAddress);
         assertEq(usdcVault.depositCap(), USDC_CAP);
@@ -62,7 +62,7 @@ contract PoolTest is PoolFixtureTest {
         assertEq(address(nativeVault.wrappedNative()), address(weth));
     }
 
-    function test_constructorRejectsBadConfiguration() public {
+    function test_initializeRejectsBadConfiguration() public {
         address[] memory tokens = new address[](2);
         uint256[] memory caps = new uint256[](2);
         tokens[0] = usdcAddress;
@@ -70,20 +70,20 @@ contract PoolTest is PoolFixtureTest {
         caps[0] = 1;
         caps[1] = 1;
         vm.expectRevert(abi.encodeWithSelector(Pool.DuplicateToken.selector, usdcAddress));
-        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
+        _newPool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         vm.expectRevert(Pool.LengthMismatch.selector);
-        new Pool(verifier, 1, tokens, new uint256[](1), 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
+        _newPool(verifier, 1, tokens, new uint256[](1), 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         tokens[1] = makeAddr("no code");
         vm.expectRevert(abi.encodeWithSelector(Pool.InvalidToken.selector, tokens[1]));
-        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
+        _newPool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         vm.expectRevert(Pool.ZeroCap.selector);
-        new Pool(verifier, 0, new address[](0), new uint256[](0), 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
+        _newPool(verifier, 0, new address[](0), new uint256[](0), 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         vm.expectRevert(Pool.InvalidVerifier.selector);
-        new Pool(
+        _newPool(
             IJoinSplitVerifier(makeAddr("not a verifier")),
             1,
             new address[](0),
@@ -96,20 +96,20 @@ contract PoolTest is PoolFixtureTest {
         );
 
         vm.expectRevert(Pool.ZeroCap.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), 0, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
+        _newPool(verifier, 1, new address[](0), new uint256[](0), 0, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         uint256 aboveMax = uint256(type(uint128).max) + 1;
         vm.expectRevert(Pool.AmountOutOfRange.selector);
-        new Pool(
+        _newPool(
             verifier, 1, new address[](0), new uint256[](0), aboveMax, 0, _swapRouter(), _wrappedNative(), NO_ORACLE
         );
         vm.expectRevert(Pool.AmountOutOfRange.selector);
-        new Pool(
+        _newPool(
             verifier, 1, new address[](0), new uint256[](0), 1, aboveMax, _swapRouter(), _wrappedNative(), NO_ORACLE
         );
 
         vm.expectRevert(Pool.InvalidSwapRouter.selector);
-        new Pool(
+        _newPool(
             verifier,
             1,
             new address[](0),
@@ -121,12 +121,12 @@ contract PoolTest is PoolFixtureTest {
             NO_ORACLE
         );
         vm.expectRevert(Pool.InvalidWrappedNative.selector);
-        new Pool(
+        _newPool(
             verifier, 1, new address[](0), new uint256[](0), 1, 0, _swapRouter(), IWETH9(makeAddr("no weth")), NO_ORACLE
         );
     }
 
-    function test_constructorFixesTheFeeLaneCaps() public view {
+    function test_initializeFixesTheFeeLaneCaps() public view {
         assertEq(pool.maxRelayerFee(), MAX_RELAYER_FEE);
         assertEq(pool.maxRefund(), MAX_REFUND);
     }
@@ -533,10 +533,10 @@ contract PoolTest is PoolFixtureTest {
         _submitUpTo(FIXTURE_COUNT);
     }
 
-    function test_constructorRefusesAnOracleWithNoCode() public {
+    function test_initializeRefusesAnOracleWithNoCode() public {
         address[] memory tokens = new address[](0);
         vm.expectRevert(Pool.InvalidSanctionsOracle.selector);
-        new Pool(
+        _newPool(
             verifier,
             1,
             tokens,
