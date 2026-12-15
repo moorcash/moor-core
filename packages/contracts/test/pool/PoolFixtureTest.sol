@@ -164,6 +164,13 @@ abstract contract PoolFixtureTest is Test, Proxies {
         uint256[] memory caps = new uint256[](2);
         caps[0] = usdcCap;
         caps[1] = DAI_CAP;
+        _deployPoolListing(at, tokens, caps, nativeCap);
+    }
+
+    /// @dev A Pool at `at` with vaults only for the native coin and `tokens`; others get theirs on first use.
+    function _deployPoolListing(address at, address[] memory tokens, uint256[] memory caps, uint256 nativeCap)
+        internal
+    {
         Pool.Config memory config = Pool.Config(
             verifier,
             nativeCap,
@@ -175,7 +182,7 @@ abstract contract PoolFixtureTest is Test, Proxies {
             _wrappedNative(),
             sanctionsOracle
         );
-        bytes memory init = abi.encodeCall(Pool.initialize, (config, address(vaultImplementation), address(governance)));
+        bytes memory init = abi.encodeCall(Pool.initialize, (config, vaultFactory, address(governance)));
         // The proxy sits at the fixture address, so the domain the proofs were made for is its own.
         deployCodeTo("ERC1967Proxy.sol:ERC1967Proxy", abi.encode(poolImplementation, init), at);
         pool = Pool(at);

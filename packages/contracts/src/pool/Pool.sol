@@ -9,14 +9,16 @@ import {IWETH9} from "../interfaces/IWETH9.sol";
 import {IncrementalMerkleTree} from "../libraries/IncrementalMerkleTree.sol";
 import {MerkleZeros} from "../libraries/MerkleZeros.sol";
 import {Poseidon2T3} from "../libraries/Poseidon2T3.sol";
-import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {GovernedUpgradeable} from "../governance/GovernedUpgradeable.sol";
 import {Vault} from "./Vault.sol";
+import {VaultFactory} from "./VaultFactory.sol";
 
 /// @title Pool: the one shielded pool of a chain (deposit, private send, withdrawal, Private Swap)
 /// @notice Checks every join-split proof and keeps the shared state: one depth-32 note tree, every root it ever had,
-///         and the set of spent nullifiers. It holds no funds. Each asset sits in its own `Vault`, an ERC-1967 proxy
-///         deployed while this Pool is initialized, and only this Pool can tell a vault to take a deposit or pay out.
+///         and the set of spent nullifiers. It holds no funds. Each asset sits in its own `Vault`, a beacon proxy
+///         `VaultFactory` deploys, and only this Pool can tell a vault to take a deposit or pay out. Any ERC-20 gets a
+///         vault the first time it is deposited or is a swap's output, by whoever submits that transaction, with no
+///         vote and no deposit cap (ADR-0047); the native coin and the tokens listed at initialization get theirs then.
 ///
 ///         One circuit for every action (ADR-0022 D7, ADR-0030 P1): 2 main inputs, 4 main outputs and the fee lane's
 ///         1 input and 1 output, so every transaction inserts five notes. The main lane moves one asset (a swap: one
@@ -32,7 +34,8 @@ import {Vault} from "./Vault.sol";
 ///         frozen fee recipient cannot block a withdrawal.
 ///
 ///         Private Swap (`swap`, ADR-0030 P5 to P9): one transaction in which the proof spends E of the input asset,
-///         the input vault accrues the 0.20% swap fee and sends the rest through the one router fixed at deployment,
+///         the input vault accrues the 0.20% swap fee and sends the rest through the one router fixed at deployment
+///         (the `SwapAdapter`, which routes over Uniswap v2, v3 and hook-less v4 pools, ADR-0047),
 ///         the output vault measures what comes back, the proof's own notes hold `minOut` of the output asset, and the
 ///         Pool makes one more note for the surplus from the owner-hidden partial commitment the user bound in the
 ///         swap data. The relayer fee comes from the fee lane, also on a native-coin input.
@@ -53,9 +56,10 @@ import {Vault} from "./Vault.sol";
 /// @dev No owner, admin, pause, freeze, seizure or recovery path (master spec Part II section 5, ADR-0002). The Pool
 ///      runs behind an ERC-1967 proxy that only the MOOR Governance contract can upgrade, after a passed token-holder
 ///      vote and a 14-day timelock (ADR-0046); a new implementation can change any rule here, the fee rules included.
-///      This implementation sets the verifier, the vault list, every deposit cap, the fee-lane caps, the swap router,
-///      the wrapped native coin and the domain once, at initialization, and has no function that changes them. The
-///      domain is computed from the proxy's address, which an upgrade keeps. The circuit's public inputs (PUBLIC_INPUTS in
+///      This implementation sets the verifier, the vault factory, the listed tokens' deposit caps, the fee-lane caps,
+///      the swap router, the wrapped native coin and the domain once, at initialization, and has no function that
+///      changes them; the vault list only grows, one vault per token. The domain is computed from the proxy's address,
+///      which an upgrade keeps. The circuit's public inputs (PUBLIC_INPUTS in
 ///      `packages/circuits/src/joinsplit.ts`) are built here: `publicAmount` from ExtData by the fee rule,
 ///      `publicAsset` from the vault's token, `publicAmountOut` and `publicAssetOut` (zero outside a swap) from the
 ///      swap data, `feeAsset` and `domain` from this deployment, `extDataHash` =
@@ -79,7 +83,7 @@ contract Pool is GovernedUpgradeable {
         uint256 maxRelayerFee;
         /// Largest refund per withdrawal, in wei; zero turns refunds off.
         uint256 maxRefund;
-        /// The chain's Uniswap SwapRouter02 (checked on chain before deployment, ADR-0030 P8).
+        /// The `SwapAdapter` proxy every vault swaps through (ADR-0030 P8, ADR-0047).
         ISwapRouter02 swapRouter;
         /// The chain's wrapped native coin (WETH9).
         IWETH9 wrappedNative;
@@ -104,6 +108,7 @@ contract Pool is GovernedUpgradeable {
         mapping(uint256 root => bool) isKnownRoot;
         mapping(uint256 nullifier => bool) isSpent;
         IncrementalMerkleTree.Tree tree;
+        VaultFactory vaultFactory;
     }
 
     /// @notice Data the proof binds through `extDataHash` (ADR-0024 C4). Field order is the order of `ExtData` in
@@ -175,8 +180,8 @@ contract Pool is GovernedUpgradeable {
     /// @dev Sponge capacity of the note commitment, tag("MOOR/v1/note-cm") + 4 * 2^248 (4 inputs), as `hash` in
     ///      `packages/circuits/src/hash.ts` sets it.
     uint256 private constant NOTE_CM_CAPACITY = uint256(uint120(bytes15("MOOR/v1/note-cm"))) + (4 << 248);
-    /// @dev A Uniswap v3 path: a 20-byte token, then a 3-byte fee and a 20-byte token per hop.
-    uint256 private constant PATH_HOP = 23;
+    /// @dev The shortest `SwapAdapter` path: a 20-byte token, a 3-byte hop field and a 20-byte token.
+    uint256 private constant MIN_PATH = 43;
     /// @dev Gas given to the sanctions oracle; the Chainalysis oracle's `isSanctioned` needs a few thousand.
     uint256 private constant ORACLE_GAS = 100_000;
     /// @dev keccak256(abi.encode(uint256(keccak256("moor.storage.Pool")) - 1)) & ~bytes32(uint256(0xff))
@@ -253,9 +258,10 @@ contract Pool is GovernedUpgradeable {
         _entered = false;
     }
 
-    /// @notice Sets the Pool up behind its proxy and deploys one vault proxy per asset, all on `vaultImplementation`
-    ///         and all upgradeable only by `governance_`. Runs once, from the proxy's constructor.
-    function initialize(Config calldata config, address vaultImplementation, address governance_) external initializer {
+    /// @notice Sets the Pool up behind its proxy and has `factory` deploy a vault for the native coin and each listed
+    ///         token. Runs once, from the proxy's constructor. The Pool is upgradeable only by `governance_`; the
+    ///         vaults, by the owner of the factory's beacon.
+    function initialize(Config calldata config, VaultFactory factory, address governance_) external initializer {
         __Governed_init(governance_);
         if (address(config.verifier).code.length == 0) revert InvalidVerifier();
         if (address(config.swapRouter).code.length == 0) revert InvalidSwapRouter();
@@ -277,8 +283,9 @@ contract Pool is GovernedUpgradeable {
         $.deploymentChainId = block.chainid;
         $.domain = _domainOf(block.chainid, address(this));
         $.feeAsset = _assetIdOf(block.chainid, address(0));
+        $.vaultFactory = factory;
 
-        _deployVaults($, config, vaultImplementation, governance_);
+        _deployVaults($, config);
         $.tree.init();
         $.isKnownRoot[MerkleZeros.EMPTY_ROOT] = true;
     }
@@ -389,7 +396,8 @@ contract Pool is GovernedUpgradeable {
         return _poolStorage().vaults[token];
     }
 
-    /// @notice ERC-20 tokens with a vault, in initialization order.
+    /// @notice ERC-20 tokens with a vault, in creation order. Anyone can grow it by depositing a new token, so a
+    ///         reader that must not fail should use the factory's `VaultCreated` logs instead.
     function tokens() external view returns (address[] memory) {
         return _poolStorage().tokens;
     }
@@ -413,6 +421,11 @@ contract Pool is GovernedUpgradeable {
 
     function verifier() external view returns (IJoinSplitVerifier) {
         return _poolStorage().verifier;
+    }
+
+    /// @notice The factory that deploys this Pool's vaults (ADR-0047).
+    function vaultFactory() external view returns (VaultFactory) {
+        return _poolStorage().vaultFactory;
     }
 
     function nativeVault() external view returns (Vault) {
@@ -493,12 +506,12 @@ contract Pool is GovernedUpgradeable {
     }
 
     /// @dev The swap's rules on ExtData and SwapData (ADR-0030 P5, P6): a negative extAmount, no recipient, refund or
-    ///      native value, the swap data hash, two different tokens with vaults, a path between them, a non-zero
+    ///      native value, the swap data hash, two different tokens (the output's vault is created if it has none), a
+    ///      path between them, a non-zero
     ///      minOut, a surplusP in the field and the exact swap fee. Returns both vaults and the field-encoded
     ///      publicAmount, r - E.
     function _swapAmounts(ExtData calldata extData, SwapData calldata swapData)
         private
-        view
         returns (Vault vaultIn, Vault vaultOut, uint256 publicAmount)
     {
         int256 extAmount = extData.extAmount;
@@ -511,11 +524,8 @@ contract Pool is GovernedUpgradeable {
 
         address tokenIn = extData.token;
         address tokenOut = swapData.tokenOut;
-        PoolStorage storage $ = _poolStorage();
-        vaultIn = $.vaults[tokenIn];
-        if (address(vaultIn) == address(0)) revert UnknownToken(tokenIn);
-        vaultOut = $.vaults[tokenOut];
-        if (address(vaultOut) == address(0)) revert UnknownToken(tokenOut);
+        vaultIn = _vault(tokenIn, false);
+        vaultOut = _vault(tokenOut, true);
         address routerIn = _routerToken(tokenIn);
         address routerOut = _routerToken(tokenOut);
         // Provisional, not ruled in ADR-0030: also refuses the native coin against a vault of the wrapped native
@@ -532,11 +542,12 @@ contract Pool is GovernedUpgradeable {
         publicAmount = FIELD_SIZE - entered;
     }
 
-    /// @dev A Uniswap v3 path of at least one hop, from `tokenIn` to `tokenOut`. Intermediate tokens and fee tiers
-    ///      are the user's choice and are bound by the proof through the swap data hash.
+    /// @dev A path of at least one hop from `tokenIn` to `tokenOut`. Its hops, intermediate tokens and pools are the
+    ///      user's choice, bound by the proof through the swap data hash; the `SwapAdapter` parses them and reverts
+    ///      on anything malformed.
     function _checkPath(bytes calldata path, address tokenIn, address tokenOut) private pure {
         uint256 length = path.length;
-        if (length < 20 + PATH_HOP || (length - 20) % PATH_HOP != 0) revert InvalidPath();
+        if (length < MIN_PATH) revert InvalidPath();
         address first = address(bytes20(path[:20]));
         if (first != tokenIn) revert PathStartMismatch(tokenIn, first);
         address last = address(bytes20(path[length - 20:]));
@@ -556,7 +567,6 @@ contract Pool is GovernedUpgradeable {
     ///      (field-encoded: x, or r - x for -x), the asset it moves and the vault that moves it.
     function _publicAmount(ExtData calldata extData)
         private
-        view
         returns (uint256 publicAmount, uint256 publicAsset, Vault vault)
     {
         int256 extAmount = extData.extAmount;
@@ -574,8 +584,7 @@ contract Pool is GovernedUpgradeable {
         }
 
         address token = extData.token;
-        vault = _poolStorage().vaults[token];
-        if (address(vault) == address(0)) revert UnknownToken(token);
+        vault = _vault(token, extAmount > 0);
         publicAsset = _assetOf(token);
 
         if (extAmount > 0) {
@@ -707,39 +716,34 @@ contract Pool is GovernedUpgradeable {
         if (extData.refund != 0) native.pay(extData.recipient, extData.refund);
     }
 
-    /// @dev One vault proxy per asset, the native coin first, each initialized in its proxy's constructor so nobody
-    ///      can initialize it first; every vault records the caller, this Pool, as its pool.
-    function _deployVaults(
-        PoolStorage storage $,
-        Config calldata config,
-        address vaultImplementation,
-        address governance_
-    ) private {
-        Vault native = _deployVault(config, vaultImplementation, governance_, address(0), config.nativeDepositCap);
-        $.nativeVault = native;
-        $.vaults[address(0)] = native;
+    /// @dev The native coin's vault first, then one per listed token with its cap.
+    function _deployVaults(PoolStorage storage $, Config calldata config) private {
+        $.nativeVault = _createVault($, address(0), config.nativeDepositCap);
         for (uint256 i; i < config.tokens.length; ++i) {
             address token = config.tokens[i];
-            if (token == address(0) || token.code.length == 0) revert InvalidToken(token);
+            if (token == address(0)) revert InvalidToken(token);
             if (address($.vaults[token]) != address(0)) revert DuplicateToken(token);
             uint256 cap = config.tokenDepositCaps[i];
             if (cap == 0) revert ZeroCap();
-            $.vaults[token] = _deployVault(config, vaultImplementation, governance_, token, cap);
-            $.tokens.push(token);
+            _createVault($, token, cap);
         }
     }
 
-    function _deployVault(
-        Config calldata config,
-        address vaultImplementation,
-        address governance_,
-        address token,
-        uint256 depositCap
-    ) private returns (Vault) {
-        bytes memory init = abi.encodeCall(
-            Vault.initialize, (token, depositCap, config.swapRouter, config.wrappedNative, governance_)
-        );
-        return Vault(payable(address(new ERC1967Proxy(vaultImplementation, init))));
+    /// @dev The vault of `token`. One it has none gets created when `create` is set (a deposit, a swap's output),
+    ///      with no deposit cap beyond the u128 amount limit; otherwise the token is refused, since no note of it can
+    ///      exist.
+    function _vault(address token, bool create) private returns (Vault vault) {
+        PoolStorage storage $ = _poolStorage();
+        vault = $.vaults[token];
+        if (address(vault) != address(0)) return vault;
+        if (!create) revert UnknownToken(token);
+        vault = _createVault($, token, MAX_AMOUNT);
+    }
+
+    function _createVault(PoolStorage storage $, address token, uint256 depositCap) private returns (Vault vault) {
+        vault = $.vaultFactory.createVault(token, depositCap, $.swapRouter, $.wrappedNative);
+        $.vaults[token] = vault;
+        if (token != address(0)) $.tokens.push(token);
     }
 
     /// @dev D = SHA-256("MOOR/v1/domain" || chain_family || chain_id (32 B) || pool_id (32 B)), last 31 bytes

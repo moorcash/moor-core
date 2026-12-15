@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IERC20Minimal} from "../../src/interfaces/IERC20Minimal.sol";
 import {MerkleZeros} from "../../src/libraries/MerkleZeros.sol";
 import {Pool} from "../../src/pool/Pool.sol";
+import {VaultFactory} from "../../src/pool/VaultFactory.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {ReentrantToken} from "../mocks/MockTokens.sol";
 import {PoolFixtureTest} from "./PoolFixtureTest.sol";
@@ -262,18 +263,21 @@ contract PoolSwapTest is PoolFixtureTest {
         s.data.path = abi.encodePacked(usdcAddress, uint24(100));
         _rebind(s);
         _expectSwapRevert(s, abi.encodeWithSelector(Pool.InvalidPath.selector));
+        // The Pool checks only the ends; a malformed middle is the SwapAdapter's to refuse (ADR-0047).
         s.data.path = abi.encodePacked(usdcAddress, uint24(100), daiAddress, uint8(0));
         _rebind(s);
-        _expectSwapRevert(s, abi.encodeWithSelector(Pool.InvalidPath.selector));
+        _expectSwapRevert(
+            s, abi.encodeWithSelector(Pool.PathEndMismatch.selector, daiAddress, address(bytes20(daiAddress) << 8))
+        );
     }
 
-    function test_rejectsTokenOutWithoutVaultOrSameToken() public {
+    function test_rejectsTokenOutThatIsNotATokenOrSameToken() public {
         SwapFixture memory s = _loadSwap(SWAP_USDC_DAI);
-        address stranger = makeAddr("token without a vault");
+        address stranger = makeAddr("not a token");
         s.data.tokenOut = stranger;
         s.data.path = abi.encodePacked(usdcAddress, uint24(100), stranger);
         _rebind(s);
-        _expectSwapRevert(s, abi.encodeWithSelector(Pool.UnknownToken.selector, stranger));
+        _expectSwapRevert(s, abi.encodeWithSelector(VaultFactory.InvalidToken.selector, stranger));
 
         s = _loadSwap(SWAP_USDC_DAI);
         s.data.tokenOut = usdcAddress;

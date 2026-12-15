@@ -2,11 +2,13 @@
 // Experimental. Use at your own risk.
 pragma solidity 0.8.28;
 
+import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import {Governance} from "../../src/governance/Governance.sol";
 import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Pool} from "../../src/pool/Pool.sol";
 import {Vault} from "../../src/pool/Vault.sol";
+import {VaultFactory} from "../../src/pool/VaultFactory.sol";
 import {RelayRouter} from "../../src/RelayRouter.sol";
 import {RelayerRegistry} from "../../src/RelayerRegistry.sol";
 import {Deploy} from "./Deploy.sol";
@@ -17,16 +19,18 @@ abstract contract Proxies {
     Governance internal governance = new Governance(address(this));
     Pool internal poolImplementation = new Pool();
     Vault internal vaultImplementation = new Vault();
+    UpgradeableBeacon internal vaultBeacon = new UpgradeableBeacon(address(vaultImplementation), address(governance));
+    VaultFactory internal vaultFactory = new VaultFactory(address(vaultBeacon));
     RelayerRegistry internal registryImplementation = new RelayerRegistry();
     RelayRouter internal routerImplementation = new RelayRouter();
 
     function _newPool(Pool.Config memory config) internal returns (Pool) {
-        return Deploy.pool(poolImplementation, vaultImplementation, config, address(governance));
+        return Deploy.pool(poolImplementation, vaultFactory, config, address(governance));
     }
 
     /// @dev A vault whose pool is this contract.
     function _newVault(address asset, uint256 cap, ISwapRouter02 swapRouter, IWETH9 wrapped) internal returns (Vault) {
-        return Deploy.vault(vaultImplementation, asset, cap, swapRouter, wrapped, address(governance));
+        return Deploy.vault(address(vaultBeacon), asset, cap, swapRouter, wrapped);
     }
 
     function _newRegistry(

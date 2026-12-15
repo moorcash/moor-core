@@ -98,6 +98,12 @@
         "slot": "14",
         "offset": 0,
         "type": "struct{nextIndex:uint256@0+0,root:uint256@1+0,filledSubtrees:uint256[32]@2+0}"
+      },
+      {
+        "label": "vaultFactory",
+        "slot": "48",
+        "offset": 0,
+        "type": "contract VaultFactory"
       }
     ],
     "moor.storage.Vault": [
@@ -218,6 +224,32 @@
         "slot": "3",
         "offset": 22,
         "type": "uint32"
+      }
+    ],
+    "moor.storage.SwapAdapter": [
+      {
+        "label": "v2Factory",
+        "slot": "0",
+        "offset": 0,
+        "type": "contract IUniswapV2Factory"
+      },
+      {
+        "label": "v3Factory",
+        "slot": "1",
+        "offset": 0,
+        "type": "contract IUniswapV3Factory"
+      },
+      {
+        "label": "poolManager",
+        "slot": "2",
+        "offset": 0,
+        "type": "contract IPoolManager"
+      },
+      {
+        "label": "wrappedNative",
+        "slot": "3",
+        "offset": 0,
+        "type": "contract IWETH9"
       }
     ]
   }

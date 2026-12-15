@@ -6,6 +6,8 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import {Governance} from "../../src/governance/Governance.sol";
 import {GovernedUpgradeable} from "../../src/governance/GovernedUpgradeable.sol";
 import {IGovernanceToken} from "../../src/interfaces/IGovernanceToken.sol";
@@ -46,32 +48,41 @@ contract UpgradesTest is PoolFixtureTest {
 
     function test_governanceIsTheOnlyUpgraderOfThePoolAndItsVaults() public view {
         assertEq(pool.governance(), address(governance));
-        assertEq(nativeVault.governance(), address(governance));
-        assertEq(usdcVault.governance(), address(governance));
-        assertEq(daiVault.governance(), address(governance));
+        assertEq(vaultBeacon.owner(), address(governance));
+        assertEq(address(pool.vaultFactory()), address(vaultFactory));
+        address[3] memory vaults = [address(nativeVault), address(usdcVault), address(daiVault)];
+        for (uint256 i; i < vaults.length; ++i) {
+            assertEq(_beacon(vaults[i]), address(vaultBeacon));
+        }
     }
 
     function testFuzz_nobodyElseCanUpgrade(address caller) public {
         vm.assume(caller != address(governance));
-        address[4] memory proxies = [address(pool), address(nativeVault), address(usdcVault), address(daiVault)];
         address next = address(new PoolV2());
-        for (uint256 i; i < proxies.length; ++i) {
-            vm.prank(caller);
-            vm.expectRevert(abi.encodeWithSelector(GovernedUpgradeable.NotGovernance.selector, caller));
-            UUPSUpgradeable(proxies[i]).upgradeToAndCall(next, "");
-        }
+        vm.prank(caller);
+        vm.expectRevert(abi.encodeWithSelector(GovernedUpgradeable.NotGovernance.selector, caller));
+        UUPSUpgradeable(address(pool)).upgradeToAndCall(next, "");
+
+        address vaultV2 = address(new VaultV2());
+        vm.prank(caller);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, caller));
+        vaultBeacon.upgradeTo(vaultV2);
+        // A vault has no upgrade function of its own: only its beacon decides its code.
+        vm.prank(caller);
+        vm.expectRevert();
+        UUPSUpgradeable(address(usdcVault)).upgradeToAndCall(vaultV2, "");
     }
 
     function test_implementationsAndProxiesCannotBeInitializedAgain() public {
         Pool.Config memory config;
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        poolImplementation.initialize(config, address(vaultImplementation), address(this));
+        poolImplementation.initialize(config, vaultFactory, address(this));
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        pool.initialize(config, address(vaultImplementation), address(this));
+        pool.initialize(config, vaultFactory, address(this));
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        vaultImplementation.initialize(address(0), 1, ISwapRouter02(address(0)), IWETH9(address(0)), address(this));
+        vaultImplementation.initialize(address(this), address(0), 1, ISwapRouter02(address(0)), IWETH9(address(0)));
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        nativeVault.initialize(address(0), 1, ISwapRouter02(address(0)), IWETH9(address(0)), address(this));
+        nativeVault.initialize(address(this), address(0), 1, ISwapRouter02(address(0)), IWETH9(address(0)));
         RelayerRegistry.BurnConfig memory burn;
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         registryImplementation.initialize(address(moor), 1, 1 days, burn, address(0), address(this));
@@ -102,22 +113,20 @@ contract UpgradesTest is PoolFixtureTest {
 
         address poolV2 = address(new PoolV2());
         address vaultV2 = address(new VaultV2());
-        address[] memory targets = new address[](4);
-        bytes[] memory calls = new bytes[](4);
+        address[] memory targets = new address[](2);
+        bytes[] memory calls = new bytes[](2);
         targets[0] = address(pool);
         calls[0] = abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (poolV2, ""));
-        targets[1] = address(nativeVault);
-        calls[1] = abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (vaultV2, ""));
-        targets[2] = address(usdcVault);
-        calls[2] = abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (vaultV2, ""));
-        targets[3] = address(daiVault);
-        calls[3] = abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (vaultV2, ""));
+        // One call moves every vault, however many tokens have one.
+        targets[1] = address(vaultBeacon);
+        calls[1] = abi.encodeCall(UpgradeableBeacon.upgradeTo, (vaultV2));
         _pass(targets, calls);
 
         assertEq(PoolV2(address(pool)).version(), 2);
         assertEq(VaultV2(payable(address(usdcVault))).version(), 2);
+        assertEq(VaultV2(payable(address(nativeVault))).version(), 2);
         assertEq(_implementation(address(pool)), poolV2);
-        assertEq(_implementation(address(nativeVault)), vaultV2);
+        assertEq(vaultBeacon.implementation(), vaultV2);
         assertEq(pool.currentRoot(), root);
         assertEq(pool.nextLeafIndex(), leaves);
         assertEq(pool.domain(), domain);
@@ -131,14 +140,14 @@ contract UpgradesTest is PoolFixtureTest {
         assertEq(pool.currentRoot(), _load(FIXTURE_COUNT - 1).rootAfter);
     }
 
-    /// @dev A swap pays its output into the native vault through WETH9's 2,300 gas stipend; behind the proxy the
-    ///      vault's `receive` must still fit, before and after an upgrade.
+    /// @dev A swap pays its output into the native vault through WETH9's 2,300 gas stipend; behind the beacon proxy
+    ///      the vault's `receive` must still fit, before and after an upgrade.
     function test_theNativeVaultStillUnwrapsSwapOutputAfterAnUpgrade() public {
         address vaultV2 = address(new VaultV2());
         address[] memory targets = new address[](1);
         bytes[] memory calls = new bytes[](1);
-        targets[0] = address(nativeVault);
-        calls[0] = abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (vaultV2, ""));
+        targets[0] = address(vaultBeacon);
+        calls[0] = abi.encodeCall(UpgradeableBeacon.upgradeTo, (vaultV2));
         _pass(targets, calls);
 
         _submitUpTo(SWAP_SETUP);
@@ -230,8 +239,12 @@ contract UpgradesTest is PoolFixtureTest {
     }
 
     function _deployPoolWithGovernance(Pool.Config memory config, address governance_) internal returns (Pool) {
-        bytes memory init = abi.encodeCall(Pool.initialize, (config, address(vaultImplementation), governance_));
+        bytes memory init = abi.encodeCall(Pool.initialize, (config, vaultFactory, governance_));
         return Pool(address(new ERC1967Proxy(address(poolImplementation), init)));
+    }
+
+    function _beacon(address proxy) internal view returns (address) {
+        return address(uint160(uint256(vm.load(proxy, ERC1967Utils.BEACON_SLOT))));
     }
 
     function _implementation(address proxy) internal view returns (address) {

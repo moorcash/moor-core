@@ -1,7 +1,8 @@
 // Writes src/index.ts with typed ABIs from the Foundry build in out/, and fails if any deployable contract gains a
 // state-changing function that is not on the reviewed list below (ADR-0002: no admin, pause or freeze paths; ADR-0046:
 // the one upgrade path, upgradeToAndCall, answers only the Governance contract, and initialize runs once, from the
-// proxy's constructor, and is disabled on every implementation).
+// proxy's constructor, and is disabled on every implementation; ADR-0047: vaults are beacon proxies whose beacon only
+// Governance owns, so a vault has no upgrade function of its own).
 // Usage: forge build && node scripts/export-abis.mjs [--check]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -37,7 +38,18 @@ const contracts = [
   // (the swap calls included), except sweepFees: anyone may call it, it takes no argument and only sends accrued fees
   // to the fixed fee recipient. Its receive accepts the native coin only from the fixed wrapped native coin, in the
   // native vault, when that vault unwraps a swap's output.
+  // A deposit or swap may create the vault of a token that has none, through the VaultFactory (ADR-0047).
   { name: 'Pool', mutating: ['transact', 'swap', ...upgradeable] },
+  // VaultFactory holds nothing: createVault deploys a vault whose pool is the caller, so anyone's vault is only theirs.
+  { name: 'VaultFactory', mutating: ['createVault'] },
+  // SwapAdapter (ADR-0047) swaps only what its caller pays in and pays only the recipient the caller names. Its
+  // callbacks pay only the v3 pool it is swapping with and run only for the v4 pool manager; its receive accepts the
+  // native coin only from the wrapped native coin and the pool manager.
+  {
+    name: 'SwapAdapter',
+    mutating: ['exactInput', 'uniswapV3SwapCallback', 'unlockCallback', ...upgradeable],
+    receive: true,
+  },
   {
     name: 'Vault',
     mutating: [
@@ -49,7 +61,7 @@ const contracts = [
       'swapOut',
       'prepareSwapCredit',
       'creditSwap',
-      ...upgradeable,
+      'initialize',
     ],
     receive: true,
   },

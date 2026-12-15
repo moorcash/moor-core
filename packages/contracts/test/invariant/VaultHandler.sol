@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Governance} from "../../src/governance/Governance.sol";
@@ -33,13 +34,10 @@ contract VaultHandler is Test {
     constructor(MockERC20 token_) {
         token = token_;
         // No swaps here: the swap path is covered with real proofs in PoolSwap.t.sol.
-        Vault implementation = new Vault();
         address governance = address(new Governance(address(this)));
-        tokenVault = Deploy.vault(
-            implementation, address(token_), CAP, ISwapRouter02(address(0)), IWETH9(address(0)), governance
-        );
-        nativeVault =
-            Deploy.vault(implementation, address(0), CAP, ISwapRouter02(address(0)), IWETH9(address(0)), governance);
+        address beacon = address(new UpgradeableBeacon(address(new Vault()), governance));
+        tokenVault = Deploy.vault(beacon, address(token_), CAP, ISwapRouter02(address(0)), IWETH9(address(0)));
+        nativeVault = Deploy.vault(beacon, address(0), CAP, ISwapRouter02(address(0)), IWETH9(address(0)));
     }
 
     function depositToken(uint256 amount, uint256 fromSeed) external {

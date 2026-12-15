@@ -746,7 +746,7 @@ export const poolAbi = [
           { name: 'sanctionsOracle', type: 'address', internalType: 'contract ISanctionsOracle' },
         ],
       },
-      { name: 'vaultImplementation', type: 'address', internalType: 'address' },
+      { name: 'factory', type: 'address', internalType: 'contract VaultFactory' },
       { name: 'governance_', type: 'address', internalType: 'address' },
     ],
     outputs: [],
@@ -934,6 +934,13 @@ export const poolAbi = [
     ],
     outputs: [],
     stateMutability: 'payable',
+  },
+  {
+    type: 'function',
+    name: 'vaultFactory',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract VaultFactory' }],
+    stateMutability: 'view',
   },
   {
     type: 'function',
@@ -1188,20 +1195,294 @@ export const poolAbi = [
   { type: 'error', name: 'ZeroMinOut', inputs: [] },
 ] as const;
 
-export const vaultAbi = [
-  { type: 'receive', stateMutability: 'payable' },
+export const vaultFactoryAbi = [
+  {
+    type: 'constructor',
+    inputs: [{ name: 'beacon_', type: 'address', internalType: 'address' }],
+    stateMutability: 'nonpayable',
+  },
   {
     type: 'function',
-    name: 'MOOR_FEE_RECIPIENT',
+    name: 'beacon',
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'address' }],
     stateMutability: 'view',
   },
   {
     type: 'function',
+    name: 'createVault',
+    inputs: [
+      { name: 'token', type: 'address', internalType: 'address' },
+      { name: 'depositCap', type: 'uint256', internalType: 'uint256' },
+      { name: 'swapRouter', type: 'address', internalType: 'contract ISwapRouter02' },
+      { name: 'wrappedNative', type: 'address', internalType: 'contract IWETH9' },
+    ],
+    outputs: [{ name: 'vault', type: 'address', internalType: 'contract Vault' }],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'vaultAddress',
+    inputs: [
+      { name: 'pool', type: 'address', internalType: 'address' },
+      { name: 'token', type: 'address', internalType: 'address' },
+      { name: 'depositCap', type: 'uint256', internalType: 'uint256' },
+      { name: 'swapRouter', type: 'address', internalType: 'contract ISwapRouter02' },
+      { name: 'wrappedNative', type: 'address', internalType: 'contract IWETH9' },
+    ],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'event',
+    name: 'VaultCreated',
+    inputs: [
+      { name: 'pool', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'token', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'vault', type: 'address', indexed: false, internalType: 'address' },
+    ],
+    anonymous: false,
+  },
+  { type: 'error', name: 'InvalidBeacon', inputs: [] },
+  {
+    type: 'error',
+    name: 'InvalidToken',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+] as const;
+
+export const swapAdapterAbi = [
+  { type: 'receive', stateMutability: 'payable' },
+  {
+    type: 'function',
     name: 'UPGRADE_INTERFACE_VERSION',
     inputs: [],
     outputs: [{ name: '', type: 'string', internalType: 'string' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'V2_HOP',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint24', internalType: 'uint24' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'V4_HOP',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint24', internalType: 'uint24' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'V4_NATIVE_HOP',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint24', internalType: 'uint24' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'exactInput',
+    inputs: [
+      {
+        name: 'params',
+        type: 'tuple',
+        internalType: 'struct ISwapRouter02.ExactInputParams',
+        components: [
+          { name: 'path', type: 'bytes', internalType: 'bytes' },
+          { name: 'recipient', type: 'address', internalType: 'address' },
+          { name: 'amountIn', type: 'uint256', internalType: 'uint256' },
+          { name: 'amountOutMinimum', type: 'uint256', internalType: 'uint256' },
+        ],
+      },
+    ],
+    outputs: [{ name: 'amountOut', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
+    name: 'governance',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'initialize',
+    inputs: [
+      { name: 'v2Factory_', type: 'address', internalType: 'contract IUniswapV2Factory' },
+      { name: 'v3Factory_', type: 'address', internalType: 'contract IUniswapV3Factory' },
+      { name: 'poolManager_', type: 'address', internalType: 'contract IPoolManager' },
+      { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
+      { name: 'governance_', type: 'address', internalType: 'address' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'poolManager',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IPoolManager' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'proxiableUUID',
+    inputs: [],
+    outputs: [{ name: '', type: 'bytes32', internalType: 'bytes32' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'uniswapV3SwapCallback',
+    inputs: [
+      { name: 'amount0Delta', type: 'int256', internalType: 'int256' },
+      { name: 'amount1Delta', type: 'int256', internalType: 'int256' },
+      { name: 'data', type: 'bytes', internalType: 'bytes' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'unlockCallback',
+    inputs: [{ name: 'data', type: 'bytes', internalType: 'bytes' }],
+    outputs: [{ name: '', type: 'bytes', internalType: 'bytes' }],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'upgradeToAndCall',
+    inputs: [
+      { name: 'newImplementation', type: 'address', internalType: 'address' },
+      { name: 'data', type: 'bytes', internalType: 'bytes' },
+    ],
+    outputs: [],
+    stateMutability: 'payable',
+  },
+  {
+    type: 'function',
+    name: 'v2Factory',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IUniswapV2Factory' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'v3Factory',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IUniswapV3Factory' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'wrappedNative',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IWETH9' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'event',
+    name: 'Initialized',
+    inputs: [{ name: 'version', type: 'uint64', indexed: false, internalType: 'uint64' }],
+    anonymous: false,
+  },
+  {
+    type: 'event',
+    name: 'Upgraded',
+    inputs: [{ name: 'implementation', type: 'address', indexed: true, internalType: 'address' }],
+    anonymous: false,
+  },
+  {
+    type: 'error',
+    name: 'AddressEmptyCode',
+    inputs: [{ name: 'target', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'AmountTooLarge', inputs: [] },
+  {
+    type: 'error',
+    name: 'ERC1967InvalidImplementation',
+    inputs: [{ name: 'implementation', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'ERC1967NonPayable', inputs: [] },
+  { type: 'error', name: 'FailedCall', inputs: [] },
+  {
+    type: 'error',
+    name: 'InsufficientOutput',
+    inputs: [
+      { name: 'amountOut', type: 'uint256', internalType: 'uint256' },
+      { name: 'minOut', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'InvalidAddress', inputs: [] },
+  {
+    type: 'error',
+    name: 'InvalidGovernance',
+    inputs: [{ name: 'governance', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'InvalidInitialization', inputs: [] },
+  { type: 'error', name: 'InvalidPath', inputs: [] },
+  { type: 'error', name: 'NativeValueNotAccepted', inputs: [] },
+  { type: 'error', name: 'NoNativeEnd', inputs: [] },
+  {
+    type: 'error',
+    name: 'NoPool',
+    inputs: [
+      { name: 'tokenIn', type: 'address', internalType: 'address' },
+      { name: 'tokenOut', type: 'address', internalType: 'address' },
+      { name: 'fee', type: 'uint24', internalType: 'uint24' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'NotGovernance',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'NotInitializing', inputs: [] },
+  {
+    type: 'error',
+    name: 'PartialFill',
+    inputs: [
+      { name: 'expected', type: 'uint256', internalType: 'uint256' },
+      { name: 'taken', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'RecipientIsAdapter', inputs: [] },
+  { type: 'error', name: 'Reentrancy', inputs: [] },
+  {
+    type: 'error',
+    name: 'TokenCallFailed',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+  { type: 'error', name: 'UUPSUnauthorizedCallContext', inputs: [] },
+  {
+    type: 'error',
+    name: 'UUPSUnsupportedProxiableUUID',
+    inputs: [{ name: 'slot', type: 'bytes32', internalType: 'bytes32' }],
+  },
+  {
+    type: 'error',
+    name: 'UnexpectedCaller',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'UnsupportedHop',
+    inputs: [{ name: 'field', type: 'uint24', internalType: 'uint24' }],
+  },
+  { type: 'error', name: 'ZeroOutput', inputs: [] },
+] as const;
+
+export const vaultAbi = [
+  { type: 'constructor', inputs: [], stateMutability: 'nonpayable' },
+  { type: 'receive', stateMutability: 'payable' },
+  {
+    type: 'function',
+    name: 'MOOR_FEE_RECIPIENT',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
     stateMutability: 'view',
   },
   {
@@ -1258,20 +1539,13 @@ export const vaultAbi = [
   },
   {
     type: 'function',
-    name: 'governance',
-    inputs: [],
-    outputs: [{ name: '', type: 'address', internalType: 'address' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
     name: 'initialize',
     inputs: [
+      { name: 'pool_', type: 'address', internalType: 'address' },
       { name: 'token_', type: 'address', internalType: 'address' },
       { name: 'depositCap_', type: 'uint256', internalType: 'uint256' },
       { name: 'swapRouter_', type: 'address', internalType: 'contract ISwapRouter02' },
       { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
-      { name: 'governance_', type: 'address', internalType: 'address' },
     ],
     outputs: [],
     stateMutability: 'nonpayable',
@@ -1299,13 +1573,6 @@ export const vaultAbi = [
     inputs: [],
     outputs: [],
     stateMutability: 'nonpayable',
-  },
-  {
-    type: 'function',
-    name: 'proxiableUUID',
-    inputs: [],
-    outputs: [{ name: '', type: 'bytes32', internalType: 'bytes32' }],
-    stateMutability: 'view',
   },
   {
     type: 'function',
@@ -1339,16 +1606,6 @@ export const vaultAbi = [
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'address' }],
     stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'upgradeToAndCall',
-    inputs: [
-      { name: 'newImplementation', type: 'address', internalType: 'address' },
-      { name: 'data', type: 'bytes', internalType: 'bytes' },
-    ],
-    outputs: [],
-    stateMutability: 'payable',
   },
   {
     type: 'function',
@@ -1412,17 +1669,6 @@ export const vaultAbi = [
     anonymous: false,
   },
   {
-    type: 'event',
-    name: 'Upgraded',
-    inputs: [{ name: 'implementation', type: 'address', indexed: true, internalType: 'address' }],
-    anonymous: false,
-  },
-  {
-    type: 'error',
-    name: 'AddressEmptyCode',
-    inputs: [{ name: 'target', type: 'address', internalType: 'address' }],
-  },
-  {
     type: 'error',
     name: 'BackingExceeded',
     inputs: [
@@ -1456,13 +1702,6 @@ export const vaultAbi = [
   },
   {
     type: 'error',
-    name: 'ERC1967InvalidImplementation',
-    inputs: [{ name: 'implementation', type: 'address', internalType: 'address' }],
-  },
-  { type: 'error', name: 'ERC1967NonPayable', inputs: [] },
-  { type: 'error', name: 'FailedCall', inputs: [] },
-  {
-    type: 'error',
     name: 'InputOverspent',
     inputs: [
       { name: 'minBalance', type: 'uint256', internalType: 'uint256' },
@@ -1477,11 +1716,6 @@ export const vaultAbi = [
       { name: 'minOut', type: 'uint256', internalType: 'uint256' },
     ],
   },
-  {
-    type: 'error',
-    name: 'InvalidGovernance',
-    inputs: [{ name: 'governance', type: 'address', internalType: 'address' }],
-  },
   { type: 'error', name: 'InvalidInitialization', inputs: [] },
   {
     type: 'error',
@@ -1489,11 +1723,6 @@ export const vaultAbi = [
     inputs: [{ name: 'to', type: 'address', internalType: 'address' }],
   },
   { type: 'error', name: 'NoSwapPending', inputs: [] },
-  {
-    type: 'error',
-    name: 'NotGovernance',
-    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
-  },
   { type: 'error', name: 'NotInitializing', inputs: [] },
   {
     type: 'error',
@@ -1506,12 +1735,6 @@ export const vaultAbi = [
     type: 'error',
     name: 'TokenCallFailed',
     inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
-  },
-  { type: 'error', name: 'UUPSUnauthorizedCallContext', inputs: [] },
-  {
-    type: 'error',
-    name: 'UUPSUnsupportedProxiableUUID',
-    inputs: [{ name: 'slot', type: 'bytes32', internalType: 'bytes32' }],
   },
   {
     type: 'error',

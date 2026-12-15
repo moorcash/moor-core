@@ -3,9 +3,11 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import {DeployPool} from "../script/DeployPool.s.sol";
 import {Governance} from "../src/governance/Governance.sol";
 import {Pool} from "../src/pool/Pool.sol";
+import {SwapAdapter} from "../src/pool/SwapAdapter.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
 import {MockERC20} from "./mocks/MockTokens.sol";
 import {MockSwapRouter02, MockWETH9} from "./mocks/PrivateSwapMocks.sol";
@@ -35,8 +37,8 @@ contract DeployPoolTest is Test {
         Governance governance = Governance(pool.governance());
         assertEq(address(governance.token()), address(0));
         assertEq(governance.tokenSetter(), address(this));
-        assertEq(pool.nativeVault().governance(), address(governance));
-        assertEq(pool.vaultOf(usdc).governance(), address(governance));
+        // Every vault reads its implementation from one beacon that only governance can point elsewhere.
+        assertEq(UpgradeableBeacon(pool.vaultFactory().beacon()).owner(), address(governance));
         assertTrue(JoinSplitVerifier_UNSAFE_TEST_KEYS(address(pool.verifier())).UNSAFE_TEST_KEYS());
         assertEq(pool.nativeVault().depositCap(), 10 ether);
         assertEq(pool.vaultOf(usdc).depositCap(), 10_000e6);
@@ -56,7 +58,20 @@ contract DeployPoolTest is Test {
         vm.setEnv("MOOR_POOL_VERIFIER", vm.toString(unsafeVerifier));
         vm.setEnv("MOOR_POOL_MAX_REFUND", "0");
         vm.setEnv("MOOR_POOL_GOVERNANCE", vm.toString(address(governance)));
+        // No router given: the script deploys a SwapAdapter behind a governed proxy (ADR-0047).
+        vm.setEnv("MOOR_POOL_SWAP_ROUTER", "");
+        vm.setEnv("MOOR_SWAP_V2_FACTORY", vm.toString(router));
+        vm.setEnv("MOOR_SWAP_V3_FACTORY", vm.toString(usdc));
+        vm.setEnv("MOOR_SWAP_V4_POOL_MANAGER", vm.toString(weth));
         pool = new DeployPool().run();
+        SwapAdapter adapter = SwapAdapter(payable(address(pool.swapRouter())));
+        assertEq(address(adapter.v2Factory()), router);
+        assertEq(address(adapter.v3Factory()), usdc);
+        assertEq(address(adapter.poolManager()), weth);
+        assertEq(address(adapter.wrappedNative()), weth);
+        assertEq(adapter.governance(), address(governance));
+        assertEq(address(pool.nativeVault().swapRouter()), address(adapter));
+        vm.setEnv("MOOR_POOL_SWAP_ROUTER", vm.toString(router));
         assertEq(address(pool.verifier()), unsafeVerifier);
         assertEq(pool.maxRefund(), 0);
         assertEq(pool.governance(), address(governance));

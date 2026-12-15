@@ -9,6 +9,7 @@ import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {MerkleZeros} from "../../src/libraries/MerkleZeros.sol";
 import {Pool} from "../../src/pool/Pool.sol";
+import {VaultFactory} from "../../src/pool/VaultFactory.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {BlocklistToken, ReentrantToken} from "../mocks/MockTokens.sol";
 import {ISanctionsOracle} from "../../src/interfaces/ISanctionsOracle.sol";
@@ -289,8 +290,14 @@ contract PoolTest is PoolFixtureTest {
         _expectRevert(f, abi.encodeWithSelector(Pool.NativeValueMismatch.selector, 0, 1));
     }
 
+    /// @dev A deposit may create a vault (ADR-0047), but never for an address that is not a token; a withdrawal never
+    ///      creates one.
     function test_rejectsUnknownToken() public {
         Fixture memory f = _load(DEPOSIT_USDC);
+        f.ext.token = makeAddr("unknown token");
+        _expectRevert(f, abi.encodeWithSelector(VaultFactory.InvalidToken.selector, f.ext.token));
+        _submitUpTo(RELAYED_USDC_WITHDRAWAL);
+        f = _load(RELAYED_USDC_WITHDRAWAL);
         f.ext.token = makeAddr("unknown token");
         _expectRevert(f, abi.encodeWithSelector(Pool.UnknownToken.selector, f.ext.token));
     }

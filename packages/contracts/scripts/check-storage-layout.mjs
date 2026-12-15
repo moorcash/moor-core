@@ -19,8 +19,9 @@ const NAMESPACES = {
   vault: 'moor.storage.Vault',
   registry: 'moor.storage.RelayerRegistry',
   router: 'moor.storage.RelayRouter',
+  swapAdapter: 'moor.storage.SwapAdapter',
 };
-const UPGRADEABLE = ['Pool', 'Vault', 'RelayerRegistry', 'RelayRouter'];
+const UPGRADEABLE = ['Pool', 'Vault', 'RelayerRegistry', 'RelayRouter', 'SwapAdapter'];
 
 function inspect(contract) {
   const out = execFileSync('forge', ['inspect', contract, 'storageLayout', '--json'], {

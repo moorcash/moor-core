@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 
 import {GovernedUpgradeable} from "../../src/governance/GovernedUpgradeable.sol";
 import {Pool} from "../../src/pool/Pool.sol";
+import {SwapAdapter} from "../../src/pool/SwapAdapter.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {RelayRouter} from "../../src/RelayRouter.sol";
 import {RelayerRegistry} from "../../src/RelayerRegistry.sol";
@@ -17,4 +18,5 @@ contract StorageLayoutProbe {
     Vault.VaultStorage internal vault;
     RelayerRegistry.RegistryStorage internal registry;
     RelayRouter.RouterStorage internal router;
+    SwapAdapter.SwapAdapterStorage internal swapAdapter;
 }

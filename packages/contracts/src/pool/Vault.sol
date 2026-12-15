@@ -6,14 +6,17 @@ import {IERC20Minimal} from "../interfaces/IERC20Minimal.sol";
 import {ISwapRouter02} from "../interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../interfaces/IWETH9.sol";
 import {SafeTransfer} from "../libraries/SafeTransfer.sol";
-import {GovernedUpgradeable} from "../governance/GovernedUpgradeable.sol";
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 
 /// @title Vault: holds one asset for one Pool
 /// @notice Holds exactly one asset, the chain's native coin (`token == address(0)`) or one ERC-20, for the Pool that
-///         deployed it. Under this implementation only that Pool can move user funds in or out, and only inside one
+///         created it. Under this implementation only that Pool can move user funds in or out, and only inside one
 ///         of its transactions; nobody else can, MOOR included. A passed governance vote can replace the
-///         implementation after its timelock (ADR-0046). Keeping each asset in its own vault means an issuer freezing
-///         one vault's address stops only the transactions that touch that vault.
+///         implementation of every vault at once, after its timelock (ADR-0046, ADR-0047). Keeping each asset in its
+///         own vault means an issuer freezing one vault's address, or a token that misbehaves, stops or loses only
+///         what that vault holds. Any ERC-20 can get a vault, the first time it is deposited or is a swap's output
+///         (ADR-0047), so a vault's token may be hostile: every amount it moves is measured, and every call runs
+///         under a reentrancy guard.
 ///
 ///         MOOR fees stay here until swept. The Pool moves each fee from `backed` to `accruedFees`; `sweepFees`, which
 ///         anyone may call and which takes no argument, sends all of `accruedFees` to the fixed `MOOR_FEE_RECIPIENT`.
@@ -27,8 +30,9 @@ import {GovernedUpgradeable} from "../governance/GovernedUpgradeable.sol";
 /// @dev No owner, admin, pause, freeze, seizure or recovery path (master spec Part II section 5, ADR-0002). Upgradeable
 ///      only by the MOOR Governance contract, after a passed token-holder vote and its timelock (ADR-0046): a new
 ///      implementation can change any rule below, so these hold for the current implementation, not for all time.
-///      Each vault is an ERC-1967 proxy the Pool deploys while it is initialized; pool, token, per-deposit cap and
-///      fee recipient are set then and no function of this implementation changes them. Two counters split the
+///      Each vault is a beacon proxy that `VaultFactory` deploys for the Pool; the beacon belongs to Governance.
+///      Pool, token, per-deposit cap and fee recipient are set then and no function of this implementation changes
+///      them. Two counters split the
 ///      balance:
 ///      - `backed`, the ADR-0002 counter for user funds of this asset on this chain: it rises by the measured balance
 ///        change on every deposit and falls on every payout and every fee accrued;
@@ -37,11 +41,13 @@ import {GovernedUpgradeable} from "../governance/GovernedUpgradeable.sol";
 ///      A payout can take at most `backed` and never touches `accruedFees`; a sweep takes exactly `accruedFees` and
 ///      never touches `backed`. Every payout and sweep reverts unless the balance afterwards still covers
 ///      `backed + accruedFees`, so balance == backed + accruedFees, plus anything forced in without a deposit
-///      (self-destruct, a direct token transfer), which is never paid to anyone. Fee-on-transfer and rebasing tokens
-///      are refused, because their deposits do not arrive in full.
-///      The router and the wrapped native coin are fixed per chain by the Pool's constructor. They give nobody a power
-///      over this vault: only the Pool can start a swap, and only after it has checked a proof.
-contract Vault is GovernedUpgradeable {
+///      (self-destruct, a direct token transfer), which is never paid to anyone. A fee-on-transfer token cannot be
+///      deposited, because its deposit does not arrive in full, but it can arrive as a swap's output, which is
+///      credited as measured; a token whose balance shrinks on its own (negative rebase) can leave its vault unable to
+///      pay, which stays that token's loss alone (ADR-0047).
+///      The router (the `SwapAdapter`) and the wrapped native coin are fixed per chain by the Pool. They give nobody
+///      a power over this vault: only the Pool can start a swap, and only after it has checked a proof.
+contract Vault is Initializable {
     using SafeTransfer for address;
 
     /// @custom:storage-location erc7201:moor.storage.Vault
@@ -105,17 +111,21 @@ contract Vault is GovernedUpgradeable {
         _entered = false;
     }
 
-    /// @dev Called through the proxy's constructor by the Pool while the Pool is initialized, so `pool` is that Pool.
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() {
+        _disableInitializers();
+    }
+
+    /// @dev Called through the beacon proxy's constructor by `VaultFactory`, with `pool_` the factory's caller.
     function initialize(
+        address pool_,
         address token_,
         uint256 depositCap_,
         ISwapRouter02 swapRouter_,
-        IWETH9 wrappedNative_,
-        address governance_
+        IWETH9 wrappedNative_
     ) external initializer {
-        __Governed_init(governance_);
         VaultStorage storage $ = _vaultStorage();
-        $.pool = msg.sender;
+        $.pool = pool_;
         $.token = token_;
         $.depositCap = depositCap_;
         $.swapRouter = swapRouter_;
@@ -123,15 +133,15 @@ contract Vault is GovernedUpgradeable {
     }
 
     /// @notice Accepts the native coin only from the wrapped native coin, when this native vault unwraps a swap's
-    ///         output. It must run within WETH9's 2,300 gas stipend behind the proxy: the unwrap comes after
-    ///         `swapOut` or `creditSwap` read the proxy's implementation slot and both fields below in the same
-    ///         transaction, so every read here is warm (EIP-2929).
+    ///         output. It must run within WETH9's 2,300 gas stipend behind the beacon proxy: the unwrap comes after
+    ///         `swapOut` or `creditSwap` called the beacon and read both fields below in the same transaction, so
+    ///         every access here is warm (EIP-2929).
     receive() external payable {
         VaultStorage storage $ = _vaultStorage();
         if ($.token != address(0) || msg.sender != address($.wrappedNative)) revert UnexpectedNative(msg.sender);
     }
 
-    /// @notice The Pool that deployed this vault, the only caller that can move user funds.
+    /// @notice The Pool this vault was created for, the only caller that can move user funds.
     function pool() external view returns (address) {
         return _vaultStorage().pool;
     }
@@ -147,7 +157,7 @@ contract Vault is GovernedUpgradeable {
         return _vaultStorage().depositCap;
     }
 
-    /// @notice The chain's Uniswap SwapRouter02, the only router a Private Swap can call (ADR-0030 P8).
+    /// @notice The `SwapAdapter`, the only router a Private Swap can call (ADR-0030 P8, ADR-0047).
     function swapRouter() external view returns (ISwapRouter02) {
         return _vaultStorage().swapRouter;
     }
@@ -212,14 +222,12 @@ contract Vault is GovernedUpgradeable {
     }
 
     /// @notice Swaps `amountIn` of this vault's asset out of `backed` through the router, output to `recipient` (the
-    ///         output vault). `path` is a Uniswap v3 path the Pool has checked; every path, one hop included, goes
-    ///         through `exactInput` with `amountOutMinimum = minOut` (ADR-0030 P8). The router may take at most
+    ///         output vault). `path` is a `SwapAdapter` path whose ends the Pool has checked; every path goes through
+    ///         `exactInput` with `amountOutMinimum = minOut` (ADR-0030 P8, ADR-0047). The router may take at most
     ///         `amountIn`; no allowance is left behind. Called by the Pool after a proof is accepted and the swap fee
     ///         accrued.
-    /// @dev SwapRouter02 pays a WETH9 first hop from its own ETH when it holds enough, and then pulls nothing, so
-    ///      anyone who parks ETH in the router could otherwise make every native or WETH input swap revert. What the
-    ///      router did not take stays in this vault as excess outside `backed`, like a donation; the native vault
-    ///      unwraps it first so it holds the native coin only. Provisional choice, not ruled in ADR-0030.
+    /// @dev Whatever the router did not take stays in this vault as excess outside `backed`, like a donation; the
+    ///      native vault unwraps it first so it holds the native coin only.
     function swapOut(uint256 amountIn, bytes calldata path, uint256 minOut, address recipient)
         external
         onlyPool

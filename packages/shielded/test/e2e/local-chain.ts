@@ -6,7 +6,13 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { encodeDeployData, encodeFunctionData, zeroAddress } from 'viem';
+import {
+  concatHex,
+  encodeAbiParameters,
+  encodeDeployData,
+  encodeFunctionData,
+  zeroAddress,
+} from 'viem';
 import type { Address, Hex } from 'viem';
 
 import { governanceAbi, poolAbi, relayerRegistryAbi } from '@moor/contracts';
@@ -224,6 +230,17 @@ export interface PoolConfig {
   sanctionsOracle: Address;
 }
 
+/** Creation code followed by address constructor arguments. */
+function withArgs(bytecode: Hex, args: Address[]): Hex {
+  return concatHex([
+    bytecode,
+    encodeAbiParameters(
+      args.map(() => ({ type: 'address' })),
+      args,
+    ),
+  ]);
+}
+
 function proxy(implementation: Address, init: Hex): Hex {
   return encodeDeployData({
     abi: proxyAbi,
@@ -249,11 +266,21 @@ export async function deployGovernedPool(
     }),
   );
   const vaultImplementation = await deploy(forgeBytecode('Vault.sol', 'Vault'));
+  // Every vault is a beacon proxy on one beacon governance owns; the factory deploys them (ADR-0047).
+  const beacon = await deploy(
+    withArgs(forgeBytecode('UpgradeableBeacon.sol', 'UpgradeableBeacon'), [
+      vaultImplementation,
+      governance,
+    ]),
+  );
+  const factory = await deploy(
+    withArgs(forgeBytecode('VaultFactory.sol', 'VaultFactory'), [beacon]),
+  );
   const poolImplementation = await deploy(forgeBytecode('Pool.sol', 'Pool'));
   const init = encodeFunctionData({
     abi: poolAbi,
     functionName: 'initialize',
-    args: [config, vaultImplementation, governance],
+    args: [config, factory, governance],
   });
   const pool = await deploy(proxy(poolImplementation, init));
   return { pool, governance };
