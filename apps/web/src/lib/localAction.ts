@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSession, type NewActivity } from './session';
-import { relayerOf } from './market';
+import { relayerOf, type ChainId } from './market';
 import type { Relay } from '../swap/privacy';
 import type { Done, LocalPool, LocalRelay, LocalToken } from '../private/localPool';
 
@@ -64,7 +64,17 @@ export function useLocalAction() {
   };
 }
 
-export const localToken = (s: string): LocalToken => (s === 'ETH' || s === 'DAI' ? s : 'USDC');
+export const localToken = (s: string): LocalToken =>
+  s === 'ETH' || s === 'DAI' || s === 'USDG' ? s : 'USDC';
 
-/** A MOOR address on the local chain: testnet prefix, lowercase bech32m. */
-export const isLocalMoor = (a: string) => /^moort1[02-9ac-hj-np-z]{20,}$/.test(a.trim());
+/** The MOOR address prefix on a chain: the test prefix on the local chain, `moor` on a main network. */
+export const moorPrefix = (chain: ChainId) => (chain === 'local' ? 'moort1' : 'moor1');
+
+/** A quick shape check for a MOOR address on `chain`; the engine checks the rest, the chain id included. */
+export const moorAddressCheck = (chain: ChainId) => {
+  const prefix = moorPrefix(chain);
+  return (a: string) => {
+    const text = a.trim();
+    return text.startsWith(prefix) && /^[02-9ac-hj-np-z]{20,}$/.test(text.slice(prefix.length));
+  };
+};

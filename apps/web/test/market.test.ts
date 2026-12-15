@@ -109,15 +109,13 @@ describe('chains', () => {
 });
 
 describe('chain availability', () => {
-  const local = { rpc: '', chainId: 31337 } as Parameters<typeof poolLive>[1];
-
-  it('marks a pool live only on the local test chain while it runs', () => {
-    for (const c of CHAINS) {
-      expect(poolLive(c.id)).toBe(false);
-      expect(poolLive(c.id, local)).toBe(false);
-    }
-    expect(poolLive('local', null)).toBe(false);
-    expect(poolLive('local', local)).toBe(true);
+  it('marks a chain live only where a pool is configured', () => {
+    // No pool address is set in the test build, so no chain is live.
+    for (const c of CHAINS) expect(poolLive(c.id)).toBe(false);
+    expect(poolLive('local')).toBe(false);
+    const onlyRobinhood = (id: string) => id === 'robinhood';
+    expect(poolLive('robinhood', onlyRobinhood)).toBe(true);
+    expect(poolLive('base', onlyRobinhood)).toBe(false);
   });
 
   it('keeps the button on a live chain and turns it into a disabled Coming soon elsewhere', () => {
@@ -132,7 +130,9 @@ describe('chain availability', () => {
 
   it('starts on Robinhood Chain, or on the local test chain while it runs', () => {
     expect(startChain(null)).toBe('robinhood');
-    expect(startChain(local)).toBe('local');
+    expect(startChain({ rpc: '', chainId: 31337 } as Parameters<typeof startChain>[0])).toBe(
+      'local',
+    );
   });
 });
 

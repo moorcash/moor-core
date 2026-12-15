@@ -4,8 +4,10 @@
 # (src/lib/prices.ts) and each staked relayer's fee list at its own registered URL (src/lib/registry.ts). Plain http and wss stay blocked.
 # img-src allows data: for the icons wallets announce over EIP-6963; src/lib/wallets.ts (safeIcon) only passes
 # data:image URLs, so nothing is loaded from another host.
+# 'wasm-unsafe-eval' lets snarkjs compile its WebAssembly to prove and to check ceremony keys; it does not allow eval.
+# worker-src blob: is for snarkjs's own proving threads, which it starts from blob: URLs it builds itself.
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; connect-src 'self' https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; connect-src 'self' https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

@@ -12,7 +12,7 @@ import {
 import { usePoolLive } from '../lib/pool';
 import { useSession } from '../lib/session';
 import { fromUnits, toUnits } from '../lib/units';
-import { isLocalMoor, localToken, useLocalAction } from '../lib/localAction';
+import { localToken, moorAddressCheck, moorPrefix, useLocalAction } from '../lib/localAction';
 import { Well } from '../components/Well';
 import { Review } from '../components/Review';
 import { Unavailable } from '../components/Unavailable';
@@ -40,8 +40,8 @@ import type {
   SwapStep,
 } from '../private/localPool';
 
-/** Base units of the local chain's tokens; market.ts decimals are display places. */
-const UNITS: Partial<Record<Symbol, number>> = { ETH: 18, USDC: 6, DAI: 18 };
+/** Base units of the pool tokens; market.ts decimals are display places. */
+const UNITS: Partial<Record<Symbol, number>> = { ETH: 18, USDC: 6, DAI: 18, USDG: 6 };
 const unitsOf = (s: Symbol) => UNITS[s] ?? 18;
 const short = (a: string) => `${a.trim().slice(0, 9)}…${a.trim().slice(-4)}`;
 
@@ -162,7 +162,7 @@ function PrivateSwapForm() {
     ? splitProblem(
         filled.map((r) => ({ address: r.address, amount: toUnits(r.amount, unitsOf(to)) })),
         minOut,
-        isLocalMoor,
+        moorAddressCheck(chain),
       )
     : null;
   const addressesOk = problem === null;
@@ -257,8 +257,8 @@ function PrivateSwapForm() {
         to={to}
         recipients={recipients}
         setRecipients={setRecipients}
-        placeholder="moort1…"
-        isValid={isLocalMoor}
+        placeholder={`${moorPrefix(chain)}…`}
+        isValid={moorAddressCheck(chain)}
         sum={
           quote ? (
             <>

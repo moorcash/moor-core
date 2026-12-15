@@ -5,6 +5,11 @@ interface ImportMetaEnv {
   readonly VITE_MOOR_REGISTRY?: string;
   /** The ceremony coordinator's origin (ADR-0040); unset means the ceremony has not opened. */
   readonly VITE_MOOR_CEREMONY_URL?: string;
+  /** The Robinhood Chain pool and its deployment block (ADR-0042); both unset until it is deployed. */
+  readonly VITE_MOOR_POOL_ROBINHOOD?: string;
+  readonly VITE_MOOR_POOL_ROBINHOOD_BLOCK?: string;
+  /** https origin and path serving joinsplit.wasm and the ceremony's final joinsplit.zkey. */
+  readonly VITE_MOOR_PROVING_URL?: string;
   // Dev only, written by `pnpm dev:chain`; a production build never reads them.
   readonly VITE_MOOR_LOCAL_RPC?: string;
   readonly VITE_MOOR_LOCAL_CHAIN_ID?: string;

@@ -54,21 +54,22 @@ import {
   type Address,
   type Hex,
 } from 'viem';
-import type { LocalChain } from '../lib/localChain';
+import type { PoolChain } from '../lib/poolChains';
 import { fromUnits, toUnits } from '../lib/units';
 
 /**
- * The real MOOR engine against the dev-only local test chain: keys from a wallet signature, a scanner over the pool's
- * events, and deposits, private sends, withdrawals and Private Swaps proved in a worker with the UNSAFE test key.
- * Sends, withdrawals and swaps go through a relayer from the chain's own registry when one is picked, otherwise from
- * the connected wallet. Swaps trade against the chain's TEST-ONLY fixed-price router, not Uniswap. The scan (notes, tree, sent history) is kept in IndexedDB, sealed with a key from the viewing keys, so a
+ * The MOOR engine for one deployed pool (poolChains.ts): keys from a wallet signature, a scanner over the pool's
+ * events, and deposits, private sends, withdrawals and Private Swaps proved in a worker with the chain's proving key
+ * (the ceremony's on Robinhood Chain, the UNSAFE test key on the local chain). Sends, withdrawals and swaps go through
+ * a relayer when one is picked, otherwise from the connected wallet. Swaps trade through Uniswap v3 on Robinhood Chain
+ * and through the TEST-ONLY fixed-price router on the local chain. The scan (notes, tree, sent history) is kept in IndexedDB, sealed with a key from the viewing keys, so a
  * reload resumes where it stopped; the keys themselves are never stored and come back from the signature.
  */
 
 export { KEY_ROOT_NOTICE };
 
 export type Progress = (note: string) => void;
-export type LocalToken = 'ETH' | 'USDC' | 'DAI';
+export type LocalToken = 'ETH' | 'USDC' | 'DAI' | 'USDG';
 export type LocalBalances = Partial<Record<LocalToken, number>>;
 /** `proofs` counts every proof the action needed: merges, the action itself and any follow-up sends. */
 export type Done = { proofSeconds: number; txHash: Hex; relayer: Address | null; proofs: number };
@@ -99,7 +100,7 @@ export type LocalSwap = {
   kept: number;
   time: number | null;
 };
-/** The test router's price for the amount entered, after the 0.20% swap fee comes out of it. */
+/** The venue's price for the amount entered, after the 0.20% swap fee comes out of it. */
 export type LocalQuote = { amountOut: bigint; out: number; swapFee: number };
 /** A Private Swap as the review shows it: who is paid inside the swap's proof and who by follow-up sends. */
 export type LocalSwapPlan = LocalPlan & {
@@ -172,12 +173,39 @@ export type LocalRelay = {
   }) => Promise<boolean>;
 };
 
-const DECIMALS: Record<LocalToken, number> = { ETH: 18, USDC: 6, DAI: 18 };
 /**
- * The test router names every pool fee tier the same, so one hop at the 0.30% tier stands for any route. It stands in
- * for the test router only: a real route comes from a Uniswap quote.
+ * The test router names every pool fee tier the same, so one hop at the 0.30% tier stands for any route. A Uniswap
+ * route is the single-hop tier its quote found best.
  */
-const TEST_ROUTE = { fees: [3000] };
+const TEST_FEE = 3000;
+/** Uniswap v3's fee tiers, in hundredths of a basis point. */
+const UNISWAP_FEES = [100, 500, 3000, 10000] as const;
+const QUOTER_ABI = [
+  {
+    type: 'function',
+    name: 'quoteExactInputSingle',
+    stateMutability: 'nonpayable',
+    inputs: [
+      {
+        name: 'params',
+        type: 'tuple',
+        components: [
+          { name: 'tokenIn', type: 'address' },
+          { name: 'tokenOut', type: 'address' },
+          { name: 'amountIn', type: 'uint256' },
+          { name: 'fee', type: 'uint24' },
+          { name: 'sqrtPriceLimitX96', type: 'uint160' },
+        ],
+      },
+    ],
+    outputs: [
+      { name: 'amountOut', type: 'uint256' },
+      { name: 'sqrtPriceX96After', type: 'uint160' },
+      { name: 'initializedTicksCrossed', type: 'uint32' },
+      { name: 'gasEstimate', type: 'uint256' },
+    ],
+  },
+] as const;
 const TEST_ROUTER_ABI = [
   {
     type: 'function',
@@ -191,10 +219,6 @@ const TEST_ROUTER_ABI = [
     outputs: [{ name: '', type: 'uint256' }],
   },
 ] as const;
-const PROVING_FILES = {
-  wasm: '/__moor/proving/joinsplit.wasm',
-  zkey: '/__moor/proving/joinsplit.zkey',
-};
 
 /** Readable messages for the pool's custom errors; anything else shows its own name. */
 const POOL_ERRORS: Record<string, string> = {
@@ -251,22 +275,23 @@ export type LocalPool = Awaited<ReturnType<typeof openLocalPool>>;
  * keys could not be recovered later), derives this chain's keys and scans the pool once.
  */
 export async function openLocalPool(
-  chain: LocalChain,
+  chain: PoolChain,
   provider: Parameters<typeof custom>[0],
   owner: string,
   listRelayers: () => readonly RelayerListing[] = () => [],
+  rpcUrl: string = chain.rpc,
 ) {
   const network = defineChain({
     id: chain.chainId,
-    name: 'Local test chain',
+    name: chain.name,
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-    rpcUrls: { default: { http: [chain.rpc] } },
+    rpcUrls: { default: { http: [rpcUrl] } },
   });
   const account = getAddress(owner);
   const client = createPublicClient({
     chain: network,
-    transport: http(chain.rpc),
-    pollingInterval: 250,
+    transport: http(rpcUrl),
+    pollingInterval: chain.id === 'local' ? 250 : 1_000,
   });
   const wallet = createWalletClient({ account, chain: network, transport: custom(provider) });
 
@@ -287,14 +312,15 @@ export async function openLocalPool(
     pool.domain,
     rpcEventSource(client, pool.address),
     { keys, pool: pool.address },
+    chain,
   );
 
   // The worker keeps the proving key after its first proof; the progress line follows the step it is on.
   let onStage: (stage: ProveStage) => void = () => {};
   const prover = workerProver({
     worker: new Worker(new URL('./prover.worker.ts', import.meta.url), { type: 'module' }),
-    wasm: PROVING_FILES.wasm,
-    zkey: PROVING_FILES.zkey,
+    wasm: chain.proving.wasm,
+    zkey: chain.proving.zkey,
     onProgress: (stage) => onStage(stage),
   });
   const builder = new TransactionBuilder({
@@ -306,12 +332,24 @@ export async function openLocalPool(
     // Saved so a reload in the middle of a payment does not pick the notes it is already spending.
     onHoldsChange: (holds) => void store.saveHolds(holds).catch(() => undefined),
   });
-  const tokens: LocalToken[] = chain.dai ? ['ETH', 'USDC', 'DAI'] : ['ETH', 'USDC'];
+  const tokens: LocalToken[] = ['ETH', ...chain.tokens.map((t) => t.symbol as LocalToken)];
   const tokenAddress = (token: LocalToken): Address => {
     if (token === 'ETH') return zeroAddress;
-    const address = token === 'USDC' ? chain.usdc : chain.dai;
-    if (!address) throw new Error(`${token} is not on this local chain.`);
-    return address;
+    const found = chain.tokens.find((t) => t.symbol === token);
+    if (!found) throw new Error(`${token} is not in the pool on ${chain.name}.`);
+    return found.address;
+  };
+  const decimalsOf = (token: LocalToken) =>
+    token === 'ETH' ? 18 : (chain.tokens.find((t) => t.symbol === token)?.decimals ?? 18);
+  /** The fee tier each pair last quoted best at, so the swap takes the route its quote showed. */
+  const bestFee = new Map<string, number>();
+  const pairKey = (from: LocalToken, to: LocalToken) => `${from}>${to}`;
+  /** Planning only counts notes, so any tier will do; the swap itself refuses to run without its quote's tier. */
+  const routeOf = (from: LocalToken, to: LocalToken, forSwap: boolean) => {
+    if (chain.swap?.kind !== 'uniswap') return { fees: [TEST_FEE] };
+    const fee = bestFee.get(pairKey(from, to));
+    if (fee === undefined && forSwap) throw new Error('Get a price quote before you swap.');
+    return { fees: [fee ?? TEST_FEE] };
   };
   const assets = new Map(
     tokens.map((t) => [t === 'ETH' ? pool.feeAsset : tokenAssetId(pool.chain, tokenAddress(t)), t]),
@@ -320,7 +358,7 @@ export async function openLocalPool(
     token === 'ETH' ? pool.feeAsset : tokenAssetId(pool.chain, tokenAddress(token));
   const tokenOf = (address: Address): LocalToken | null =>
     tokens.find((t) => tokenAddress(t).toLowerCase() === address.toLowerCase()) ?? null;
-  const units = (token: LocalToken, amount: string) => toUnits(amount, DECIMALS[token]);
+  const units = (token: LocalToken, amount: string) => toUnits(amount, decimalsOf(token));
   const seconds = (time: bigint | undefined) => (time === undefined ? null : Number(time));
 
   const freshAddress = () => encodeAddress(newPaymentAddress(keys));
@@ -552,12 +590,12 @@ export async function openLocalPool(
     return { ...done, proofSeconds: done.proofSeconds + seconds, proofs: total + 1 };
   };
 
-  const swapParams = (p: LocalSwapParams) => ({
+  const swapParams = (p: LocalSwapParams, forSwap = false) => ({
     tokenIn: tokenAddress(p.from),
     tokenOut: tokenAddress(p.to),
     amount: units(p.from, p.amount),
     minOut: p.minOut,
-    route: TEST_ROUTE,
+    route: routeOf(p.from, p.to, forSwap),
     recipients: p.recipients.map((r) => ({ to: r.to.trim(), amount: units(p.to, r.amount) })),
   });
 
@@ -667,12 +705,14 @@ export async function openLocalPool(
 
   return {
     account,
+    /** The chain this pool is on, so a session never shows it on another. */
+    chain: chain.id,
     /** The chain has the router Private Swap goes through. */
     canSwap: !!chain.swap,
     freshAddress,
     balances: (): LocalBalances =>
       Object.fromEntries(
-        tokens.map((t) => [t, fromUnits(scanner.balance(assetOf(t)), DECIMALS[t])]),
+        tokens.map((t) => [t, fromUnits(scanner.balance(assetOf(t)), decimalsOf(t))]),
       ),
     /** Number of new notes found for this account. */
     sync: async () => (await scanner.sync()).found.length,
@@ -688,7 +728,7 @@ export async function openLocalPool(
             {
               id: `sent-${p.position}`,
               to: p.recipient,
-              amount: fromUnits(p.value, DECIMALS[token]),
+              amount: fromUnits(p.value, decimalsOf(token)),
               token,
               time: seconds(p.time),
               viaSwap: p.swap !== undefined,
@@ -707,7 +747,7 @@ export async function openLocalPool(
           return [
             {
               id: `recv-${n.position}`,
-              amount: fromUnits(n.note.value, DECIMALS[token]),
+              amount: fromUnits(n.note.value, decimalsOf(token)),
               token,
               time: seconds(n.time),
             },
@@ -727,14 +767,14 @@ export async function openLocalPool(
               id: `swap-${s.position}`,
               from,
               to,
-              entered: fromUnits(s.amountIn + s.swapFee, DECIMALS[from]),
-              amountOut: fromUnits(s.amountOut, DECIMALS[to]),
-              kept: fromUnits(s.kept, DECIMALS[to]),
+              entered: fromUnits(s.amountIn + s.swapFee, decimalsOf(from)),
+              amountOut: fromUnits(s.amountOut, decimalsOf(to)),
+              kept: fromUnits(s.kept, decimalsOf(to)),
               time: seconds(s.time),
             },
           ];
         }),
-    /** Null without the test router or for an amount the 0.20% swap fee would eat. */
+    /** Null without a swap venue or for an amount the 0.20% swap fee would eat. */
     quoteSwap: async (
       from: LocalToken,
       to: LocalToken,
@@ -744,17 +784,52 @@ export async function openLocalPool(
       const entered = units(from, amount);
       const swapFee = swapFeeOf(entered);
       if (entered - swapFee <= 0n) return null;
-      const routerToken = (t: LocalToken) => (t === 'ETH' ? chain.swap!.weth : tokenAddress(t));
-      const amountOut = await client.readContract({
-        address: chain.swap.router,
-        abi: TEST_ROUTER_ABI,
-        functionName: 'quote',
-        args: [routerToken(from), routerToken(to), entered - swapFee],
-      });
+      const venue = chain.swap;
+      const routerToken = (t: LocalToken) => (t === 'ETH' ? venue.weth : tokenAddress(t));
+      const amountIn = entered - swapFee;
+      let amountOut: bigint;
+      if (venue.kind === 'test') {
+        amountOut = await client.readContract({
+          address: venue.router,
+          abi: TEST_ROUTER_ABI,
+          functionName: 'quote',
+          args: [routerToken(from), routerToken(to), amountIn],
+        });
+      } else {
+        // QuoterV2 answers by reverting internally, so it is simulated; a tier with no pool reverts and is skipped.
+        const quotes = await Promise.all(
+          UNISWAP_FEES.map((fee) =>
+            client
+              .simulateContract({
+                address: venue.quoter,
+                abi: QUOTER_ABI,
+                functionName: 'quoteExactInputSingle',
+                args: [
+                  {
+                    tokenIn: routerToken(from),
+                    tokenOut: routerToken(to),
+                    amountIn,
+                    fee,
+                    sqrtPriceLimitX96: 0n,
+                  },
+                ],
+              })
+              .then((r) => ({ fee, out: r.result[0] }))
+              .catch(() => null),
+          ),
+        );
+        const best = quotes.reduce<{ fee: number; out: bigint } | null>(
+          (a, q) => (q && (!a || q.out > a.out) ? q : a),
+          null,
+        );
+        if (!best || best.out === 0n) return null;
+        bestFee.set(pairKey(from, to), best.fee);
+        amountOut = best.out;
+      }
       return {
         amountOut,
-        out: fromUnits(amountOut, DECIMALS[to]),
-        swapFee: fromUnits(swapFee, DECIMALS[from]),
+        out: fromUnits(amountOut, decimalsOf(to)),
+        swapFee: fromUnits(swapFee, decimalsOf(from)),
       };
     },
     /**
@@ -771,7 +846,7 @@ export async function openLocalPool(
           inProof: plan.inProof.length,
           followUps: plan.followUps.length,
           followUpSends: plan.followUpSends,
-          change: fromUnits(plan.change, DECIMALS[params.from]),
+          change: fromUnits(plan.change, decimalsOf(params.from)),
         };
       } catch (e) {
         throw readable(e);
@@ -788,7 +863,7 @@ export async function openLocalPool(
       relay?: LocalRelay | null,
       onStep?: (step: SwapStep) => void,
     ): Promise<Done> => {
-      const swap = swapParams(params);
+      const swap = swapParams(params, true);
       // The one that landed: a failover proves the swap again for the next relayer's fee.
       const landed: { tx?: PreparedTransaction } = {};
       const done = await pay(
@@ -899,11 +974,20 @@ async function openScan(
   domain: bigint,
   source: PoolEventSource,
   storeOptions: IndexedDbStoreOptions,
+  chain: PoolChain,
 ) {
   const attempt = async () => {
     const store = await IndexedDbStore.open(storeOptions);
     try {
-      const scanner = await Scanner.open({ confirmations: 0n, keys, domain, source, store });
+      const scanner = await Scanner.open({
+        keys,
+        domain,
+        source,
+        store,
+        confirmations: chain.confirmations,
+        startBlock: chain.fromBlock,
+        pageSize: chain.pageSize,
+      });
       await scanner.sync();
       return { store, scanner };
     } catch (e) {

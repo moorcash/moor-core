@@ -23,6 +23,7 @@ import { shortHex } from './address';
 import {
   NETWORKS,
   gasPrice,
+  rpcFor,
   injected,
   readBalances,
   requestAccount,
@@ -32,8 +33,8 @@ import {
   walletLabel,
   type Eip1193,
 } from './onchain';
-import { LOCAL_CHAIN } from './localChain';
-import { localRelayers } from './registry';
+import { poolChain } from './poolChains';
+import { localRelayers, registryRelayers } from './registry';
 import type { LocalPool } from '../private/localPool';
 
 export type NewActivity = Omit<Activity, 'id' | 'when' | 'chain'>;
@@ -146,11 +147,11 @@ type Session = {
   ) => void;
   /** Reads the live wallet balance on the current chain again, after a real trade. */
   refreshBalance: () => void;
-  /** The engine on the dev-only local chain, once opened with the wallet's signature; null everywhere else. */
+  /** The engine for this chain's pool, once opened with the wallet's signature; null on a chain without a pool. */
   localPool: LocalPool | null;
-  /** Asks the wallet for the key-root signature and opens the private balance on the local chain. Dev only. */
+  /** Asks the wallet for the key-root signature and opens the private balance; absent on a chain without a pool. */
   openLocal?: () => Promise<void>;
-  /** Scans the local pool again and shows what it found; returns the number of new notes. */
+  /** Scans this chain's pool again and shows what it found; returns the number of new notes. */
   syncLocal: () => Promise<number>;
 };
 
@@ -180,7 +181,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [allLoading, setAllLoading] = useState(false);
   const [balanceRead, setBalanceRead] = useState(0);
-  // Keys and notes of the local chain's pool; memory only, dropped on lock, disconnect or an account change.
+  // Keys and notes of one chain's pool; memory only, dropped on lock, disconnect or an account change.
   const [localPool, setLocalPool] = useState<LocalPool | null>(null);
   const [localAddress, setLocalAddress] = useState('');
   const lockNow = useCallback(() => {
@@ -257,6 +258,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const unlocked =
     !!localPool && !!account && localPool.account.toLowerCase() === account.toLowerCase();
+  // Open for the chain on screen; a pool opened on another chain stays out of sight here.
+  const here = unlocked && localPool.chain === chain;
 
   // Locks the private balance after a quiet spell, so an unattended screen stops showing it.
   useEffect(() => {
@@ -290,7 +293,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const showLocal = useCallback((pool: LocalPool) => {
-    setPrivate((m) => ({ ...m, local: { ...ZERO, ...pool.balances() } }));
+    setPrivate((m) => ({ ...m, [pool.chain]: { ...ZERO, ...pool.balances() } }));
     // Private sends, payments received and swaps come from the engine's history, which survives a reload with the store.
     const when = (time: number | null) =>
       time === null
@@ -306,7 +309,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       time: number | null,
     ): Activity & { time: number } => ({
       ...e,
-      chain: 'local',
+      chain: pool.chain,
       scope: 'private',
       when: when(time),
       status: 'Completed',
@@ -352,7 +355,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .map(({ time: _time, ...a }) => a);
     setActivity((list) => [
       ...engine,
-      ...list.filter((a) => !(a.chain === 'local' && /^(sent|recv|swap)-/.test(a.id))),
+      ...list.filter((a) => !(a.chain === pool.chain && /^(sent|recv|swap)-/.test(a.id))),
     ]);
   }, []);
 
@@ -399,7 +402,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             );
         });
       },
-      unlocked: chain === 'local' && unlocked,
+      unlocked: here,
       chain,
       switchingTo,
       // The loading state starts here, in the event, rather than inside the reading effect.
@@ -430,9 +433,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       publicBalance: publicByChain[chain] ?? ZERO,
       privateBalance: privateByChain[chain] ?? ZERO,
       activity: allActivity.filter((a) => a.chain === chain),
-      moorAddress: chain === 'local' && unlocked ? localAddress : '',
+      moorAddress: here ? localAddress : '',
       newMoorAddress: () => {
-        if (chain === 'local' && localPool) setLocalAddress(localPool.freshAddress());
+        if (here) setLocalAddress(localPool.freshAddress());
       },
       settings,
       setSettings: (patch) => setAll((s) => ({ ...s, ...patch })),
@@ -474,16 +477,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       record,
       updateActivity,
       refreshBalance: () => setBalanceRead((n) => n + 1),
-      // Only the local chain has this pool; on any other chain nothing may plan, quote or send through it.
-      localPool: chain === 'local' && unlocked ? localPool : null,
-      // Dev only: the engine is loaded on demand, and a production build drops this branch with the import.
-      ...(import.meta.env.DEV && LOCAL_CHAIN
+      // Only the chain the pool was opened on; on any other nothing may plan, quote or send through it.
+      localPool: here ? localPool : null,
+      // The engine is loaded on demand, only on a chain with a deployed pool.
+      ...(poolChain(chain)
         ? {
             openLocal: async () => {
               const p = injected();
-              if (!LOCAL_CHAIN || !p || !account) throw new Error('Connect a wallet first.');
-              const { openLocalPool } = await import('../private/localPool');
-              const pool = await openLocalPool(LOCAL_CHAIN, p, account, localRelayers);
+              const target = poolChain(chain);
+              if (!target || !p || !account) throw new Error('Connect a wallet first.');
+              const [{ openLocalPool }, rpcUrl] = await Promise.all([
+                import('../private/localPool'),
+                rpcFor(chain, settings.rpc || undefined),
+              ]);
+              const relayers = chain === 'local' ? localRelayers : registryRelayers;
+              const pool = await openLocalPool(target, p, account, relayers, rpcUrl);
               setLocalPool(pool);
               setLocalAddress(pool.freshAddress());
               showLocal(pool);
@@ -491,7 +499,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
         : {}),
       syncLocal: async () => {
-        if (!localPool || !unlocked) return 0;
+        if (!here) return 0;
         const found = await localPool.sync();
         showLocal(localPool);
         return found;
@@ -509,7 +517,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       connecting,
       walletProvider,
       walletName,
-      unlocked,
+      here,
       chain,
       publicByChain,
       privateByChain,

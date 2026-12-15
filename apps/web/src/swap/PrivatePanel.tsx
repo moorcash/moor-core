@@ -10,6 +10,7 @@ import {
   type Symbol,
   FEE,
   poolAction,
+  chainOf,
 } from '../lib/market';
 import { usePoolLive } from '../lib/pool';
 import { useMask, useSession } from '../lib/session';
@@ -30,7 +31,7 @@ import {
   useRelay,
   walletChoice,
 } from './privacy';
-import { isLocalMoor, localToken, useLocalAction } from '../lib/localAction';
+import { localToken, moorAddressCheck, moorPrefix, useLocalAction } from '../lib/localAction';
 import { isUserRejection } from '../lib/onchain';
 import { FeeIncrease } from '../components/FeeIncrease';
 import type { LocalPlan } from '../private/localPool';
@@ -41,14 +42,13 @@ import { swapRelayFees } from '../lib/split';
  * engine can check it signs the same way every time, keys are derived in this page and the pool is scanned.
  */
 export function PrivateGate({ onConnect }: { onConnect: () => void }) {
-  const { connected, openLocal } = useSession();
+  const { connected, openLocal, chain } = useSession();
   const [signing, setSigning] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   useEffect(() => {
-    if (import.meta.env.DEV)
-      void import('../private/localPool').then((m) => setNotice(m.KEY_ROOT_NOTICE));
-  }, []);
+    if (openLocal) void import('../private/localPool').then((m) => setNotice(m.KEY_ROOT_NOTICE));
+  }, [openLocal]);
   const sign = () => {
     if (!openLocal) return;
     setSigning(true);
@@ -74,7 +74,7 @@ export function PrivateGate({ onConnect }: { onConnect: () => void }) {
       <p className="gate__text">
         {connected
           ? 'Your wallet asks you to sign the MOOR message twice. The second signature checks that it signs the same way every time, so your keys can always be rebuilt. No gas, nothing moves.'
-          : 'Connect your wallet, then sign to open your private balance on the local test chain.'}
+          : `Connect your wallet, then sign to open your private balance on ${chain === 'local' ? 'the local test chain' : chainOf(chain).name}.`}
       </p>
       {notice && (
         <ul className="gate__facts">
@@ -92,7 +92,7 @@ export function PrivateGate({ onConnect }: { onConnect: () => void }) {
           {error}
         </p>
       )}
-      {import.meta.env.DEV && (
+      {chain === 'local' && (
         <p className="gate__sim">Local test chain on UNSAFE test keys: real proofs, test money.</p>
       )}
     </div>
@@ -211,8 +211,7 @@ export function Fanout({
 export function PrivateSend() {
   const { privateBalance, chain, walletShort } = useSession();
   const local = useLocalAction();
-  // The local test chain uses the testnet address prefix.
-  const prefix = 'moort1';
+  const prefix = moorPrefix(chain);
   const mask = useMask();
   const [token, setToken] = useState<Symbol>(stableFor(chain));
   const liveRelay = useRelay();
@@ -234,7 +233,7 @@ export function PrivateSend() {
   const wallet = walletValid ? getAddress(typedWallet) : typedWallet;
   const kind: 'moor' | 'evm' | null = moor ? 'moor' : wallet ? 'evm' : null;
   const target = kind === 'moor' ? moor : wallet;
-  const moorValid = isLocalMoor(moor);
+  const moorValid = moorAddressCheck(chain)(moor);
   const validTo = kind === 'moor' ? moorValid : kind === 'evm' ? walletValid : false;
   // A send that stays inside MOOR is free; paying a 0x wallet leaves private and is charged as a withdrawal,
   // taken out of the amount sent. The relayer fee comes out of the private native coin instead.

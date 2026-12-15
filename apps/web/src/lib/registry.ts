@@ -266,6 +266,10 @@ export async function readActiveRelayers(registry: string, rpcUrl: string, multi
   });
 }
 
+/** The shared registry's relayers with their fee documents, as the engine takes them; every chain reads these. */
+let stakedListings: LocalRelayer[] = [];
+export const registryRelayers = () => stakedListings;
+
 /** Active relayers with the fees they publish; one whose fees cannot be read is left out. */
 export async function loadStakedRelayers(
   registry: string,
@@ -274,6 +278,12 @@ export async function loadStakedRelayers(
 ): Promise<StakedRelayer[]> {
   const active = await readActiveRelayers(registry, rpcUrl);
   const docs = await Promise.all(active.map((r) => fetchFees(r.url, allowHttp)));
+  stakedListings = active.flatMap((r, i) => {
+    const doc = docs[i];
+    return doc
+      ? [{ address: r.address as `0x${string}`, url: r.url, stake: r.staked, feeByChain: doc }]
+      : [];
+  });
   return active.flatMap((r, i) => {
     const doc = docs[i];
     if (!doc) return [];

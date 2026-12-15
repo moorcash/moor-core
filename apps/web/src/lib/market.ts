@@ -1,4 +1,5 @@
 import { LOCAL_CHAIN } from './localChain';
+import { poolChain } from './poolChains';
 
 /** Chains, tokens, live prices and MOOR's fees. Every figure here is either fixed by MOOR or read live. */
 
@@ -52,11 +53,12 @@ export const chainOf = (id: ChainId): Chain =>
   id === 'local' ? LOCAL : CHAINS.find((c) => c.id === id)!;
 
 /**
- * Whether a MOOR pool is deployed on a chain, so its final actions (move in, swap, send, withdraw) can go through. None
- * is deployed on any real chain yet, so only the dev-only local test chain is live. Every chain still shows the full
- * Private screens; where this is false their primary button reads COMING_SOON and stays disabled.
+ * Whether a MOOR pool is deployed on a chain, so its final actions (move in, swap, send, withdraw) can go through: the
+ * dev-only local test chain, and Robinhood Chain once its pool is configured (poolChains.ts). Every chain still shows
+ * the full Private screens; where this is false their primary button reads COMING_SOON and stays disabled.
  */
-export const poolLive = (id: ChainId, local = LOCAL_CHAIN) => id === 'local' && !!local;
+export const poolLive = (id: ChainId, live: (id: ChainId) => boolean = (c) => !!poolChain(c)) =>
+  live(id);
 
 /** The primary button's label on a chain with no pool. */
 export const COMING_SOON = 'Coming soon';
