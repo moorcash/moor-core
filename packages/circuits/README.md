@@ -111,8 +111,8 @@ What the circuit proves, following `p1-design-proposal.md` T2 to T4 and ADR-0030
   The label `MOOR/v1/note-owner` is **provisional**: ADR-0030 names the tag `note-owner`, and `hash-and-tree.md` 5.2
   does not list it yet.
 - **Each input note.** `cm` as above (main inputs with `asset_id`, the fee input with `fee_asset`); membership under
-  `root`, enforced as `value * (root - computed_root) == 0`, so only a zero-value input may skip it (a zero-value
-  dummy pattern); `nf = H(MOOR/v1/nf; D, nk, rho, position)` with `position` the number the 32 boolean path bits
+  `root`, enforced as `value * (root - computed_root) == 0`, so only a zero-value input may skip it (a dummy
+  input); `nf = H(MOOR/v1/nf; D, nk, rho, position)` with `position` the number the 32 boolean path bits
   encode (position binding, `hash-and-tree.md` 5.4), plus 2^32 when the value is 0, so a dummy's nullifier can never
   equal a real note's; the three nullifiers pairwise distinct.
 - **Each output note.** `rho_j = H(MOOR/v1/rho; nf_0, nf_1, nf_fee, j)` for j = 0 to 4, `cm_j` from the output's
@@ -345,6 +345,20 @@ pnpm --filter @moor/circuits ceremony check-verifier --dir $D --circuit $C --inp
 # Anyone
 pnpm --filter @moor/circuits ceremony verify-all --dir $D --recompile
 ```
+
+### Phase 2 through the coordinator (ADR-0040, ADR-0041)
+
+For `JoinSplit(32, 24)` phase 2 runs in the browser: contributors use the app's `/ceremony` page and the public
+coordinator (`moorcash/moor-ceremony`, on Cloudflare) checks and stores each key. The steps above still frame it:
+
+1. Run phase 1 here to `p1-prepare` (power 18, ADR-0041), then `p2-new`. Upload `pot_final.ptau` and
+   `phase2/joinsplit_32/joinsplit_32_0000.zkey` to the coordinator's R2 bucket. Its r1cs is the frozen one
+   (`0af6ab28…`, the same file `build/main/` and the coordinator compile).
+2. When the window closes, download the accepted keys `joinsplit_32_0001.zkey` … in order, with the coordinator's
+   `transcript.json`, and record each here with `p2-accept --file <key> --contributor-id <name in transcript.json>`.
+   `p2-accept` checks each one again from the r1cs, so the coordinator's own checks are not trusted.
+3. Announce the beacon, then `p2-beacon`, `p2-finalize`, `verifier` and `check-verifier` as above. The contract goes
+   to Robinhood Chain as in packages/contracts README, "Deploying on Robinhood Chain".
 
 What each step enforces:
 
