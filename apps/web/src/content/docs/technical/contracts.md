@@ -29,10 +29,10 @@ A Private Swap goes through one Uniswap router, fixed for each chain when MOOR i
 
 ## What nobody can do
 
-There is no pause, no freeze, no seizure and no upgrade. Nobody can:
+There is no pause, no freeze, no seizure and no upgrade. No contract has a function that lets anyone:
 
 - change a deployed contract;
-- move, block or recover anyone's funds;
+- block or recover anyone's funds;
 - change the fee rates or the fee address;
 - block an address from using the contracts.
 

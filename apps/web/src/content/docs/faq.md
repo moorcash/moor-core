@@ -3,7 +3,7 @@ title: FAQ
 description: Short answers to the questions people ask most.
 slug: faq
 group:
-order: 10
+order: 9
 updated: 2026-12-15
 ---
 
@@ -19,7 +19,7 @@ Robinhood Chain first, then Base, Ethereum, Arbitrum, Optimism and BNB Chain. No
 
 ## Does MOOR hold my money?
 
-No. Your funds sit in contracts that have no owner or admin. Nobody, MOOR included, can move or recover them through the contracts. The launch setup keys are made by MOOR's team alone, so you also trust the team destroyed their secret. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions. See [Security](/docs/security).
+No. Your funds sit in contracts that have no owner or admin, and MOOR has no way to freeze or recover them. Some token issuers can freeze addresses, including a MOOR vault, and chain operators can delay or block transactions. See [Security](/docs/security).
 
 ## Does MOOR make me anonymous?
 

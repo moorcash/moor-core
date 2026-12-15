@@ -24,7 +24,7 @@ One circuit covers every action and every chain, with one verifying key. That ke
 
 ## The trusted setup ceremony
 
-Groth16 needs a one-time setup for each circuit. A setup is safe if at least one participant destroyed their secret. MOOR's launch setup has one participant, the team, so its safety rests on the team alone. It has not happened yet. See [Setup ceremony](/docs/ceremony).
+Groth16 needs a one-time setup for each circuit. MOOR's has not happened yet.
 
 ## Before real funds
 
