@@ -164,8 +164,8 @@ to the amount, or carries the wrong collection status or blocker for its kind.
   and refuse to run unless `MOOR_BUILD_TARGET=preview`.
 - Least privilege is not set up yet: locally (embedded, Docker) and in CI the API, the migrations and the seed all
   use the server's superuser. A deployment needs two roles: one that owns the schema and runs migrations
-  (`MIGRATION_DATABASE_URL`), and one for the API (`DATABASE_URL`) with `USAGE` on the schema, `SELECT, INSERT,
-UPDATE, DELETE` on the tables, `USAGE` on the sequences and `SELECT` on `kysely_migration` and
+  (`MIGRATION_DATABASE_URL`), and one for the API (`DATABASE_URL`) with `USAGE` on the schema,
+  `SELECT, INSERT, UPDATE, DELETE` on the tables, `USAGE` on the sequences and `SELECT` on `kysely_migration` and
   `kysely_migration_lock` (the API checks for pending migrations at startup). It also needs a decided retention
   period for whatever the open question below allows the server to keep, and backups.
 
