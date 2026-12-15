@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {stdJson} from "forge-std/StdJson.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IJoinSplitVerifier} from "../../src/interfaces/IJoinSplitVerifier.sol";
 import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
@@ -150,13 +151,13 @@ contract PoolTest is PoolFixtureTest {
         assertEq(usdc.balanceOf(FEE_RECIPIENT), 0);
         assertEq(usdc.balanceOf(alice), 5_000e6 - 1_000e6);
 
-        // ETH: 1 in. Relayer fees: 0.002 (send), 0.0009984999999995 (USDC withdrawal), 0.001 (ETH withdrawal). Alice's
-        // withdrawal 0.4995; the recipient's refunds 0.0005 + 0.0005 and ETH withdrawal 0.1983.
-        uint256 relayerFees = 0.002 ether + 998_499_999_999_500 + 0.001 ether;
-        uint256 recipientEth = 0.0005 ether + 0.0005 ether + 0.1983 ether;
-        // MOOR fees in ETH: fee lane of the send (on 0.002) and of the USDC withdrawal (on its relayer fee and
-        // refund), and the main lane of both ETH withdrawals (0.0005 and 0.0002, relayer fee and refund included).
-        uint256 nativeFees = 2_002_002_002_002 + 1_500_000_000_000 + 0.0005 ether + 0.0002 ether;
+        // ETH: 1 in. Relayer fees: 0.002 (send), 0.001 (USDC withdrawal), 0.001 (ETH withdrawal). Alice's withdrawal
+        // 0.4995; the recipient's refunds 0.0005 + 0.0005 and ETH withdrawal 0.1998.
+        uint256 relayerFees = 0.002 ether + 0.001 ether + 0.001 ether;
+        uint256 recipientEth = 0.0005 ether + 0.0005 ether + 0.1998 ether;
+        // MOOR fees in ETH: only the main lane of the two ETH withdrawals (0.0005 on E = 0.5, 0.0002 on E = 0.2); the
+        // fee lane pays none (ADR-0033 F1).
+        uint256 nativeFees = 0.0005 ether + 0.0002 ether;
         assertEq(relayer.balance - relayerBefore, relayerFees);
         assertEq(recipient.balance, recipientEth);
         assertEq(alice.balance, 5 ether - 1 ether + 0.4995 ether);
@@ -348,7 +349,6 @@ contract PoolTest is PoolFixtureTest {
         Fixture memory f = _load(RELAYED_USDC_WITHDRAWAL);
         f.ext.relayerFee = MAX_RELAYER_FEE;
         f.ext.refund = MAX_REFUND;
-        f.ext.feeLaneMoorFee = _moorFeeOnTop(MAX_RELAYER_FEE + MAX_REFUND);
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
@@ -385,13 +385,13 @@ contract PoolTest is PoolFixtureTest {
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
-    /// @dev For a native main lane the relayer fee and refund are part of E, so adding them changes the fee.
-    function test_nativeFeeBaseIncludesRelayerFeeAndRefund() public {
+    /// @dev For a native main lane E is still |extAmount| + moorFee: a relayer fee does not change the fee check
+    ///      (ADR-0033), so the changed ExtData passes it and fails only on the proof, which bound no relayer fee.
+    function test_nativeFeeBaseExcludesRelayerFeeAndRefund() public {
         _submitUpTo(3);
         Fixture memory f = _load(SELF_ETH_WITHDRAWAL);
-        // E = 0.4995 + 0.0005 + 0.01 = 0.51 ETH, whose fee is 0.00051 ETH.
         f.ext.relayerFee = MAX_RELAYER_FEE;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, 0.00051 ether, 0.0005 ether));
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
     function test_moorFeeRoundsToNearestHalfUp() public view {
@@ -414,72 +414,48 @@ contract PoolTest is PoolFixtureTest {
         assertGt(fee * 1000 + 500, entered);
     }
 
-    // ---------------------------------------------------------------- fee-lane MOOR fee
+    // ---------------------------------------------------------------- fee lane, no MOOR fee (ADR-0033)
 
-    /// @dev A relayed send to a MOOR address moves no token out of the pool, so it pays nothing on the token; the
-    ///      relayer fee leaves in native coin and pays 0.10% on E_fee = relayerFee + feeLaneMoorFee.
-    function test_relayedSendToMoorAddressPaysTheNativeMoorFeeOnly() public {
+    /// @dev A relayed send to a MOOR address moves no token out of the pool and pays no MOOR fee on the relayer fee
+    ///      (ADR-0033 F1, F2): the native vault pays out exactly the relayer fee.
+    function test_relayedSendToMoorAddressPaysNoMoorFee() public {
         _submitUpTo(2);
         Fixture memory f = _load(RELAYED_SEND);
         assertEq(f.ext.relayerFee, 0.002 ether);
-        assertEq(f.ext.feeLaneMoorFee, 2_002_002_002_002);
-        assertEq(pool.moorFee(f.ext.relayerFee + f.ext.feeLaneMoorFee), f.ext.feeLaneMoorFee);
         uint256 usdcBefore = usdc.balanceOf(address(usdcVault));
         uint256 nativeBacked = nativeVault.backed();
+        uint256 relayerBefore = relayer.balance;
 
-        vm.expectEmit(address(nativeVault));
-        emit Vault.FeeAccrued(f.ext.feeLaneMoorFee);
         _submit(f);
 
-        assertEq(nativeVault.accruedFees(), f.ext.feeLaneMoorFee);
-        assertEq(nativeVault.backed(), nativeBacked - f.ext.relayerFee - f.ext.feeLaneMoorFee);
+        assertEq(nativeVault.accruedFees(), 0);
+        assertEq(nativeVault.backed(), nativeBacked - f.ext.relayerFee);
+        assertEq(relayer.balance - relayerBefore, f.ext.relayerFee);
         assertEq(usdcVault.accruedFees(), 0);
         assertEq(usdc.balanceOf(address(usdcVault)), usdcBefore);
         assertEq(usdcVault.backed(), usdcBefore);
     }
 
-    function test_rejectsRelayedSendWithoutTheFeeLaneMoorFee() public {
-        _submitUpTo(2);
-        Fixture memory f = _load(RELAYED_SEND);
-        f.ext.feeLaneMoorFee = 0;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidFeeLaneMoorFee.selector, 2_000_000_000_000, 0));
-    }
-
-    /// @dev The USDC withdrawal's fee lane pays out 1,498,499,999,999,500 wei (relayer fee and refund), and
-    ///      E_fee = 1,499,999,999,999,500 sits on a half: 1,499,999,999,999.5 rounds up to 1,500,000,000,000.
-    function test_feeLaneMoorFeeRoundsHalfUp() public {
-        _submitUpTo(4);
-        Fixture memory f = _load(RELAYED_USDC_WITHDRAWAL);
-        uint256 fee = f.ext.feeLaneMoorFee;
-        uint256 entered = f.ext.relayerFee + f.ext.refund + fee;
-        assertEq(fee, 1_500_000_000_000);
-        assertEq(entered % 1000, 500);
-        assertEq(pool.moorFee(entered), fee);
-        assertEq(pool.moorFee(entered - 1), fee - 1);
-
-        // One less is consistent on its own (E_fee one lower, fee .499 -> down) but the proof bound this fee.
-        f.ext.feeLaneMoorFee = fee - 1;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
-        f.ext.feeLaneMoorFee = fee + 1;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidFeeLaneMoorFee.selector, fee, fee + 1));
-        f.ext.feeLaneMoorFee = 0;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidFeeLaneMoorFee.selector, 1_498_500_000_000, 0));
-
-        _submit(RELAYED_USDC_WITHDRAWAL);
-    }
-
-    /// @dev A native-coin withdrawal counts its relayer fee and refund in the main lane's E (0.2 ETH here, fee
-    ///      0.0002 ETH), so its fee lane pays nothing: the same coins are never charged twice.
-    function test_nativeWithdrawalChargesRelayerFeeAndRefundOnce() public {
+    /// @dev A native-coin withdrawal pays 0.10% on E = |extAmount| + moorFee only (0.2 ETH here, fee 0.0002 ETH); the
+    ///      relayer fee and refund come from the fee lane with no MOOR fee (ADR-0033, the native-coin reading).
+    function test_nativeWithdrawalChargesOnlyTheAmountEntered() public {
         _submitUpTo(5);
         Fixture memory f = _load(RELAYED_ETH_WITHDRAWAL);
-        uint256 entered = uint256(-f.ext.extAmount) + f.ext.moorFee + f.ext.relayerFee + f.ext.refund;
+        uint256 entered = uint256(-f.ext.extAmount) + f.ext.moorFee;
         assertEq(entered, 0.2 ether);
         assertEq(f.ext.moorFee, pool.moorFee(entered));
-        assertEq(f.ext.feeLaneMoorFee, 0);
 
-        f.ext.feeLaneMoorFee = pool.moorFee(f.ext.relayerFee + f.ext.refund);
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidFeeLaneMoorFee.selector, 0, f.ext.feeLaneMoorFee));
+        // The old rule, with the relayer fee and refund inside E, gives a different fee and is refused.
+        uint256 oldFee = pool.moorFee(entered + f.ext.relayerFee + f.ext.refund);
+        assertTrue(oldFee != f.ext.moorFee);
+        Fixture memory old = _load(RELAYED_ETH_WITHDRAWAL);
+        old.ext.moorFee = oldFee;
+        _expectRevert(
+            old,
+            abi.encodeWithSelector(
+                Pool.InvalidMoorFee.selector, pool.moorFee(uint256(-old.ext.extAmount) + oldFee), oldFee
+            )
+        );
 
         uint256 feesBefore = nativeVault.accruedFees();
         uint256 relayerBefore = relayer.balance;
@@ -487,34 +463,64 @@ contract PoolTest is PoolFixtureTest {
         _submit(RELAYED_ETH_WITHDRAWAL);
         assertEq(nativeVault.accruedFees() - feesBefore, 0.0002 ether);
         assertEq(relayer.balance - relayerBefore, 0.001 ether);
-        assertEq(recipient.balance - recipientBefore, 0.1983 ether + 0.0005 ether);
+        assertEq(recipient.balance - recipientBefore, 0.1998 ether + 0.0005 ether);
     }
 
-    /// @dev A relayed deposit's relayer fee leaves the pool too, so it pays the fee-lane MOOR fee.
-    function test_relayedDepositOwesTheFeeLaneMoorFee() public {
+    /// @dev A relayed deposit pays its relayer fee from the fee lane with no MOOR fee; the fixture's proof bound a
+    ///      zero relayer fee, so a changed one reaches the proof and fails there.
+    function test_relayedDepositReachesTheProofWithNoFeeLaneFee() public {
         Fixture memory f = _load(DEPOSIT_USDC);
         f.ext.relayerFee = 0.001 ether;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidFeeLaneMoorFee.selector, 1e12, 0));
-        f.ext.feeLaneMoorFee = _moorFeeOnTop(0.001 ether);
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
-    function test_rejectsFeeLaneMoorFeeAbove128Bits() public {
+    function test_rejectsMoorFeeAbove128Bits() public {
         Fixture memory f = _load(DEPOSIT_USDC);
-        f.ext.feeLaneMoorFee = uint256(type(uint128).max) + 1;
-        _expectRevert(f, abi.encodeWithSelector(Pool.AmountOutOfRange.selector));
-        f = _load(DEPOSIT_USDC);
         f.ext.moorFee = type(uint256).max;
         _expectRevert(f, abi.encodeWithSelector(Pool.AmountOutOfRange.selector));
     }
 
-    function testFuzz_feeLaneMoorFeeIsTheOnlyConsistentFeeOrItsNeighbour(uint256 paidOut, uint256 given) public {
-        paidOut = bound(paidOut, 0, MAX_RELAYER_FEE + MAX_REFUND);
-        given = bound(given, 0, 1e15);
-        uint256 least = _moorFeeOnTop(paidOut);
-        bool consistent = pool.moorFee(paidOut + given) == given;
-        // Fee steps are at most one per 1,000 wei of E, so the consistent fees are `least` and at most one above it.
-        assertEq(consistent, given == least || (given == least + 1 && pool.moorFee(paidOut + least + 1) == least + 1));
+    // ---------------------------------------------------------------- association root (ADR-0034)
+
+    /// @dev The USDC withdrawal proved its labels against an association set: the Pool passes the root to the verifier
+    ///      and logs it, and checks nothing else about it.
+    function test_logsTheAssociationRootAProofUsed() public {
+        _submitUpTo(4);
+        Fixture memory f = _load(RELAYED_USDC_WITHDRAWAL);
+        assertTrue(f.txn.assocRoot != 0);
+        vm.expectEmit(address(pool));
+        emit Pool.AssociationRoot(f.txn.assocRoot);
+        _submit(f);
+    }
+
+    function test_proofsWithoutASetLogNoAssociationRoot() public {
+        Fixture memory f = _load(DEPOSIT_USDC);
+        assertEq(f.txn.assocRoot, 0);
+        vm.recordLogs();
+        _submit(f);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != Pool.AssociationRoot.selector);
+        }
+    }
+
+    /// @dev The root is a public input: another root, or 0 in place of the proved one, fails the proof.
+    function test_associationRootIsBoundByTheProof() public {
+        _submitUpTo(4);
+        Fixture memory f = _load(RELAYED_USDC_WITHDRAWAL);
+        f.txn.assocRoot += 1;
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
+        f.txn.assocRoot = 0;
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
+        f = _load(DEPOSIT_USDC);
+        f.txn.assocRoot = 1;
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
+    }
+
+    function test_rejectsAssociationRootOutsideTheField() public {
+        Fixture memory f = _load(DEPOSIT_USDC);
+        f.txn.assocRoot = pool.FIELD_SIZE();
+        _expectRevert(f, abi.encodeWithSelector(Pool.AssocRootOutOfField.selector));
     }
 
     // ---------------------------------------------------------------- accrued fees and the sweep
@@ -659,10 +665,12 @@ contract PoolTest is PoolFixtureTest {
         assertEq(f.publicSignals[12], 0);
         assertEq(f.publicSignals[13], f.ext.relayerFee);
         assertEq(f.publicSignals[14], f.ext.refund);
-        assertEq(f.publicSignals[15], f.ext.feeLaneMoorFee);
-        assertEq(f.publicSignals[16], pool.feeAsset());
-        assertEq(f.publicSignals[17], uint256(keccak256(abi.encode(f.ext))) % pool.FIELD_SIZE());
-        assertEq(f.publicSignals[18], pool.domain());
+        assertEq(f.publicSignals[15], pool.feeAsset());
+        assertEq(f.publicSignals[16], uint256(keccak256(abi.encode(f.ext))) % pool.FIELD_SIZE());
+        assertEq(f.publicSignals[17], pool.domain());
+        assertEq(f.publicSignals[18], f.txn.assocRoot);
+        // Outside a swap the surplus P is zero.
+        assertEq(f.publicSignals[19], 0);
     }
 
     function test_verifierRejectsMalformedProofs() public view {
@@ -733,7 +741,7 @@ contract PoolTest is PoolFixtureTest {
         uint256 relayerBefore = relayer.balance;
         _submit(RELAYED_SEND);
         assertEq(relayer.balance - relayerBefore, 0.002 ether);
-        assertEq(nativeVault.accruedFees(), 2_002_002_002_002);
+        assertEq(nativeVault.accruedFees(), 0);
         _submit(SELF_ETH_WITHDRAWAL);
         _expectRevert(
             _load(RELAYED_USDC_WITHDRAWAL), abi.encodeWithSelector(BlocklistToken.Blocked.selector, address(usdcVault))
@@ -764,14 +772,5 @@ contract PoolTest is PoolFixtureTest {
     function _assertBackingHolds() internal view {
         assertEq(usdc.balanceOf(address(usdcVault)), usdcVault.backed() + usdcVault.accruedFees());
         assertEq(address(nativeVault).balance, nativeVault.backed() + nativeVault.accruedFees());
-    }
-
-    /// @dev The smallest fee f with f == moorFee(paidOut + f), as wallets compute it (`moorFeeOnTop`).
-    function _moorFeeOnTop(uint256 paidOut) internal view returns (uint256 fee) {
-        while (true) {
-            uint256 next = pool.moorFee(paidOut + fee);
-            if (next == fee) return fee;
-            fee = next;
-        }
     }
 }

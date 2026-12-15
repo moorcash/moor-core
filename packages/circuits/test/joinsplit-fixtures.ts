@@ -213,7 +213,6 @@ export function ext(overrides: Partial<ExtData>): ExtData {
     relayerFee: 0n,
     refund: 0n,
     moorFee: 0n,
-    feeLaneMoorFee: 0n,
     deadline: 1_900_000_000n,
     token: 0n,
     ciphertextHashes: NO_CIPHERTEXTS,

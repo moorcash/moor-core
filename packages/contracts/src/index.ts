@@ -387,6 +387,7 @@ export const poolAbi = [
           { name: 'root', type: 'uint256', internalType: 'uint256' },
           { name: 'nullifiers', type: 'uint256[3]', internalType: 'uint256[3]' },
           { name: 'commitments', type: 'uint256[5]', internalType: 'uint256[5]' },
+          { name: 'assocRoot', type: 'uint256', internalType: 'uint256' },
         ],
       },
       {
@@ -400,7 +401,6 @@ export const poolAbi = [
           { name: 'relayerFee', type: 'uint256', internalType: 'uint256' },
           { name: 'refund', type: 'uint256', internalType: 'uint256' },
           { name: 'moorFee', type: 'uint256', internalType: 'uint256' },
-          { name: 'feeLaneMoorFee', type: 'uint256', internalType: 'uint256' },
           { name: 'deadline', type: 'uint256', internalType: 'uint256' },
           { name: 'token', type: 'address', internalType: 'address' },
           { name: 'ciphertextHashes', type: 'bytes32[5]', internalType: 'bytes32[5]' },
@@ -459,6 +459,7 @@ export const poolAbi = [
           { name: 'root', type: 'uint256', internalType: 'uint256' },
           { name: 'nullifiers', type: 'uint256[3]', internalType: 'uint256[3]' },
           { name: 'commitments', type: 'uint256[5]', internalType: 'uint256[5]' },
+          { name: 'assocRoot', type: 'uint256', internalType: 'uint256' },
         ],
       },
       {
@@ -472,7 +473,6 @@ export const poolAbi = [
           { name: 'relayerFee', type: 'uint256', internalType: 'uint256' },
           { name: 'refund', type: 'uint256', internalType: 'uint256' },
           { name: 'moorFee', type: 'uint256', internalType: 'uint256' },
-          { name: 'feeLaneMoorFee', type: 'uint256', internalType: 'uint256' },
           { name: 'deadline', type: 'uint256', internalType: 'uint256' },
           { name: 'token', type: 'address', internalType: 'address' },
           { name: 'ciphertextHashes', type: 'bytes32[5]', internalType: 'bytes32[5]' },
@@ -504,6 +504,12 @@ export const poolAbi = [
     inputs: [],
     outputs: [{ name: '', type: 'address', internalType: 'contract IWETH9' }],
     stateMutability: 'view',
+  },
+  {
+    type: 'event',
+    name: 'AssociationRoot',
+    inputs: [{ name: 'root', type: 'uint256', indexed: true, internalType: 'uint256' }],
+    anonymous: false,
   },
   {
     type: 'event',
@@ -547,6 +553,7 @@ export const poolAbi = [
     anonymous: false,
   },
   { type: 'error', name: 'AmountOutOfRange', inputs: [] },
+  { type: 'error', name: 'AssocRootOutOfField', inputs: [] },
   {
     type: 'error',
     name: 'CiphertextMismatch',
@@ -567,14 +574,6 @@ export const poolAbi = [
     type: 'error',
     name: 'HeightOutOfRange',
     inputs: [{ name: 'height', type: 'uint256', internalType: 'uint256' }],
-  },
-  {
-    type: 'error',
-    name: 'InvalidFeeLaneMoorFee',
-    inputs: [
-      { name: 'expected', type: 'uint256', internalType: 'uint256' },
-      { name: 'given', type: 'uint256', internalType: 'uint256' },
-    ],
   },
   {
     type: 'error',
@@ -954,7 +953,7 @@ export const iJoinSplitVerifierAbi = [
     name: 'verifyProof',
     inputs: [
       { name: 'proof', type: 'bytes', internalType: 'bytes' },
-      { name: 'input', type: 'uint256[19]', internalType: 'uint256[19]' },
+      { name: 'input', type: 'uint256[20]', internalType: 'uint256[20]' },
     ],
     outputs: [{ name: '', type: 'bool', internalType: 'bool' }],
     stateMutability: 'view',

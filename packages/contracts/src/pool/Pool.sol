@@ -21,21 +21,23 @@ import {Vault} from "./Vault.sol";
 ///         the relayer fee to whoever submits the transaction (binding ANY, ADR-0017) and the refund to the recipient,
 ///         both from the native-coin vault (ADR-0022 D8).
 ///
-///         The 0.10% MOOR fee is due on every coin that leaves the pool to a 0x address, on the amount entered E (the
-///         fee included, ADR-0019 R1), rounded to the nearest base unit with halves up (ADR-0025):
-///         - `moorFee`, main lane, withdrawals only: E = |extAmount| + moorFee, plus relayerFee + refund when the main
-///           lane is the native coin, since those leave in the same coin;
-///         - `feeLaneMoorFee`, fee lane, native coin: E_fee = relayerFee + refund + feeLaneMoorFee, except on a
-///           native-coin withdrawal, where it must be zero because the main lane's E already counts those coins.
-///         A deposit or a send to a MOOR address pays nothing on the main lane; if relayed, it pays the fee-lane fee on
-///         its relayer fee. Fees are not sent out here: each vault keeps them in `accruedFees` until anyone calls its
-///         `sweepFees`, so a frozen fee recipient cannot block a withdrawal.
+///         The 0.10% MOOR fee `moorFee` is due on what a withdrawal takes out of the main lane, on the amount entered
+///         E = |extAmount| + moorFee (the fee included, ADR-0019 R1), rounded to the nearest base unit with halves up
+///         (ADR-0025). The relayer fee and the refund leave through the fee lane with no MOOR fee (ADR-0033 F1), also
+///         when the main lane is the native coin. A deposit or a send to a MOOR address pays nothing, relayed or not.
+///         Fees are not sent out here: each vault keeps them in `accruedFees` until anyone calls its `sweepFees`, so a
+///         frozen fee recipient cannot block a withdrawal.
 ///
 ///         Private Swap (`swap`, ADR-0030 P5 to P9): one transaction in which the proof spends E of the input asset,
 ///         the input vault accrues the 0.20% swap fee and sends the rest through the one router fixed at deployment,
 ///         the output vault measures what comes back, the proof's own notes hold `minOut` of the output asset, and the
 ///         Pool makes one more note for the surplus from the owner-hidden partial commitment the user bound in the
-///         swap data. The relayer fee and its 0.10% fee-lane fee come from the fee lane, also on a native-coin input.
+///         swap data. The relayer fee comes from the fee lane, also on a native-coin input.
+///
+///         Compliance (ADR-0034): every proof carries `assocRoot`, the root of an association set the user proves the
+///         labels of their notes against, or 0 for no proof. The Pool does not check it: it passes it to the verifier
+///         and logs a non-zero one (`AssociationRoot`), so anyone can see which set a transaction used. No contract
+///         refuses a transaction because of a set.
 ///
 ///         Not private by itself: deposits and withdrawals show their asset, amount and address; a relayed send shows
 ///         its relayer fee; a swap shows both tokens, the path, amountIn, the swap fee, amountOut, minOut and the
@@ -46,13 +48,13 @@ import {Vault} from "./Vault.sol";
 ///      `packages/circuits/src/joinsplit.ts`) are built here: `publicAmount` from ExtData by the fee rule,
 ///      `publicAsset` from the vault's token, `publicAmountOut` and `publicAssetOut` (zero outside a swap) from the
 ///      swap data, `feeAsset` and `domain` from this deployment, `extDataHash` =
-///      keccak256(abi.encode(extData)) mod r; `relayerFee`, `refund` and `feeLaneMoorFee` are copied from ExtData
-///      after the checks below.
+///      keccak256(abi.encode(extData)) mod r; `relayerFee` and `refund` are copied from ExtData after the checks
+///      below; `assocRoot` from the transaction; `surplusP` from the swap data (zero outside a swap).
 contract Pool {
     using IncrementalMerkleTree for IncrementalMerkleTree.Tree;
 
     /// @notice Data the proof binds through `extDataHash` (ADR-0024 C4). Field order is the order of `ExtData` in
-    ///         `packages/circuits/src/ext-data.ts`; every field is static, so abi.encode gives 15 words. The layout,
+    ///         `packages/circuits/src/ext-data.ts`; every field is static, so abi.encode gives 14 words. The layout,
     ///         `swapDataHash` last, is provisional until the circuit is frozen (ADR-0030 leaves it open).
     struct ExtData {
         /// Withdrawal recipient; zero for a deposit or a private send.
@@ -68,9 +70,6 @@ contract Pool {
         /// MOOR fee in the main lane's asset, from the main lane: the 0.10% on a withdrawal, the 0.20% swap fee on a
         /// swap, zero otherwise.
         uint256 moorFee;
-        /// MOOR fee in the native coin on `relayerFee + refund`, from the fee lane; zero on a native-coin withdrawal
-        /// (never waived on a swap).
-        uint256 feeLaneMoorFee;
         /// Last block timestamp at which the transaction is accepted.
         uint256 deadline;
         /// Token of the main lane's vault, `address(0)` for the native coin; must be zero for a private send.
@@ -91,7 +90,8 @@ contract Pool {
         /// Uniswap v3 path from the input token to the output token; the wrapped native coin stands for the native
         /// coin at either end.
         bytes path;
-        /// P = H(note-owner; owner, rho, rcm) of the user's surplus note, below the field size.
+        /// P = H(note-owner; owner, rho, rcm, label) of the user's surplus note, below the field size; the proof binds
+        /// it to the transaction's main label (ADR-0034).
         uint256 surplusP;
         /// keccak256 of the surplus note's ciphertext.
         bytes32 surplusCiphertextHash;
@@ -103,6 +103,8 @@ contract Pool {
         uint256 root;
         uint256[3] nullifiers;
         uint256[5] commitments;
+        /// Root of the association set the proof's labels are proven against, or 0 for no proof (ADR-0034).
+        uint256 assocRoot;
     }
 
     /// @notice Order r of the BLS12-381 scalar field.
@@ -133,8 +135,8 @@ contract Pool {
     /// @notice Chain id the domain and asset ids were computed for.
     uint256 public immutable deploymentChainId;
     /// @notice Largest relayer fee one transaction may pay, in wei.
-    /// @dev A sanity bound: the relayer fee pays the MOOR fee like any coin leaving the pool, but it is meant to cover
-    ///      gas, and under binding ANY the submitter can be the user's own fresh address.
+    /// @dev A sanity bound: the relayer fee pays no MOOR fee (ADR-0033 F1) and is meant to cover gas, and under binding
+    ///      ANY the submitter can be the user's own fresh address.
     uint256 public immutable maxRelayerFee;
     /// @notice Largest refund one withdrawal may pay, in wei (gas money for a fresh recipient address). Zero turns
     ///         refunds off, as an explicit deployment choice.
@@ -161,6 +163,9 @@ contract Pool {
     event SurplusNoteCommitted(
         uint256 indexed leafIndex, uint256 commitment, uint256 value, uint256 assetId, bytes ciphertext
     );
+    /// @notice The association set a transaction proved its labels against, when it used one (ADR-0034). Logged
+    ///         before the transaction's notes.
+    event AssociationRoot(uint256 indexed root);
     /// @notice One per swap. `swapFee` is in `tokenIn`; `amountOut - minOut` is the surplus.
     event SwapExecuted(
         address indexed tokenIn,
@@ -191,7 +196,7 @@ contract Pool {
     error MissingRecipient();
     error RefundWithoutWithdrawal();
     error InvalidMoorFee(uint256 expected, uint256 given);
-    error InvalidFeeLaneMoorFee(uint256 expected, uint256 given);
+    error AssocRootOutOfField();
     error NativeValueMismatch(uint256 expected, uint256 sent);
     error InvalidProof();
     error InvalidSwapRouter();
@@ -279,8 +284,7 @@ contract Pool {
         if (extData.swapDataHash != 0) revert UnexpectedSwapData();
         _checkEnvelope(txn, extData, ciphertexts);
         (uint256 publicAmount, uint256 publicAsset, Vault vault) = _publicAmount(extData);
-        _checkFeeLaneMoorFee(extData, extData.extAmount < 0 && extData.token == address(0));
-        _verify(txn, extData, [publicAmount, publicAsset, 0, 0]);
+        _verify(txn, extData, [publicAmount, publicAsset, 0, 0], 0);
         _spend(txn);
         _insertProofNotes(txn, ciphertexts, 0);
         _settle(extData, vault);
@@ -306,9 +310,8 @@ contract Pool {
         _checkEnvelope(txn, extData, ciphertexts);
         (Vault vaultIn, Vault vaultOut, uint256 publicAmount) = _swapAmounts(extData, swapData);
         if (keccak256(surplusCiphertext) != swapData.surplusCiphertextHash) revert CiphertextMismatch(OUTPUTS);
-        _checkFeeLaneMoorFee(extData, false);
         uint256 assetOut = _assetOf(swapData.tokenOut);
-        _verify(txn, extData, [publicAmount, _assetOf(extData.token), swapData.minOut, assetOut]);
+        _verify(txn, extData, [publicAmount, _assetOf(extData.token), swapData.minOut, assetOut], swapData.surplusP);
         _spend(txn);
         uint256 surplus = _executeSwap(extData, swapData, vaultIn, vaultOut);
         _commitSwapNotes(txn, ciphertexts, surplus, assetOut, swapData.surplusP, surplusCiphertext);
@@ -414,7 +417,7 @@ contract Pool {
         int256 extAmount = extData.extAmount;
         if (extAmount >= 0) revert SwapAmountNotNegative();
         if (extAmount < -int256(MAX_AMOUNT)) revert AmountOutOfRange();
-        if (extData.moorFee > MAX_AMOUNT || extData.feeLaneMoorFee > MAX_AMOUNT) revert AmountOutOfRange();
+        if (extData.moorFee > MAX_AMOUNT) revert AmountOutOfRange();
         if (extData.recipient != address(0)) revert UnexpectedRecipient();
         if (extData.refund != 0) revert SwapRefundNotAllowed();
         if (extData.swapDataHash != keccak256(abi.encode(swapData))) revert SwapDataMismatch();
@@ -469,7 +472,7 @@ contract Pool {
     {
         int256 extAmount = extData.extAmount;
         if (extAmount > int256(MAX_AMOUNT) || extAmount < -int256(MAX_AMOUNT)) revert AmountOutOfRange();
-        if (extData.moorFee > MAX_AMOUNT || extData.feeLaneMoorFee > MAX_AMOUNT) revert AmountOutOfRange();
+        if (extData.moorFee > MAX_AMOUNT) revert AmountOutOfRange();
 
         if (extAmount == 0) {
             // Private send: no vault named, so a relayed send never shows its asset (ADR-0024 C4).
@@ -498,10 +501,9 @@ contract Pool {
         if (extData.recipient == address(0)) revert MissingRecipient();
         if (msg.value != 0) revert NativeValueMismatch(0, msg.value);
         uint256 amount = uint256(-extAmount);
-        // The amount entered E: what leaves the notes of the main lane, plus, when that lane is the native coin, the
-        // relayer fee and refund the fee lane pays in the same coin (ADR-0019 R1, ADR-0024 C4).
+        // The amount entered E: what leaves the notes of the main lane (ADR-0019 R1). The relayer fee and refund leave
+        // through the fee lane and are not in E, also when the main lane is the native coin (ADR-0033).
         uint256 entered = amount + extData.moorFee;
-        if (token == address(0)) entered += extData.relayerFee + extData.refund;
         uint256 expectedFee = moorFee(entered);
         if (extData.moorFee != expectedFee) revert InvalidMoorFee(expectedFee, extData.moorFee);
         uint256 magnitude = amount + extData.moorFee;
@@ -509,28 +511,24 @@ contract Pool {
         publicAmount = FIELD_SIZE - magnitude;
     }
 
-    /// @dev The fee lane pays 0.10% on the native coin it sends to 0x addresses (relayer fee and refund), on
-    ///      E_fee = relayerFee + refund + feeLaneMoorFee. A native-coin withdrawal already charged those coins in the
-    ///      main lane's E, so its fee lane must pay nothing (`waived`). A swap never waives it, also when its input is
-    ///      the native coin (ADR-0030 P6). The circuit makes the fee-lane notes pay the amount.
-    function _checkFeeLaneMoorFee(ExtData calldata extData, bool waived) private pure {
-        uint256 expected;
-        if (!waived) expected = moorFee(extData.relayerFee + extData.refund + extData.feeLaneMoorFee);
-        if (extData.feeLaneMoorFee != expected) revert InvalidFeeLaneMoorFee(expected, extData.feeLaneMoorFee);
-    }
-
-    /// @dev Builds the 19 public inputs in circuit order (`IJoinSplitVerifier`; order provisional, ADR-0030) and
+    /// @dev Builds the 20 public inputs in circuit order (`IJoinSplitVerifier`; order provisional, ADR-0030) and
     ///      verifies the proof. `amounts` is publicAmount, publicAsset, publicAmountOut, publicAssetOut; the last two
-    ///      are zero outside a swap.
-    function _verify(Transaction calldata txn, ExtData calldata extData, uint256[4] memory amounts) private view {
-        if (!verifier.verifyProof(txn.proof, _publicInputs(txn, extData, amounts))) revert InvalidProof();
+    ///      are zero outside a swap, and so is `surplusP`, which the circuit binds only when publicAmountOut is not
+    ///      zero.
+    function _verify(Transaction calldata txn, ExtData calldata extData, uint256[4] memory amounts, uint256 surplusP)
+        private
+    {
+        if (txn.assocRoot >= FIELD_SIZE) revert AssocRootOutOfField();
+        if (!verifier.verifyProof(txn.proof, _publicInputs(txn, extData, amounts, surplusP))) revert InvalidProof();
+        if (txn.assocRoot != 0) emit AssociationRoot(txn.assocRoot);
     }
 
-    function _publicInputs(Transaction calldata txn, ExtData calldata extData, uint256[4] memory amounts)
-        private
-        view
-        returns (uint256[19] memory inputs)
-    {
+    function _publicInputs(
+        Transaction calldata txn,
+        ExtData calldata extData,
+        uint256[4] memory amounts,
+        uint256 surplusP
+    ) private view returns (uint256[20] memory inputs) {
         inputs[0] = txn.root;
         for (uint256 i; i < 3; ++i) {
             inputs[1 + i] = txn.nullifiers[i];
@@ -543,10 +541,11 @@ contract Pool {
         }
         inputs[13] = extData.relayerFee;
         inputs[14] = extData.refund;
-        inputs[15] = extData.feeLaneMoorFee;
-        inputs[16] = feeAsset;
-        inputs[17] = uint256(keccak256(abi.encode(extData))) % FIELD_SIZE;
-        inputs[18] = domain;
+        inputs[15] = feeAsset;
+        inputs[16] = uint256(keccak256(abi.encode(extData))) % FIELD_SIZE;
+        inputs[17] = domain;
+        inputs[18] = txn.assocRoot;
+        inputs[19] = surplusP;
     }
 
     function _spend(Transaction calldata txn) private {
@@ -587,9 +586,8 @@ contract Pool {
     }
 
     /// @dev Moves the funds once every check and state change is done. A deposit goes into the main lane's vault; a
-    ///      withdrawal pays the recipient from it and accrues its MOOR fee there. The relayer fee, the refund and the
-    ///      fee-lane MOOR fee always come from the native-coin vault, which is the only vault a relayed private send
-    ///      touches. No fee is sent to the fee recipient here (see `Vault.sweepFees`).
+    ///      withdrawal pays the recipient from it and accrues its MOOR fee there. The relayer fee and the refund always
+    ///      come from the native-coin vault, which is the only vault a relayed private send touches. No fee is sent to the fee recipient here (see `Vault.sweepFees`).
     function _settle(ExtData calldata extData, Vault vault) private {
         int256 extAmount = extData.extAmount;
         if (extAmount > 0) {
@@ -605,12 +603,11 @@ contract Pool {
         _payFeeLane(extData);
     }
 
-    /// @dev The fee lane's payouts, all from the native-coin vault: the relayer fee to the submitter, the refund to the
-    ///      recipient (never on a swap) and the fee-lane MOOR fee into `accruedFees`.
+    /// @dev The fee lane's payouts, both from the native-coin vault: the relayer fee to the submitter and the refund to
+    ///      the recipient (never on a swap).
     function _payFeeLane(ExtData calldata extData) private {
         if (extData.relayerFee != 0) nativeVault.pay(msg.sender, extData.relayerFee);
         if (extData.refund != 0) nativeVault.pay(extData.recipient, extData.refund);
-        if (extData.feeLaneMoorFee != 0) nativeVault.accrueFee(extData.feeLaneMoorFee);
     }
 
     /// @dev D = SHA-256("MOOR/v1/domain" || chain_family || chain_id (32 B) || pool_id (32 B)), last 31 bytes

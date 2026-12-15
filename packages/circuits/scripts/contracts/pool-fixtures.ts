@@ -18,9 +18,11 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import * as snarkjs from 'snarkjs';
 
 import {
+  ASSOC_TREE_DEPTH,
   BLS12_381_R,
   CHAIN_FAMILY_EVM,
   FEE_OUTPUT_SLOT,
+  PUBLIC_INPUTS,
   MAIN_OUTPUTS,
   IncrementalMerkleTree,
   assetIdOf,
@@ -31,9 +33,7 @@ import {
   domainValue,
   dummyNote,
   extDataHash,
-  feeLaneMoorFeeFor,
   moorFeeOf,
-  moorFeeOnTop,
   nativeAssetId,
   noteCommitmentFromOwner,
   ownerKey,
@@ -188,6 +188,8 @@ interface Request {
   mainOutputs: Output[];
   feeOutput: Output;
   ext: Omit<ExtData, 'relayer' | 'deadline' | 'ciphertextHashes' | 'swapDataHash'>;
+  /** Proves the labels against this association set; root 0 (no proof) when omitted. */
+  association?: JoinSplitRequest['association'];
 }
 
 function build(request: Request): Built {
@@ -228,6 +230,9 @@ function build(request: Request): Built {
     relayerFee: ext.relayerFee,
     refund: ext.refund,
     extDataHash: extDataHash(ext),
+    // Only a deposit's label uses the secret; every other transaction ignores it.
+    depositSecret: field(`deposit-secret/${request.name}`),
+    association: request.association,
   });
   const firstLeafIndex = tree.size;
   const spendable = witness.outputs.map((note: Note, j) => ({
@@ -335,13 +340,11 @@ function buildSwap(request: SwapRequest): Built {
     ...amounts,
     relayerFee: request.relayerFee,
     refund: 0n,
-    feeLaneMoorFee: 0n,
     deadline: DEADLINE,
     token: request.tokenIn,
     ciphertextHashes: ciphertexts.map(keccakInt) as unknown as ExtData['ciphertextHashes'],
     swapDataHash: swapDataHash(data),
   };
-  ext.feeLaneMoorFee = feeLaneMoorFeeFor(ext);
   const witness = witnessFor(extDataHash(ext));
 
   const surplus = request.referenceAmountOut - minOut;
@@ -391,7 +394,6 @@ function scenarios(): Built[] {
       relayerFee: 0n,
       refund: 0n,
       moorFee: 0n,
-      feeLaneMoorFee: 0n,
       token: addressInt(USDC),
     },
   });
@@ -410,30 +412,27 @@ function scenarios(): Built[] {
       relayerFee: 0n,
       refund: 0n,
       moorFee: 0n,
-      feeLaneMoorFee: 0n,
       token: 0n,
     },
   });
 
-  // A relayed send to a MOOR address: nothing leaves the token lane, but the relayer fee leaves the pool in native
-  // coin, so the fee lane pays 0.10% on it: E_fee = relayerFee + feeLaneMoorFee.
+  // A relayed send to a MOOR address: nothing leaves the token lane, and the relayer fee leaves the pool in native
+  // coin with no MOOR fee on it (ADR-0033 F1).
   const sendRelayerFee = 2n * 10n ** 15n;
-  const sendFeeLaneFee = moorFeeOnTop(sendRelayerFee);
   const relayedSend = build({
-    name: 'relayed private send of USDC, relayer fee and its MOOR fee from the fee lane',
+    name: 'relayed private send of USDC, relayer fee from the fee lane',
     sender: RELAYER_ADDRESS,
     assetId: USDC_ASSET,
     mainInputs: [depositUsdc.spendable[0]!, dummy('t2/b', USDC_ASSET, alice.key)],
     mainOutputs: [output('t2/0', 600_000_000n, bob, 9n), output('t2/1', 400_000_000n, alice, 3n)],
     feeInput: depositEth.spendable[0]!,
-    feeOutput: output('t2/fee', ETHER - sendRelayerFee - sendFeeLaneFee, alice, 4n),
+    feeOutput: output('t2/fee', ETHER - sendRelayerFee, alice, 4n),
     ext: {
       recipient: 0n,
       extAmount: 0n,
       relayerFee: sendRelayerFee,
       refund: 0n,
       moorFee: 0n,
-      feeLaneMoorFee: sendFeeLaneFee,
       token: 0n,
     },
   });
@@ -460,29 +459,25 @@ function scenarios(): Built[] {
       relayerFee: 0n,
       refund: 0n,
       moorFee: ethFee,
-      feeLaneMoorFee: 0n,
       token: 0n,
     },
   });
 
   // A token main lane: E = |extAmount| + moorFee. E = 100.0005 USDC puts the fee on a half: 100,000.5 -> 100,001.
-  // The fee lane pays its own 0.10% on relayerFee + refund, also on a half: E_fee = 1,499,999,999,999,500 wei gives
-  // 1,499,999,999,999.5 -> 1,500,000,000,000.
+  // The relayer fee and the refund leave through the fee lane with no MOOR fee (ADR-0033 F1). It proves both lanes'
+  // labels against an association set that holds them (ADR-0034), so the contract tests see a non-zero assocRoot.
   const usdcEntered = 100_000_500n;
   const usdcFee = moorFeeOf(usdcEntered);
   if (usdcFee !== 100_001n) throw new Error('the half-up case moved');
   const refund = 5n * 10n ** 14n;
-  const feeLaneFee = 1_500_000_000_000n;
-  const relayerFee = 1_000n * feeLaneFee - 500n - feeLaneFee - refund;
-  if (
-    moorFeeOf(relayerFee + refund + feeLaneFee) !== feeLaneFee ||
-    (relayerFee + refund + feeLaneFee) % 1_000n !== 500n
-  )
-    throw new Error('the fee-lane half-up case moved');
+  const relayerFee = 10n ** 15n;
   const usdcNote = relayedSend.spendable[1]!;
   const feeNote = selfWithdrawal.spendable[0]!;
+  const associationSet = new IncrementalMerkleTree(ASSOC_TREE_DEPTH);
+  associationSet.insert(usdcNote.note.label);
+  associationSet.insert(feeNote.note.label);
   const relayedWithdrawal = build({
-    name: 'relayed USDC withdrawal with MOOR fee, relayer fee, refund and fee-lane MOOR fee',
+    name: 'relayed USDC withdrawal with MOOR fee, relayer fee and refund, proven against an association set',
     sender: RELAYER_ADDRESS,
     assetId: USDC_ASSET,
     mainInputs: [usdcNote, dummy('t4/b', USDC_ASSET, alice.key)],
@@ -491,27 +486,27 @@ function scenarios(): Built[] {
       output('t4/1', 0n, alice, 7n),
     ],
     feeInput: feeNote,
-    feeOutput: output('t4/fee', feeNote.note.value - relayerFee - refund - feeLaneFee, alice, 8n),
+    feeOutput: output('t4/fee', feeNote.note.value - relayerFee - refund, alice, 8n),
     ext: {
       recipient: addressInt(RECIPIENT_ADDRESS),
       extAmount: -(usdcEntered - usdcFee),
       relayerFee,
       refund,
       moorFee: usdcFee,
-      feeLaneMoorFee: feeLaneFee,
       token: addressInt(USDC),
     },
+    association: { tree: associationSet, mainPosition: 0, feePosition: 1 },
   });
 
-  // A relayed native withdrawal: the relayer fee and refund are inside the main lane's E, so they pay the MOOR fee
-  // once, there, and the fee lane pays none. E = 0.2 ETH = |extAmount| + moorFee + relayerFee + refund.
+  // A relayed native withdrawal: E = 0.2 ETH = |extAmount| + moorFee; the relayer fee and refund come from the fee
+  // lane and are not in E (ADR-0033, the native-coin reading).
   const nativeEntered = ETHER / 5n;
   const nativeFee = moorFeeOf(nativeEntered);
   const nativeRelayerFee = 10n ** 15n;
   const nativeRefund = 5n * 10n ** 14n;
   const nativeExt = {
     recipient: addressInt(RECIPIENT_ADDRESS),
-    extAmount: -(nativeEntered - nativeFee - nativeRelayerFee - nativeRefund),
+    extAmount: -(nativeEntered - nativeFee),
     relayerFee: nativeRelayerFee,
     refund: nativeRefund,
     moorFee: nativeFee,
@@ -521,22 +516,17 @@ function scenarios(): Built[] {
   const mainNote = relayedWithdrawal.spendable[FEE_OUTPUT_SLOT]!;
   const spareNote = selfWithdrawal.spendable[1]!;
   const relayedNativeWithdrawal = build({
-    name: 'relayed ETH withdrawal, relayer fee and refund inside the main-lane MOOR fee',
+    name: 'relayed ETH withdrawal, relayer fee and refund from the fee lane',
     sender: RELAYER_ADDRESS,
     assetId: NATIVE,
     mainInputs: [mainNote, dummy('t5/b', NATIVE, alice.key)],
     mainOutputs: [
-      output(
-        't5/0',
-        mainNote.note.value - (nativeEntered - nativeRelayerFee - nativeRefund),
-        alice,
-        11n,
-      ),
+      output('t5/0', mainNote.note.value - nativeEntered, alice, 11n),
       output('t5/1', 0n, alice, 7n),
     ],
     feeInput: spareNote,
     feeOutput: output('t5/fee', spareNote.note.value - nativeRelayerFee - nativeRefund, alice, 12n),
-    ext: { ...nativeExt, feeLaneMoorFee: feeLaneMoorFeeFor(nativeExt) },
+    ext: nativeExt,
   });
 
   // Two deposits that split into four notes each, so the swaps below have inputs and fee-lane notes of their own.
@@ -554,7 +544,6 @@ function scenarios(): Built[] {
       relayerFee: 0n,
       refund: 0n,
       moorFee: 0n,
-      feeLaneMoorFee: 0n,
       token: addressInt(USDC),
     },
   });
@@ -572,7 +561,6 @@ function scenarios(): Built[] {
       relayerFee: 0n,
       refund: 0n,
       moorFee: 0n,
-      feeLaneMoorFee: 0n,
       token: 0n,
     },
   });
@@ -582,12 +570,7 @@ function scenarios(): Built[] {
   const relayedFee = (note: SpendInput, label: string) => ({
     relayerFee: swapRelayerFee,
     feeInput: note,
-    feeOutput: output(
-      `${label}/fee`,
-      note.note.value - swapRelayerFee - moorFeeOnTop(swapRelayerFee),
-      alice,
-      40n,
-    ),
+    feeOutput: output(`${label}/fee`, note.note.value - swapRelayerFee, alice, 40n),
   });
 
   // USDC to DAI, one hop, relayed. E = 300,000,250 puts the 0.20% fee on a half: 600,000.5 -> 600,001. The reference
@@ -614,8 +597,8 @@ function scenarios(): Built[] {
   });
   if (swapFeeOf(300_000_250n) !== 600_001n) throw new Error('the swap fee half-up case moved');
 
-  // Native coin in: wrapped to WETH for the router. The relayer fee still comes from the fee lane with its 0.10% fee
-  // (ADR-0030 P6). Reference rate 1 ETH = 2,000 USDC: 0.1996 ETH gives 399.2 USDC against minOut 390.
+  // Native coin in: wrapped to WETH for the router. The relayer fee still comes from the fee lane, with no MOOR fee
+  // on it (ADR-0033 F1). Reference rate 1 ETH = 2,000 USDC: 0.1996 ETH gives 399.2 USDC against minOut 390.
   const swapEthUsdc = buildSwap({
     name: 'relayed swap ETH to USDC, native input',
     sender: RELAYER_ADDRESS,
@@ -765,6 +748,7 @@ for (const tx of scenarios()) {
     value: tx.value.toString(),
     proof: encodeProof(proof),
     root: hex32(tx.witness.publicSignals[0]!),
+    assocRoot: hex32(tx.witness.publicSignals[PUBLIC_INPUTS.indexOf('assocRoot')]!),
     nullifiers: tx.witness.nullifiers.map(hex32),
     commitments: tx.witness.commitments.map(hex32),
     extData: {
@@ -774,7 +758,6 @@ for (const tx of scenarios()) {
       relayerFee: ext.relayerFee.toString(),
       refund: ext.refund.toString(),
       moorFee: ext.moorFee.toString(),
-      feeLaneMoorFee: ext.feeLaneMoorFee.toString(),
       deadline: ext.deadline.toString(),
       token: address(ext.token),
       ciphertextHashes: ext.ciphertextHashes.map(hex32),

@@ -59,7 +59,7 @@ abstract contract PoolFixtureTest is Test {
     uint256 internal constant SWAP_USDC_ETH = 10;
     uint256 internal constant SWAP_MULTI_HOP = 11;
     uint256 internal constant OUTPUTS = 5;
-    uint256 internal constant PUBLIC_INPUTS = 19;
+    uint256 internal constant PUBLIC_INPUTS = 20;
 
     uint256 internal constant USDC_CAP = 10_000e6;
     uint256 internal constant NATIVE_CAP = 10 ether;
@@ -184,6 +184,7 @@ abstract contract PoolFixtureTest is Test {
         f.value = vm.parseUint(json.readString(string.concat(key, ".value")));
         f.txn.proof = json.readBytes(string.concat(key, ".proof"));
         f.txn.root = json.readUint(string.concat(key, ".root"));
+        f.txn.assocRoot = json.readUint(string.concat(key, ".assocRoot"));
         uint256[] memory nullifiers = json.readUintArray(string.concat(key, ".nullifiers"));
         uint256[] memory commitments = json.readUintArray(string.concat(key, ".commitments"));
         bytes[] memory ciphertexts = json.readBytesArray(string.concat(key, ".ciphertexts"));
@@ -207,7 +208,6 @@ abstract contract PoolFixtureTest is Test {
         ext.relayerFee = vm.parseUint(json.readString(string.concat(key, ".relayerFee")));
         ext.refund = vm.parseUint(json.readString(string.concat(key, ".refund")));
         ext.moorFee = vm.parseUint(json.readString(string.concat(key, ".moorFee")));
-        ext.feeLaneMoorFee = vm.parseUint(json.readString(string.concat(key, ".feeLaneMoorFee")));
         ext.deadline = vm.parseUint(json.readString(string.concat(key, ".deadline")));
         ext.token = json.readAddress(string.concat(key, ".token"));
         bytes32[] memory hashes = json.readBytes32Array(string.concat(key, ".ciphertextHashes"));

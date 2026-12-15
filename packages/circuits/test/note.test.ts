@@ -20,7 +20,6 @@ import {
   domainValue,
   encodeExtData,
   extDataHash,
-  feeLaneMoorFeeFor,
   moorFeeOf,
   moorFeeOnTop,
   isOnJubjub,
@@ -275,10 +274,10 @@ describe('notes', () => {
 });
 
 describe('ExtData', () => {
-  it('encodes fifteen 32-byte words with int256 two-complement for a withdrawal', () => {
+  it('encodes fourteen 32-byte words with int256 two-complement for a withdrawal', () => {
     const encoded = encodeExtData(ext({ extAmount: -1n, swapDataHash: 7n }));
-    expect(encoded).toHaveLength(15 * 32);
-    expect(encoded[15 * 32 - 1]).toBe(7);
+    expect(encoded).toHaveLength(14 * 32);
+    expect(encoded[14 * 32 - 1]).toBe(7);
     expect(encoded.subarray(64, 96).every((b) => b === 0xff)).toBe(true);
   });
 
@@ -289,7 +288,6 @@ describe('ExtData', () => {
       { relayerFee: 6n },
       { refund: 2n },
       { moorFee: 3n },
-      { feeLaneMoorFee: 4n },
       { deadline: base.deadline + 1n },
       { token: 1n },
       { extAmount: -11n },
@@ -329,21 +327,5 @@ describe('ExtData', () => {
       if (fee > 0n) expect(moorFeeOf(paidOut + fee - 1n)).not.toBe(fee - 1n);
     }
     expect(moorFeeOnTop(2n * 10n ** 15n)).toBe(2_002_002_002_002n);
-  });
-
-  it('charges the fee lane unless the main lane is a native-coin withdrawal', () => {
-    const fees = { relayerFee: 2n * 10n ** 15n, refund: 10n ** 15n, swapDataHash: 0n };
-    const onFeeLane = moorFeeOnTop(3n * 10n ** 15n);
-    expect(feeLaneMoorFeeFor({ ...fees, extAmount: 0n, token: 0n })).toBe(onFeeLane);
-    expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 1n })).toBe(onFeeLane);
-    expect(feeLaneMoorFeeFor({ ...fees, extAmount: 5n, token: 0n })).toBe(onFeeLane);
-    expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 0n })).toBe(0n);
-    // A swap out of the native coin is not a withdrawal and gets no waiver (ADR-0030 P6).
-    expect(feeLaneMoorFeeFor({ ...fees, extAmount: -5n, token: 0n, swapDataHash: 1n })).toBe(
-      onFeeLane,
-    );
-    expect(
-      feeLaneMoorFeeFor({ relayerFee: 0n, refund: 0n, extAmount: 0n, token: 0n, swapDataHash: 0n }),
-    ).toBe(0n);
   });
 });

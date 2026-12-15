@@ -93,8 +93,7 @@ files pinned by SHA-256 (see that script for the URLs).
 changed before the ceremony by ADR-0030 P1 to P3; design in `p2-private-swap-proposal.md` 5.1). Every proof carries a
 **main lane** (inputs 0 and 1 in the private input asset `asset_id`; outputs 0 to 3, each in `asset_id` or, by a
 private selector bit, in the private output asset `asset_out`) and a **native-coin fee lane** (input 2, output 4,
-asset `fee_asset`) that pays the relayer fee, any refund and the 0.10% MOOR fee on them (ADR-0022 D8, team ruling
-F1 of 2026-12-10). Unused slots hold zero-value dummy notes, so a deposit, a self-submitted send, a relayed token
+asset `fee_asset`) that pays the relayer fee and any refund, with no MOOR fee on them (ADR-0022 D8, ADR-0033 F1). Unused slots hold zero-value dummy notes, so a deposit, a self-submitted send, a relayed token
 withdrawal and a swap all produce the same proof shape and public-input layout. Deposit, send and withdrawal set
 `publicAmountOut = 0`, which forces every output-asset note to value 0, so they are the same transactions as before
 the swap change.
@@ -119,7 +118,7 @@ What the circuit proves, following `p1-design-proposal.md` T2 to T4 and ADR-0030
 - **Each output note.** `rho_j = H(MOOR/v1/rho; nf_0, nf_1, nf_fee, j)` for j = 0 to 4, `cm_j` from the output's
   value, asset, owner and `rcm`, exposed as a public input. Main output j has asset
   `asset_id + s_j * (asset_out - asset_id)` with `s_j * (s_j - 1) == 0`.
-- **Values.** Every note value, the relayer fee, the refund, the fee-lane MOOR fee and `publicAmountOut` are
+- **Values.** Every note value, the relayer fee, the refund and `publicAmountOut` are
   range-checked to 128 bits (ADR-0022 D5). The public amount is `+amount` or `r - amount`; a sign bit and a 128-bit
   magnitude allow nothing else.
 - **Balance.** Input asset: `in_0 + in_1 + public_amount = sum_j (1 - s_j) out_j` and
@@ -190,37 +189,27 @@ so no transaction depends on any set; the Pool does not check the root. A swap's
 (`rho_s = H(rho; nf_0, nf_1, nf_fee, 5)`) and carries the main label; `publicAmountOut * (surplusP - P_s) = 0` binds
 it on a swap only.
 
-**Not yet carried through (later steps):** `Pool.sol`, the generated verifier, the contract fixtures and
-`@moor/shielded` still use the 19-input interface and the 15-word ExtData with `feeLaneMoorFee`; ExtData in
-`src/ext-data.ts` still has that word until the contracts change with it.
+**Not yet carried through (a later step):** `@moor/shielded` and the relayer still use the 19-input interface and
+the 15-word ExtData with `feeLaneMoorFee`.
 
-ExtData, in Solidity struct order (every field static, so `abi.encode` is 15 words of 32 bytes): `address
+ExtData, in Solidity struct order (every field static, so `abi.encode` is 14 words of 32 bytes): `address
 recipient`, `address relayer` (zero: ANY), `int256 extAmount`, `uint256 relayerFee`, `uint256 refund`,
-`uint256 moorFee`, `uint256 feeLaneMoorFee`, `uint256 deadline`, `address token`, `bytes32[5] ciphertextHashes`
+`uint256 moorFee`, `uint256 deadline`, `address token`, `bytes32[5] ciphertextHashes`
 (main outputs 0 to 3, then the fee output), `bytes32 swapDataHash` (zero outside a swap). The field count is
 ADR-0030's; putting `swapDataHash` last is **provisional** (ADR-0030 leaves the exact layout open). `Pool.sol` hashes
-the same 15-word struct. On a swap, `swapDataHash = keccak256(abi.encode(SwapData))` with `SwapData = (address
+the same 14-word struct (`feeLaneMoorFee` left with ADR-0033). On a swap, `swapDataHash = keccak256(abi.encode(SwapData))` with `SwapData = (address
 tokenOut, uint128 minOut, bytes path, uint256 surplusP, bytes32 surplusCiphertextHash)` (`encodeSwapData` and
 `swapDataHash` in `src/swap-data.ts`, also provisional); `swapFeeOf` and `swapFeeOnTop` give the 0.20% swap fee the
 Pool checks.
 
 ### MOOR fees
 
-Every coin that leaves the pool to a 0x address pays 0.10% of the amount entered E, the fee included (ADR-0019
+A withdrawal pays `moorFee`, 0.10% of the amount entered E = `abs(extAmount) + moorFee`, the fee included (ADR-0019
 R1), rounded to the nearest base unit with an exact half rounded up: `fee = (E * 10 + 5,000) / 10,000` (ADR-0025).
 Since E contains the fee, a valid fee f satisfies `f = fee(paid out + f)`; `moorFeeOnTop` in `src/ext-data.ts`
-gives the smallest such f, and for a few amounts f + 1 is consistent too (the proof binds the one chosen). There
-are two fees, never on the same coins:
-
-| Fee              | Paid from                              | E                                                                                        |
-| ---------------- | -------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `moorFee`        | main lane, its asset, withdrawals only | `abs(extAmount) + moorFee`, plus `relayerFee + refund` when the main lane is native coin |
-| `feeLaneMoorFee` | fee lane, native coin                  | `relayerFee + refund + feeLaneMoorFee`; 0 on a native-coin withdrawal (counted above)    |
-
-`feeLaneMoorFeeFor` in `src/ext-data.ts` applies the second row. A Private Swap is not a withdrawal: its fee lane
-pays this fee even when it spends the native coin (ADR-0030 P6). So a relayed Private Send to a MOOR address pays
-nothing on the token it sends (no token leaves the pool) and 0.10% on the native coin that leaves as the relayer
-fee. A self-submitted send with no relayer fee pays nothing. Deposits pay nothing on the main lane.
+gives the smallest such f, and for a few amounts f + 1 is consistent too (the proof binds the one chosen). The
+relayer fee and the refund leave through the fee lane with no MOOR fee and are not in E, also when the main lane is
+the native coin (ADR-0033). A Private Send to a MOOR address pays nothing, relayed or not; deposits pay nothing.
 
 `token` is the vault the public amount moves. It must be zero when the public amount is 0 (a send inside the
 pool), so a relayed send never names its asset in calldata (ADR-0022 D8, ADR-0023 R1); when the public amount is
@@ -500,9 +489,9 @@ a different answer:
    that are appended to the tree like any other.
 4. **The fee lane's asset is a public input** (`feeAsset`) supplied by the contract, not a circuit constant, so
    one circuit serves every chain. Its value is `asset_id` of token "address zero" on that chain.
-5. **Relayer fee, refund and fee-lane MOOR fee are three public inputs**, each range-checked to 128 bits in the
-   circuit. One input holding their sum would save two public inputs (about 9k gas each) and 256 constraints; the
-   contract would then pass the sum, since every part is already bound through `extDataHash`.
+5. **Relayer fee and refund are two public inputs**, each range-checked to 128 bits in the circuit (the fee-lane
+   MOOR fee was a third until ADR-0033). One input holding their sum would save one public input (about 9k gas) and
+   128 constraints; the contract would then pass the sum, since both parts are already bound through `extDataHash`.
 6. **Public amount encoding.** A private sign bit plus a 128-bit magnitude, so the public amount is `+x` or
    `r - x` with `x < 2^128`; the contract computes it as `extAmount - moorFee`. The MOOR fees and their E are in
    "MOOR fees" above; the fee lane's fee is its own public input rather than part of the public amount, so the
@@ -515,8 +504,8 @@ a different answer:
 9. **rcm derivation:** `BLAKE2b-512(personal "MOOR_v1_ExpandSd", rseed || 0x05 || rho as 32 bytes LE) mod r`,
    a PRF^expand construction with MOOR's personalisation; the 11-byte diversifier enters `owner_d` as a little-endian
    integer.
-10. **Size above 2^15.** 38,647 constraints need a 2^16 phase-1 file (ADR-0030 P3 keeps 2^16). Fitting 2^15 would
-    mean cutting about 5,900, which no small change does; it is not pursued.
+10. **Size above 2^15.** 52,074 constraints need a 2^16 phase-1 file (ADR-0030 P3 keeps 2^16); 2^15 is out of
+    reach.
 11. **Key root labels (ADR-0012 D5).** `sk = BLAKE2b-256("MOOR_v1_Acct____", m || chain_family || chain_id ||
 account (4 B LE))` and `ask`, `nk` from `PRF("MOOR/v1/kdf/ask" | "MOOR/v1/kdf/nk", sk)` follow
     `key-hierarchy.md` 3.1, but the proposal marks the D5 message text and labels as unreviewed. The signature

@@ -77,10 +77,10 @@ contract PoolSwapTest is PoolFixtureTest {
         assertEq(daiVault.backed(), s.referenceAmountOut);
         assertGt(s.referenceAmountOut, daiVault.depositCap());
         assertEq(dai.balanceOf(address(daiVault)), s.referenceAmountOut);
-        // Fee lane: relayer fee and its 0.10% fee, from the native vault.
+        // Fee lane: the relayer fee from the native vault, with no MOOR fee on it (ADR-0033 F1).
         assertEq(relayer.balance - relayerBefore, s.f.ext.relayerFee);
-        assertEq(nativeVault.accruedFees() - nativeFees, s.f.ext.feeLaneMoorFee);
-        assertEq(nativeBacked - nativeVault.backed(), s.f.ext.relayerFee + s.f.ext.feeLaneMoorFee);
+        assertEq(nativeVault.accruedFees() - nativeFees, 0);
+        assertEq(nativeBacked - nativeVault.backed(), s.f.ext.relayerFee);
         // One hop goes through exactInput (ADR-0030 P8) with the path's fee tier.
         assertEq(router.swapCount(), 1);
         assertEq(router.lastHops(), 1);
@@ -108,14 +108,14 @@ contract PoolSwapTest is PoolFixtureTest {
     }
 
     /// @dev Native coin in: the native vault wraps amountIn to WETH for the router and keeps no WETH; the 0.20% fee
-    ///      accrues in native coin, and the fee lane still pays the relayer fee and its 0.10% fee (ADR-0030 P6, P9).
+    ///      accrues in native coin, and the fee lane still pays the relayer fee, with no MOOR fee on it (ADR-0030 P9,
+    ///      ADR-0033 F1).
     function test_swapNativeInput() public {
         SwapFixture memory s = _loadSwap(SWAP_ETH_USDC);
         uint256 amountIn = uint256(-s.f.ext.extAmount);
         assertEq(amountIn + s.f.ext.moorFee, 0.2 ether);
         assertEq(s.f.ext.moorFee, 0.0004 ether);
-        assertGt(s.f.ext.feeLaneMoorFee, 0);
-        assertEq(s.f.ext.feeLaneMoorFee, pool.moorFee(s.f.ext.relayerFee + s.f.ext.feeLaneMoorFee));
+        assertGt(s.f.ext.relayerFee, 0);
         uint256 nativeBacked = nativeVault.backed();
         uint256 nativeFees = nativeVault.accruedFees();
         uint256 nativeBalance = address(nativeVault).balance;
@@ -125,11 +125,8 @@ contract PoolSwapTest is PoolFixtureTest {
 
         uint256 leaving = amountIn + s.f.ext.relayerFee;
         assertEq(address(nativeVault).balance, nativeBalance - leaving);
-        assertEq(
-            nativeVault.backed(),
-            nativeBacked - amountIn - s.f.ext.moorFee - s.f.ext.relayerFee - s.f.ext.feeLaneMoorFee
-        );
-        assertEq(nativeVault.accruedFees(), nativeFees + s.f.ext.moorFee + s.f.ext.feeLaneMoorFee);
+        assertEq(nativeVault.backed(), nativeBacked - amountIn - s.f.ext.moorFee - s.f.ext.relayerFee);
+        assertEq(nativeVault.accruedFees(), nativeFees + s.f.ext.moorFee);
         assertEq(usdcVault.backed(), usdcBacked + s.referenceAmountOut);
         assertEq(pool.currentRoot(), s.f.rootAfter);
         _assertVaultsHold();
@@ -153,19 +150,16 @@ contract PoolSwapTest is PoolFixtureTest {
         _submitSwap(s);
         assertEq(s.referenceAmountOut, 0.0998 ether);
         assertEq(address(nativeVault).balance, nativeBalance + s.referenceAmountOut - s.f.ext.relayerFee);
-        assertEq(
-            nativeVault.backed(), nativeBacked + s.referenceAmountOut - s.f.ext.relayerFee - s.f.ext.feeLaneMoorFee
-        );
+        assertEq(nativeVault.backed(), nativeBacked + s.referenceAmountOut - s.f.ext.relayerFee);
         assertEq(weth.balanceOf(address(nativeVault)), 0);
         assertEq(pool.currentRoot(), s.f.rootAfter);
         _assertVaultsHold();
     }
 
-    /// @dev Two hops through exactInput, submitted by the user: no relayer fee, so no fee-lane MOOR fee.
+    /// @dev Two hops through exactInput, submitted by the user: no relayer fee.
     function test_swapMultiHopSelfSubmitted() public {
         SwapFixture memory s = _loadSwap(SWAP_MULTI_HOP);
         assertEq(s.f.ext.relayerFee, 0);
-        assertEq(s.f.ext.feeLaneMoorFee, 0);
         assertEq(s.data.path.length, 20 + 2 * 23);
         uint256 nativeFees = nativeVault.accruedFees();
         _submitSwap(s);
@@ -359,18 +353,13 @@ contract PoolSwapTest is PoolFixtureTest {
         assertFalse(ok);
     }
 
-    /// @dev ADR-0030 P6: the fee-lane waiver of a native-coin withdrawal does not apply to a swap, also when the swap
-    ///      spends the native coin.
-    function test_rejectsNativeInputSwapWithZeroFeeLaneMoorFee() public {
-        SwapFixture memory s = _loadSwap(SWAP_ETH_USDC);
-        uint256 expected = s.f.ext.feeLaneMoorFee;
-        assertGt(expected, 0);
-        s.f.ext.feeLaneMoorFee = 0;
-        _expectSwapRevert(
-            s, abi.encodeWithSelector(Pool.InvalidFeeLaneMoorFee.selector, pool.moorFee(s.f.ext.relayerFee), 0)
-        );
-        s.f.ext.feeLaneMoorFee = expected + 1;
-        _expectSwapRevert(s, abi.encodeWithSelector(Pool.InvalidFeeLaneMoorFee.selector, expected, expected + 1));
+    /// @dev The swap's surplus P is a public input (ADR-0034): another P, which would put the surplus in a note with
+    ///      another owner or label, fails the proof.
+    function test_surplusPIsBoundByTheProof() public {
+        SwapFixture memory s = _loadSwap(SWAP_USDC_DAI);
+        s.data.surplusP += 1;
+        _rebind(s);
+        _expectSwapRevert(s, abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
     /// @dev A swap proof is refused by `transact` (non-zero swapDataHash), and a P1 proof cannot pass as a swap. The
@@ -392,7 +381,6 @@ contract PoolSwapTest is PoolFixtureTest {
         replay.f.ext.refund = 0;
         uint256 amountIn = uint256(-w.ext.extAmount);
         replay.f.ext.moorFee = _swapFeeOnTop(amountIn);
-        replay.f.ext.feeLaneMoorFee = _feeLaneFeeOnTop(w.ext.relayerFee);
         _rebind(replay);
         _expectSwapRevert(replay, abi.encodeWithSelector(Pool.InvalidProof.selector));
 
@@ -448,10 +436,7 @@ contract PoolSwapTest is PoolFixtureTest {
 
         assertEq(address(router).balance, 0);
         assertEq(address(nativeVault).balance, nativeBalance - s.f.ext.relayerFee);
-        assertEq(
-            nativeVault.backed(),
-            nativeBacked - amountIn - s.f.ext.moorFee - s.f.ext.relayerFee - s.f.ext.feeLaneMoorFee
-        );
+        assertEq(nativeVault.backed(), nativeBacked - amountIn - s.f.ext.moorFee - s.f.ext.relayerFee);
         assertEq(address(nativeVault).balance, nativeVault.backed() + nativeVault.accruedFees() + amountIn);
         assertEq(usdcVault.backed(), usdcBacked + s.referenceAmountOut);
         assertEq(pool.currentRoot(), s.f.rootAfter);
@@ -570,14 +555,6 @@ contract PoolSwapTest is PoolFixtureTest {
     function _swapFeeOnTop(uint256 amountIn) internal view returns (uint256 fee) {
         while (true) {
             uint256 next = pool.swapFee(amountIn + fee);
-            if (next == fee) return fee;
-            fee = next;
-        }
-    }
-
-    function _feeLaneFeeOnTop(uint256 paidOut) internal view returns (uint256 fee) {
-        while (true) {
-            uint256 next = pool.moorFee(paidOut + fee);
             if (next == fee) return fee;
             fee = next;
         }

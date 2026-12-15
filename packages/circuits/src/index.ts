@@ -72,7 +72,6 @@ export type { Note, SpendingKey } from './note';
 export {
   encodeExtData,
   extDataHash,
-  feeLaneMoorFeeFor,
   moorFeeOf,
   moorFeeOnTop,
   publicAmountField,
