@@ -352,30 +352,30 @@ Both phases take the team plus at least two contributors who are not MOOR: Groth
 each phase. Independents have no access to this repository, so they contribute with plain snarkjs as the public
 moor-ceremony README shows, and the team records each returned file here.
 
+Both phases run in the browser through the coordinator, one at a time; contributors who prefer the command line can
+still hand files in, recorded the same way.
+
 ```sh
 D=build/ceremony/v1
 C=joinsplit_32
 
-# Phase 1, power 2^18, from the command line
+# Phase 1, power 2^18
 pnpm --filter @moor/circuits ceremony p1-new --dir $D --label "MOOR v1" --power 18
-pnpm --filter @moor/circuits ceremony contribute --in $D/phase1/pot_0000.ptau --out mine.ptau --name "MOOR team"
-pnpm --filter @moor/circuits ceremony p1-accept --dir $D --file mine.ptau --receipt mine.ptau.receipt.json \
-  --contributor-id team
-#   send the newest $D/phase1/pot_NNNN.ptau to each independent in turn; they run
-#   npx snarkjs@0.7.6 powersoftau contribute pot_NNNN.ptau theirs.ptau --name="<name>"
-#   publish their hash, and send theirs.ptau back:
-pnpm --filter @moor/circuits ceremony p1-accept --dir $D --file theirs.ptau --contributor-id <name>
+#   upload $D/phase1/pot_0000.ptau to the bucket and deploy the coordinator with CEREMONY_PHASE "1"
+#   (moor-ceremony README); everyone, the team included, contributes at /ceremony.
+#   When it closes, download pot_0001.ptau, pot_0002.ptau, ... and transcript-phase1.json, and record each in order:
+pnpm --filter @moor/circuits ceremony p1-accept --dir $D --file pot_000N.ptau --contributor-id <name in the transcript>
 #   announce a drand quicknet round at least an hour ahead (current round:
 #   https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/latest), then:
 pnpm --filter @moor/circuits ceremony beacon-announce --dir $D --source drand-quicknet --round <R> --iterations-exp 30
 pnpm --filter @moor/circuits ceremony p1-beacon --dir $D --randomness <hex> --signature <hex>
 pnpm --filter @moor/circuits ceremony p1-prepare --dir $D
 pnpm --filter @moor/circuits ceremony p2-new --dir $D --circuit circuits/main/$C.circom
+#   upload pot_final.ptau and ${C}_0000.zkey, redeploy with CEREMONY_PHASE "2", and phase 2 runs as below.
 ```
 
-Phase 2 then runs in the browser through the coordinator, as below, with the team and the independents taking
-turns at /ceremony. `contribute` draws its entropy from the operating system and never prints or stores it; delete
-your own files once accepted and restart the machine.
+`p1-accept` checks every file again, so the coordinator's own checks are not trusted. A file the browser made and the
+coordinator accepted is recorded by `p1-accept` with the same hash (checked on 2026-12-15 at power 10).
 
 ### Phase 2 through the coordinator (ADR-0040, ADR-0041)
 

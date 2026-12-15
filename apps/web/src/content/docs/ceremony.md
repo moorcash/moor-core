@@ -18,7 +18,7 @@ The circuit is final, and the ceremony is public. Anyone can join, under a name 
 
 ## Taking part
 
-You need a computer with a current browser and about 100 MB to download. It takes a few minutes.
+You need a computer with a current browser and a few hundred MB of free memory. Each phase takes a few minutes.
 
 1. Open [/ceremony](/ceremony) and join the queue. You can name yourself or stay anonymous.
 2. When your turn comes, the page downloads the latest key, adds randomness generated in your browser, and uploads
@@ -29,8 +29,9 @@ You need a computer with a current browser and about 100 MB to download. It take
 
 A turn lasts 15 minutes. If your upload does not arrive in time, the next person goes and you can join again.
 
-The first phase runs from the command line rather than the browser, before the browser phase opens. Its steps are in
-the public [ceremony repository](https://github.com/moorcash/moor-ceremony).
+Both phases run on that page, one after the other, so if you take part in the first, please come back for the second.
+The first moves a larger file, about 150 MB. Command-line steps for either phase are in the public
+[ceremony repository](https://github.com/moorcash/moor-ceremony).
 
 ## What is published
 

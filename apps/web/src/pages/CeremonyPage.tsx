@@ -24,7 +24,7 @@ type Step =
 const POLL_MS = 4000;
 
 /** Runs one contribution in a worker; the randomness never leaves it. */
-function contributeInWorker(key: Uint8Array, name: string, text: string) {
+function contributeInWorker(key: Uint8Array, name: string, text: string, phase: 1 | 2) {
   return new Promise<{ key: Uint8Array; hash: string }>((resolve, reject) => {
     const worker = new Worker(new URL('../private/ceremony.worker.ts', import.meta.url), {
       type: 'module',
@@ -38,7 +38,7 @@ function contributeInWorker(key: Uint8Array, name: string, text: string) {
       worker.terminate();
       reject(new Error(e.message || 'The contribution failed'));
     };
-    worker.postMessage({ key, name, text }, [key.buffer]);
+    worker.postMessage({ key, name, text, phase }, [key.buffer]);
   });
 }
 
@@ -81,7 +81,12 @@ export function CeremonyPage() {
           setStep({ kind: 'downloading', ticket, share }),
         );
         setStep({ kind: 'contributing', ticket });
-        const result = await contributeInWorker(key, name.trim() || 'anonymous', text);
+        const result = await contributeInWorker(
+          key,
+          name.trim() || 'anonymous',
+          text,
+          latest.phase ?? 2,
+        );
         setStep({ kind: 'uploading', ticket });
         const accepted = await uploadKey(ticket, result.key);
         ticketRef.current = null;
@@ -136,20 +141,23 @@ export function CeremonyPage() {
     <article className="legal ceremony">
       <header className="legal__head">
         <h1>Trusted setup ceremony</h1>
-        <p className="legal__date">Phase 2 of MOOR&apos;s proving key</p>
+        <p className="legal__date">
+          {status ? `Phase ${status.phase ?? 2} of 2` : 'Two phases'} · MOOR&apos;s proving key
+        </p>
       </header>
 
       <div className="prose">
         <p>
           MOOR&apos;s proofs need a key made from secret random numbers. Whoever knew all of them
           could forge a proof and drain the pool. So the key is made by many people in turn: each
-          one mixes in their own randomness and throws it away. As long as one of them was honest,
-          nobody can forge a proof.
+          one mixes in their own randomness and throws it away. The key is made in two phases, and
+          as long as one person in each phase was honest, nobody can forge a proof.
         </p>
         <p>
-          You can be that person. Your browser downloads the latest key (about 85 MB), adds
-          randomness that never leaves this page, and sends the new key back. It takes a few
-          minutes. You can stay anonymous.
+          You can be that person. Your browser downloads the latest file (about{' '}
+          {status?.phase === 1 ? '150' : '85'} MB), adds randomness that never leaves this page, and
+          sends the new file back. It takes a few minutes on a computer; a phone may struggle. You
+          can stay anonymous, and if you took part in phase 1, please come back for phase 2.
         </p>
       </div>
 
@@ -195,10 +203,10 @@ export function CeremonyPage() {
             {step.kind === 'waiting' &&
               `You're in the queue. ${step.ahead} ${step.ahead === 1 ? 'person is' : 'people are'} ahead of you. Keep this page open.`}
             {step.kind === 'downloading' &&
-              `Downloading the latest key${step.share ? ` (${Math.round(step.share * 100)}%)` : ''}…`}
+              `Downloading the latest file${step.share ? ` (${Math.round(step.share * 100)}%)` : ''}…`}
             {step.kind === 'contributing' &&
               'Adding your randomness. This can take a few minutes; keep this page open.'}
-            {step.kind === 'uploading' && 'Sending the new key to be checked…'}
+            {step.kind === 'uploading' && 'Sending the new file to be checked…'}
             {step.kind === 'failed' && step.message}
           </p>
 

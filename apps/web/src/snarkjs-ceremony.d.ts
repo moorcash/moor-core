@@ -9,4 +9,13 @@ declare module 'snarkjs' {
       entropy: string,
     ): Promise<Uint8Array>;
   };
+  export const powersOfTau: {
+    /** Adds one Powers of Tau contribution, the same way; returns the contribution's response hash. */
+    contribute(
+      oldPtau: { type: 'mem'; data: Uint8Array },
+      newPtau: { type: 'mem'; data?: Uint8Array },
+      name: string,
+      entropy: string,
+    ): Promise<Uint8Array>;
+  };
 }

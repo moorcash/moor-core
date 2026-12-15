@@ -6,6 +6,8 @@ export const CEREMONY_URL = (import.meta.env.VITE_MOOR_CEREMONY_URL ?? '').repla
 
 export type Contribution = { index: number; name: string; hash: string; at: string };
 export type CeremonyStatus = {
+  /** 1: Powers of Tau (pot_NNNN.ptau); 2: the circuit's keys. An older coordinator reports none, meaning 2. */
+  phase?: 1 | 2;
   circuit: string;
   latest: string;
   contributions: Contribution[];
