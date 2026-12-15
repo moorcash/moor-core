@@ -70,4 +70,20 @@ contract DeployPoolTest is Test {
         vm.setEnv("MOOR_POOL_SWAP_ROUTER", "");
         vm.setEnv("MOOR_POOL_WRAPPED_NATIVE", "");
     }
+
+    /// @dev Pure, so it does not touch the environment the other test sets. Addresses checked on 2026-12-15 (ADR-0037).
+    function test_picksTheSanctionsOracleOfEachChain() public {
+        DeployPool script = new DeployPool();
+        address chainalysis = 0x40C57923924B5c5c5455c48D93317139ADDaC8fb;
+        assertEq(address(script.sanctionsOracleFor(1)), chainalysis);
+        assertEq(address(script.sanctionsOracleFor(42161)), chainalysis);
+        assertEq(address(script.sanctionsOracleFor(10)), chainalysis);
+        assertEq(address(script.sanctionsOracleFor(56)), chainalysis);
+        assertEq(address(script.sanctionsOracleFor(8453)), 0x3A91A31cB3dC49b4db9Ce721F50a9D076c8D739B);
+        // Robinhood Chain, its testnet, Base Sepolia and the local chain have none.
+        assertEq(address(script.sanctionsOracleFor(4663)), address(0));
+        assertEq(address(script.sanctionsOracleFor(46630)), address(0));
+        assertEq(address(script.sanctionsOracleFor(84532)), address(0));
+        assertEq(address(script.sanctionsOracleFor(31337)), address(0));
+    }
 }

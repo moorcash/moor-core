@@ -11,6 +11,13 @@ import {MerkleZeros} from "../../src/libraries/MerkleZeros.sol";
 import {Pool} from "../../src/pool/Pool.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {BlocklistToken, ReentrantToken} from "../mocks/MockTokens.sol";
+import {ISanctionsOracle} from "../../src/interfaces/ISanctionsOracle.sol";
+import {
+    GasBurningSanctionsOracle,
+    MockSanctionsOracle,
+    RevertingSanctionsOracle,
+    SilentSanctionsOracle
+} from "../mocks/SanctionsMocks.sol";
 import {PoolFixtureTest} from "./PoolFixtureTest.sol";
 
 /// @notice The full P1 flow with real proofs (UNSAFE test keys) on a fresh Pool, and the checks that reject a
@@ -63,17 +70,17 @@ contract PoolTest is PoolFixtureTest {
         caps[0] = 1;
         caps[1] = 1;
         vm.expectRevert(abi.encodeWithSelector(Pool.DuplicateToken.selector, usdcAddress));
-        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative());
+        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         vm.expectRevert(Pool.LengthMismatch.selector);
-        new Pool(verifier, 1, tokens, new uint256[](1), 1, 0, _swapRouter(), _wrappedNative());
+        new Pool(verifier, 1, tokens, new uint256[](1), 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         tokens[1] = makeAddr("no code");
         vm.expectRevert(abi.encodeWithSelector(Pool.InvalidToken.selector, tokens[1]));
-        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative());
+        new Pool(verifier, 1, tokens, caps, 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         vm.expectRevert(Pool.ZeroCap.selector);
-        new Pool(verifier, 0, new address[](0), new uint256[](0), 1, 0, _swapRouter(), _wrappedNative());
+        new Pool(verifier, 0, new address[](0), new uint256[](0), 1, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         vm.expectRevert(Pool.InvalidVerifier.selector);
         new Pool(
@@ -84,17 +91,22 @@ contract PoolTest is PoolFixtureTest {
             1,
             0,
             _swapRouter(),
-            _wrappedNative()
+            _wrappedNative(),
+            NO_ORACLE
         );
 
         vm.expectRevert(Pool.ZeroCap.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), 0, 0, _swapRouter(), _wrappedNative());
+        new Pool(verifier, 1, new address[](0), new uint256[](0), 0, 0, _swapRouter(), _wrappedNative(), NO_ORACLE);
 
         uint256 aboveMax = uint256(type(uint128).max) + 1;
         vm.expectRevert(Pool.AmountOutOfRange.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), aboveMax, 0, _swapRouter(), _wrappedNative());
+        new Pool(
+            verifier, 1, new address[](0), new uint256[](0), aboveMax, 0, _swapRouter(), _wrappedNative(), NO_ORACLE
+        );
         vm.expectRevert(Pool.AmountOutOfRange.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), 1, aboveMax, _swapRouter(), _wrappedNative());
+        new Pool(
+            verifier, 1, new address[](0), new uint256[](0), 1, aboveMax, _swapRouter(), _wrappedNative(), NO_ORACLE
+        );
 
         vm.expectRevert(Pool.InvalidSwapRouter.selector);
         new Pool(
@@ -105,10 +117,13 @@ contract PoolTest is PoolFixtureTest {
             1,
             0,
             ISwapRouter02(makeAddr("no router")),
-            _wrappedNative()
+            _wrappedNative(),
+            NO_ORACLE
         );
         vm.expectRevert(Pool.InvalidWrappedNative.selector);
-        new Pool(verifier, 1, new address[](0), new uint256[](0), 1, 0, _swapRouter(), IWETH9(makeAddr("no weth")));
+        new Pool(
+            verifier, 1, new address[](0), new uint256[](0), 1, 0, _swapRouter(), IWETH9(makeAddr("no weth")), NO_ORACLE
+        );
     }
 
     function test_constructorFixesTheFeeLaneCaps() public view {
@@ -478,6 +493,76 @@ contract PoolTest is PoolFixtureTest {
         Fixture memory f = _load(DEPOSIT_USDC);
         f.ext.moorFee = type(uint256).max;
         _expectRevert(f, abi.encodeWithSelector(Pool.AmountOutOfRange.selector));
+    }
+
+    // ---------------------------------------------------------------- sanctions oracle on deposits (ADR-0037)
+
+    function test_refusesADepositFromAListedSender() public {
+        MockSanctionsOracle oracle = MockSanctionsOracle(_poolWithOracle(0));
+        Fixture memory f = _load(DEPOSIT_USDC);
+        oracle.setListed(f.sender, true);
+        _expectRevert(f, abi.encodeWithSelector(Pool.SanctionedDepositor.selector, f.sender));
+        oracle.setListed(f.sender, false);
+        _submit(f);
+    }
+
+    /// @dev Only the deposit path reads the oracle: with every address listed after the deposits, sends and
+    ///      withdrawals, the relayer and recipient included, still go through.
+    function test_withdrawalsAndSendsNeverReadTheOracle() public {
+        MockSanctionsOracle oracle = MockSanctionsOracle(_poolWithOracle(0));
+        _submit(DEPOSIT_USDC);
+        _submit(DEPOSIT_ETH);
+        oracle.setListEveryone(true);
+        for (uint256 i = 2; i < FIXTURE_COUNT; ++i) {
+            _submit(i);
+        }
+        _expectRevert(_load(DEPOSIT_USDC_SPLIT), abi.encodeWithSelector(Pool.SanctionedDepositor.selector, alice));
+    }
+
+    /// @dev Fails open: an oracle that reverts, answers nothing or burns its gas lets the deposit through.
+    function test_aBrokenOracleNeverStopsADeposit() public {
+        for (uint8 kind = 1; kind <= 3; ++kind) {
+            _poolWithOracle(kind);
+            _submit(DEPOSIT_USDC);
+            assertEq(pool.nextLeafIndex(), OUTPUTS);
+        }
+    }
+
+    function test_aPoolWithNoOracleChecksNothing() public {
+        assertEq(address(pool.sanctionsOracle()), address(0));
+        _submitUpTo(FIXTURE_COUNT);
+    }
+
+    function test_constructorRefusesAnOracleWithNoCode() public {
+        address[] memory tokens = new address[](0);
+        vm.expectRevert(Pool.InvalidSanctionsOracle.selector);
+        new Pool(
+            verifier,
+            1,
+            tokens,
+            new uint256[](0),
+            1,
+            0,
+            _swapRouter(),
+            _wrappedNative(),
+            ISanctionsOracle(makeAddr("not an oracle"))
+        );
+    }
+
+    /// @dev A fresh pool at the fixture address whose sanctions oracle is a mock (0), or one that reverts (1),
+    ///      answers nothing (2) or burns its gas (3). The oracle is deployed after the state reset, so it survives it.
+    function _poolWithOracle(uint8 kind) internal returns (address oracle) {
+        vm.revertToState(beforeDeployment);
+        beforeDeployment = vm.snapshotState();
+        if (kind == 0) oracle = address(new MockSanctionsOracle());
+        else if (kind == 1) oracle = address(new RevertingSanctionsOracle());
+        else if (kind == 2) oracle = address(new SilentSanctionsOracle());
+        else oracle = address(new GasBurningSanctionsOracle());
+        sanctionsOracle = ISanctionsOracle(oracle);
+        _deployToken("MockTokens.sol:MockERC20");
+        _deploySwapSide();
+        _deployPool(poolAddress, USDC_CAP, NATIVE_CAP);
+        _fundAlice();
     }
 
     // ---------------------------------------------------------------- association root (ADR-0034)

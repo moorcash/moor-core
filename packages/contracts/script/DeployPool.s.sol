@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 
 import {Script} from "forge-std/Script.sol";
 import {IJoinSplitVerifier} from "../src/interfaces/IJoinSplitVerifier.sol";
+import {ISanctionsOracle} from "../src/interfaces/ISanctionsOracle.sol";
 import {ISwapRouter02} from "../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../src/interfaces/IWETH9.sol";
 import {Pool} from "../src/pool/Pool.sol";
@@ -58,9 +59,27 @@ contract DeployPool is Script {
         vm.startBroadcast();
         if (verifier == address(0)) verifier = address(new JoinSplitVerifier_UNSAFE_TEST_KEYS());
         pool = new Pool(
-            IJoinSplitVerifier(verifier), nativeCap, tokens, caps, maxRelayerFee, maxRefund, swapRouter, wrappedNative
+            IJoinSplitVerifier(verifier),
+            nativeCap,
+            tokens,
+            caps,
+            maxRelayerFee,
+            maxRefund,
+            swapRouter,
+            wrappedNative,
+            sanctionsOracleFor(block.chainid)
         );
         vm.stopBroadcast();
+    }
+
+    /// @notice The Chainalysis Sanctions Oracle a Pool on `chainId` screens deposits against (ADR-0037), checked with
+    ///         eth_getCode on 2026-12-15; zero where none exists (Robinhood Chain, test chains), which checks nothing.
+    function sanctionsOracleFor(uint256 chainId) public pure returns (ISanctionsOracle) {
+        if (chainId == 1 || chainId == 42161 || chainId == 10 || chainId == 56) {
+            return ISanctionsOracle(0x40C57923924B5c5c5455c48D93317139ADDaC8fb);
+        }
+        if (chainId == 8453) return ISanctionsOracle(0x3A91A31cB3dC49b4db9Ce721F50a9D076c8D739B);
+        return ISanctionsOracle(address(0));
     }
 
     function _isUnsafe(address verifier) internal view returns (bool) {

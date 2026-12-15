@@ -452,8 +452,9 @@ contract PoolSwapTest is PoolFixtureTest {
         uint256[] memory caps = new uint256[](2);
         caps[0] = USDC_CAP;
         caps[1] = NATIVE_CAP;
-        pool =
-            new Pool(verifier, NATIVE_CAP, tokens, caps, MAX_RELAYER_FEE, MAX_REFUND, _swapRouter(), _wrappedNative());
+        pool = new Pool(
+            verifier, NATIVE_CAP, tokens, caps, MAX_RELAYER_FEE, MAX_REFUND, _swapRouter(), _wrappedNative(), NO_ORACLE
+        );
         assertTrue(address(pool.vaultOf(wethAddress)) != address(0));
 
         SwapFixture memory s = _loadSwap(SWAP_ETH_USDC);

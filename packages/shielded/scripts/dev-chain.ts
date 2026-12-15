@@ -14,7 +14,7 @@
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 
-import { createPublicClient, createWalletClient, http, parseEther } from 'viem';
+import { createPublicClient, createWalletClient, http, parseEther, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { foundry } from 'viem/chains';
 
@@ -140,6 +140,8 @@ async function main() {
     parseEther('0.001'),
     venue.router,
     venue.weth,
+    // No sanctions oracle on the local chain (ADR-0037).
+    zeroAddress,
   ]);
   const stakeToken = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
   const registry = await deploy(

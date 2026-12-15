@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {IJoinSplitVerifier} from "../interfaces/IJoinSplitVerifier.sol";
+import {ISanctionsOracle} from "../interfaces/ISanctionsOracle.sol";
 import {ISwapRouter02} from "../interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../interfaces/IWETH9.sol";
 import {IncrementalMerkleTree} from "../libraries/IncrementalMerkleTree.sol";
@@ -38,6 +39,11 @@ import {Vault} from "./Vault.sol";
 ///         labels of their notes against, or 0 for no proof. The Pool does not check it: it passes it to the verifier
 ///         and logs a non-zero one (`AssociationRoot`), so anyone can see which set a transaction used. No contract
 ///         refuses a transaction because of a set.
+///
+///         Deposit screening (ADR-0037): a deposit is refused when the onchain sanctions oracle fixed at deployment
+///         answers that its sender is listed. Nothing else reads the oracle, so withdrawals, sends and swaps never
+///         depend on it. A zero oracle checks nothing (Robinhood Chain has none); an oracle that reverts, runs out of
+///         gas or answers in another shape lets the deposit through.
 ///
 ///         Not private by itself: deposits and withdrawals show their asset, amount and address; a relayed send shows
 ///         its relayer fee; a swap shows both tokens, the path, amountIn, the swap fee, amountOut, minOut and the
@@ -124,6 +130,8 @@ contract Pool {
     uint256 private constant NOTE_CM_CAPACITY = uint256(uint120(bytes15("MOOR/v1/note-cm"))) + (4 << 248);
     /// @dev A Uniswap v3 path: a 20-byte token, then a 3-byte fee and a 20-byte token per hop.
     uint256 private constant PATH_HOP = 23;
+    /// @dev Gas given to the sanctions oracle; the Chainalysis oracle's `isSanctioned` needs a few thousand.
+    uint256 private constant ORACLE_GAS = 100_000;
 
     IJoinSplitVerifier public immutable verifier;
     Vault public immutable nativeVault;
@@ -145,6 +153,8 @@ contract Pool {
     ISwapRouter02 public immutable swapRouter;
     /// @notice The chain's wrapped native coin (WETH9), fixed at deployment (ADR-0030 P9).
     IWETH9 public immutable wrappedNative;
+    /// @notice The onchain sanctions oracle deposits are checked against, fixed at deployment; zero for none.
+    ISanctionsOracle public immutable sanctionsOracle;
 
     mapping(address token => Vault) private _vaults;
     address[] private _tokens;
@@ -201,6 +211,8 @@ contract Pool {
     error InvalidProof();
     error InvalidSwapRouter();
     error InvalidWrappedNative();
+    error InvalidSanctionsOracle();
+    error SanctionedDepositor(address depositor);
     error UnexpectedSwapData();
     error SwapAmountNotNegative();
     error SwapRefundNotAllowed();
@@ -237,13 +249,18 @@ contract Pool {
         uint256 maxRelayerFee_,
         uint256 maxRefund_,
         ISwapRouter02 swapRouter_,
-        IWETH9 wrappedNative_
+        IWETH9 wrappedNative_,
+        ISanctionsOracle sanctionsOracle_
     ) {
         if (address(verifier_).code.length == 0) revert InvalidVerifier();
         if (address(swapRouter_).code.length == 0) revert InvalidSwapRouter();
         if (address(wrappedNative_).code.length == 0) revert InvalidWrappedNative();
         swapRouter = swapRouter_;
         wrappedNative = wrappedNative_;
+        if (address(sanctionsOracle_) != address(0) && address(sanctionsOracle_).code.length == 0) {
+            revert InvalidSanctionsOracle();
+        }
+        sanctionsOracle = sanctionsOracle_;
         if (tokens.length != tokenDepositCaps.length) revert LengthMismatch();
         if (maxRelayerFee_ == 0) revert ZeroCap();
         if (maxRelayerFee_ > MAX_AMOUNT || maxRefund_ > MAX_AMOUNT) revert AmountOutOfRange();
@@ -282,6 +299,7 @@ contract Pool {
     {
         // A swap's proof binds a non-zero swapDataHash and only `swap` may accept it (ADR-0030 P5).
         if (extData.swapDataHash != 0) revert UnexpectedSwapData();
+        if (extData.extAmount > 0) _checkDepositor(msg.sender);
         _checkEnvelope(txn, extData, ciphertexts);
         (uint256 publicAmount, uint256 publicAsset, Vault vault) = _publicAmount(extData);
         _verify(txn, extData, [publicAmount, publicAsset, 0, 0], 0);
@@ -388,6 +406,17 @@ contract Pool {
     /// @notice Leaf index the next output note will get.
     function nextLeafIndex() external view returns (uint256) {
         return _tree.nextIndex;
+    }
+
+    /// @dev Refuses a deposit whose sender the sanctions oracle lists (ADR-0037). Fails open: with no oracle, or when the
+    ///      call reverts, runs out of its gas or returns anything but one ABI word, the deposit goes ahead, so a broken
+    ///      or hostile oracle can never stop deposits, let alone anything else.
+    function _checkDepositor(address depositor) private view {
+        if (address(sanctionsOracle) == address(0)) return;
+        (bool ok, bytes memory answer) = address(sanctionsOracle).staticcall{gas: ORACLE_GAS}(
+            abi.encodeCall(ISanctionsOracle.isSanctioned, (depositor))
+        );
+        if (ok && answer.length == 32 && abi.decode(answer, (uint256)) == 1) revert SanctionedDepositor(depositor);
     }
 
     /// @dev Checks shared by `transact` and `swap` that do not depend on the amount rules.

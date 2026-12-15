@@ -5,6 +5,7 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {IJoinSplitVerifier} from "../../src/interfaces/IJoinSplitVerifier.sol";
+import {ISanctionsOracle} from "../../src/interfaces/ISanctionsOracle.sol";
 import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Pool} from "../../src/pool/Pool.sol";
@@ -67,6 +68,7 @@ abstract contract PoolFixtureTest is Test {
     uint256 internal constant DAI_CAP = 1e18;
     uint256 internal constant MAX_RELAYER_FEE = 0.01 ether;
     uint256 internal constant MAX_REFUND = 0.001 ether;
+    ISanctionsOracle internal constant NO_ORACLE = ISanctionsOracle(address(0));
 
     string internal json;
     uint256 internal chainId;
@@ -86,6 +88,8 @@ abstract contract PoolFixtureTest is Test {
     MockERC20 internal dai;
     MockWETH9 internal weth;
     MockSwapRouter02 internal router;
+    /// @dev The sanctions oracle the next `_deployPool` uses; none unless a test sets one (ADR-0037).
+    ISanctionsOracle internal sanctionsOracle;
     Vault internal usdcVault;
     Vault internal daiVault;
     Vault internal nativeVault;
@@ -161,7 +165,7 @@ abstract contract PoolFixtureTest is Test {
         caps[1] = DAI_CAP;
         deployCodeTo(
             "Pool.sol:Pool",
-            abi.encode(verifier, nativeCap, tokens, caps, MAX_RELAYER_FEE, MAX_REFUND, router, weth),
+            abi.encode(verifier, nativeCap, tokens, caps, MAX_RELAYER_FEE, MAX_REFUND, router, weth, sanctionsOracle),
             at
         );
         pool = Pool(at);

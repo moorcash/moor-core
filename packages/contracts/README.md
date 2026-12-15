@@ -78,6 +78,12 @@ Pool choices where the design documents are silent (each needs a yes or a differ
   can call it. The asset list is fixed per Pool: a new asset means a new Pool (and a new tree).
 - **Deposits** pull ERC-20 from `msg.sender`, who approves the token's vault (not the Pool), and must arrive in full.
   `recipient`, `refund` and `moorFee` must be zero on deposits and sends; a withdrawal needs a recipient.
+- **Deposit screening (ADR-0037).** Each Pool takes an immutable `sanctionsOracle` at deployment
+  (`DeployPool.sanctionsOracleFor(chainId)`: the Chainalysis Sanctions Oracle on Ethereum, Arbitrum One, OP Mainnet,
+  BNB Chain and Base; zero on Robinhood Chain and test chains). A deposit reverts with `SanctionedDepositor` when the
+  oracle answers that `msg.sender` is listed. It fails open: no oracle, a revert, a call that runs out of its 100,000
+  gas or an answer that is not one ABI word lets the deposit through. Nothing else reads the oracle, so withdrawals,
+  sends and swaps never depend on it.
 - **Association root (ADR-0034).** `Transaction.assocRoot` is the root of the association set the proof's labels
   are proven against, or 0 for none. The Pool requires it below r, passes it to the verifier as a public input and
   emits `AssociationRoot(root)` when it is not 0. It never compares it with any list: no contract can refuse a

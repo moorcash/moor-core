@@ -4,8 +4,9 @@ import type { ChainId } from './market';
 import { NETWORKS, rpc } from './onchain';
 
 /**
- * Chainalysis Sanctions Oracle per chain (ADR-0036): the app, not the contracts, refuses a deposit from a wallet it
- * lists and a withdrawal to an address it lists. The contracts stay open to anyone.
+ * Chainalysis Sanctions Oracle per chain (ADR-0036, ADR-0037): the app refuses a deposit from a wallet it lists and a
+ * withdrawal to an address it lists. The Pool refuses the same deposits itself, failing open; the withdrawal check is
+ * the app's alone, so the contracts never hold funds because of the oracle.
  * Addresses checked with eth_getCode on 2026-12-15; Robinhood Chain and the local test chain have no oracle, so nothing
  * is checked there.
  */

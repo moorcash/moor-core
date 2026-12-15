@@ -214,6 +214,7 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
         parseEther('0.001'),
         venue.router,
         venue.weth,
+        zeroAddress,
       ],
     });
     pool = await readPoolContext(client, poolAddress);
@@ -349,14 +350,24 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
     }
     await aliceScanner.sync();
     const amount = 740n * USDC_UNIT;
-    expect(alicePool.planSend({ token: usdc, amount })).toEqual({ notes: 3, merges: 1 });
+    // Three notes from three deposits carry three labels, so spending them together mixes the labels (ADR-0034).
+    expect(alicePool.planSend({ token: usdc, amount })).toEqual({
+      notes: 3,
+      merges: 1,
+      mixesLabels: true,
+    });
     await submit(
       aliceWallet,
       'merge',
       await timed('merge', () => alicePool.merge({ token: usdc, amount })),
     );
     await aliceScanner.sync();
-    expect(alicePool.planSend({ token: usdc, amount })).toEqual({ notes: 2, merges: 0 });
+    // The 700 USDC note and the merged note still come from different deposits.
+    expect(alicePool.planSend({ token: usdc, amount })).toEqual({
+      notes: 2,
+      merges: 0,
+      mixesLabels: true,
+    });
     expect(aliceScanner.balance(usdcAsset)).toBe(750n * USDC_UNIT);
   });
 

@@ -26,7 +26,7 @@ You may use the Services only where doing so is legal for you. Laws on privacy t
 
 You may not use the Services if you, or anyone you act for, appear on a sanctions list. That includes the lists kept by the United Nations, the United States (including the OFAC list), the European Union and the United Kingdom.
 
-On chains where an onchain sanctions oracle exists, the Interface checks your connected wallet before a deposit, and the destination address before a withdrawal, against that oracle, and stops the action if either is listed. Robinhood Chain has no such oracle today, so nothing is checked there. The check runs in the Interface only. The Protocol's contracts do not check anyone, and the check is not a promise that funds are lawful.
+On chains where an onchain sanctions oracle exists, the Protocol's contracts refuse a deposit from a wallet that oracle lists, and the Interface also checks the destination address before a withdrawal and stops it if the address is listed. If the oracle does not answer, the contracts let the deposit through. Robinhood Chain has no such oracle today, so nothing is checked there. Nothing already in the Protocol is ever held because of the oracle, and the check is not a promise that funds are lawful.
 
 ### 1.4 Prohibited Jurisdictions
 

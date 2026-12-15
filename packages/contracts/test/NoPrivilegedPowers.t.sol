@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {RelayerRegistry} from "../src/RelayerRegistry.sol";
+import {ISanctionsOracle} from "../src/interfaces/ISanctionsOracle.sol";
 import {Pool} from "../src/pool/Pool.sol";
 import {Vault} from "../src/pool/Vault.sol";
 import {JoinSplitVerifier_UNSAFE_TEST_KEYS} from "../src/verifiers/JoinSplitVerifier_UNSAFE_TEST_KEYS.sol";
@@ -41,7 +42,8 @@ contract NoPrivilegedPowersTest is Test {
             0.01 ether,
             0.01 ether,
             ISwapRouter02(address(new MockSwapRouter02())),
-            IWETH9(address(new MockWETH9()))
+            IWETH9(address(new MockWETH9())),
+            ISanctionsOracle(address(0))
         );
         tokenVault = pool.vaultOf(address(token));
         nativeVault = pool.nativeVault();

@@ -259,6 +259,7 @@ export const poolAbi = [
       { name: 'maxRefund_', type: 'uint256', internalType: 'uint256' },
       { name: 'swapRouter_', type: 'address', internalType: 'contract ISwapRouter02' },
       { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
+      { name: 'sanctionsOracle_', type: 'address', internalType: 'contract ISanctionsOracle' },
     ],
     stateMutability: 'nonpayable',
   },
@@ -372,6 +373,13 @@ export const poolAbi = [
     name: 'nextLeafIndex',
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'sanctionsOracle',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract ISanctionsOracle' }],
     stateMutability: 'view',
   },
   {
@@ -585,6 +593,7 @@ export const poolAbi = [
   },
   { type: 'error', name: 'InvalidPath', inputs: [] },
   { type: 'error', name: 'InvalidProof', inputs: [] },
+  { type: 'error', name: 'InvalidSanctionsOracle', inputs: [] },
   {
     type: 'error',
     name: 'InvalidSwapFee',
@@ -662,6 +671,11 @@ export const poolAbi = [
   },
   { type: 'error', name: 'RelayerMustBeZero', inputs: [] },
   { type: 'error', name: 'SameToken', inputs: [] },
+  {
+    type: 'error',
+    name: 'SanctionedDepositor',
+    inputs: [{ name: 'depositor', type: 'address', internalType: 'address' }],
+  },
   {
     type: 'error',
     name: 'SurplusOutOfRange',
