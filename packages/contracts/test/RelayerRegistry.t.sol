@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {IUniswapV3PoolOracle} from "../src/interfaces/IUniswapV3PoolOracle.sol";
 import {RelayerRegistry} from "../src/RelayerRegistry.sol";
 import {SafeTransfer} from "../src/libraries/SafeTransfer.sol";
 import {FeeOnTransferToken, MockERC20, ReentrantToken} from "./mocks/MockTokens.sol";
@@ -29,7 +30,12 @@ contract RelayerRegistryTest is Test {
 
     function setUp() public {
         token = new MockERC20();
-        registry = new RelayerRegistry(address(token), MIN_STAKE, DELAY);
+        registry = new RelayerRegistry(
+            address(token),
+            MIN_STAKE,
+            DELAY,
+            RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         _fund(alice, 10 * MIN_STAKE);
         _fund(bob, 10 * MIN_STAKE);
         _fund(carol, 10 * MIN_STAKE);
@@ -61,32 +67,47 @@ contract RelayerRegistryTest is Test {
 
     function test_constructorRejectsZeroToken() public {
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidToken.selector, address(0)));
-        new RelayerRegistry(address(0), MIN_STAKE, DELAY);
+        new RelayerRegistry(
+            address(0), MIN_STAKE, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
     }
 
     function test_constructorRejectsTokenWithoutCode() public {
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidToken.selector, alice));
-        new RelayerRegistry(alice, MIN_STAKE, DELAY);
+        new RelayerRegistry(
+            alice, MIN_STAKE, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
     }
 
     function test_constructorRejectsZeroMinStake() public {
         vm.expectRevert(RelayerRegistry.ZeroMinStake.selector);
-        new RelayerRegistry(address(token), 0, DELAY);
+        new RelayerRegistry(
+            address(token), 0, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
     }
 
     function test_constructorRejectsZeroDelay() public {
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidUnstakeDelay.selector, uint64(0)));
-        new RelayerRegistry(address(token), MIN_STAKE, 0);
+        new RelayerRegistry(
+            address(token), MIN_STAKE, 0, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
     }
 
     function test_constructorRejectsDelayAboveMax() public {
         uint64 tooLong = 90 days + 1;
         vm.expectRevert(abi.encodeWithSelector(RelayerRegistry.InvalidUnstakeDelay.selector, tooLong));
-        new RelayerRegistry(address(token), MIN_STAKE, tooLong);
+        new RelayerRegistry(
+            address(token),
+            MIN_STAKE,
+            tooLong,
+            RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
     }
 
     function test_constructorAcceptsMaxDelay() public {
-        RelayerRegistry r = new RelayerRegistry(address(token), 1, 90 days);
+        RelayerRegistry r = new RelayerRegistry(
+            address(token), 1, 90 days, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         assertEq(r.unstakeDelay(), 90 days);
     }
 
@@ -473,7 +494,12 @@ contract RelayerRegistryTest is Test {
 
     function test_feeOnTransferTokenCreditsWhatArrived() public {
         FeeOnTransferToken fot = new FeeOnTransferToken();
-        RelayerRegistry r = new RelayerRegistry(address(fot), MIN_STAKE, DELAY);
+        RelayerRegistry r = new RelayerRegistry(
+            address(fot),
+            MIN_STAKE,
+            DELAY,
+            RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         fot.mint(alice, 2 * MIN_STAKE);
         vm.startPrank(alice);
         fot.approve(address(r), type(uint256).max);
@@ -497,7 +523,12 @@ contract RelayerRegistryTest is Test {
 
     function test_tokenWithoutReturnValueWorks() public {
         UsdtLikeToken usdt = new UsdtLikeToken();
-        RelayerRegistry r = new RelayerRegistry(address(usdt), MIN_STAKE, DELAY);
+        RelayerRegistry r = new RelayerRegistry(
+            address(usdt),
+            MIN_STAKE,
+            DELAY,
+            RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         usdt.mint(alice, MIN_STAKE);
         vm.startPrank(alice);
         usdt.approve(address(r), MIN_STAKE);
@@ -512,7 +543,9 @@ contract RelayerRegistryTest is Test {
 
     function test_tokenReturningFalseReverts() public {
         FalseReturnToken f = new FalseReturnToken();
-        RelayerRegistry r = new RelayerRegistry(address(f), MIN_STAKE, DELAY);
+        RelayerRegistry r = new RelayerRegistry(
+            address(f), MIN_STAKE, DELAY, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(SafeTransfer.TokenCallFailed.selector, address(f)));
         r.register(URL, MIN_STAKE);
@@ -520,7 +553,12 @@ contract RelayerRegistryTest is Test {
 
     function test_depositThatDeliversNothingReverts() public {
         HollowToken hollow = new HollowToken();
-        RelayerRegistry r = new RelayerRegistry(address(hollow), MIN_STAKE, DELAY);
+        RelayerRegistry r = new RelayerRegistry(
+            address(hollow),
+            MIN_STAKE,
+            DELAY,
+            RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         hollow.mint(alice, MIN_STAKE);
         vm.startPrank(alice);
         hollow.approve(address(r), MIN_STAKE);
@@ -531,7 +569,12 @@ contract RelayerRegistryTest is Test {
 
     function test_reentrantTokenCannotReenter() public {
         ReentrantToken evil = new ReentrantToken();
-        RelayerRegistry r = new RelayerRegistry(address(evil), MIN_STAKE, DELAY);
+        RelayerRegistry r = new RelayerRegistry(
+            address(evil),
+            MIN_STAKE,
+            DELAY,
+            RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         evil.mint(alice, 2 * MIN_STAKE);
         vm.prank(alice);
         evil.approve(address(r), type(uint256).max);

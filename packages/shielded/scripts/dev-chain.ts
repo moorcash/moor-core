@@ -146,7 +146,13 @@ async function main() {
   const stakeToken = await deploy(forgeBytecode('MockTokens.sol', 'MockERC20'));
   const registry = await deploy(
     forgeBytecode('RelayerRegistry.sol', 'RelayerRegistry'),
-    [stakeToken, MIN_STAKE, UNSTAKE_DELAY],
+    [
+      stakeToken,
+      MIN_STAKE,
+      UNSTAKE_DELAY,
+      // No stake burn on the local chain: no MOOR/WETH price pool to read (ADR-0043 F3).
+      { priceOracle: zeroAddress, wrappedNative: zeroAddress, burnBps: 0, twapWindow: 0 },
+    ],
     relayerRegistryAbi,
   );
   const mint = (token: Address, to: Address, amount: bigint) =>

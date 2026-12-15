@@ -11,10 +11,23 @@ const target = join(root, 'src', 'index.ts');
 const checkOnly = process.argv.includes('--check');
 
 const contracts = [
+  // burnFor answers only the RelayRouter the registry deployed itself, and only burns the stake of the relayer sending
+  // through it (ADR-0043 F3).
   {
     name: 'RelayerRegistry',
-    mutating: ['register', 'stake', 'setUrl', 'requestUnstake', 'cancelUnstake', 'withdraw'],
+    mutating: [
+      'register',
+      'stake',
+      'setUrl',
+      'requestUnstake',
+      'cancelUnstake',
+      'withdraw',
+      'burnFor',
+    ],
   },
+  // RelayRouter only relays a caller's Pool transaction after burning that caller's stake; its receive accepts the
+  // native coin only during a relay, as the Pool pays the relayer fee, and forwards it in the same call.
+  { name: 'RelayRouter', mutating: ['transact', 'swap'], receive: true },
   // Pool's only state-changing entry points are the proof-checked transact and swap. A Vault obeys only its Pool
   // (the swap calls included), except sweepFees: anyone may call it, it takes no argument and only sends accrued fees
   // to the fixed fee recipient. Its receive accepts the native coin only from the fixed wrapped native coin, in the

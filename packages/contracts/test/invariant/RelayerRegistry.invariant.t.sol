@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {IUniswapV3PoolOracle} from "../../src/interfaces/IUniswapV3PoolOracle.sol";
 import {RelayerRegistry} from "../../src/RelayerRegistry.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
 import {RelayerRegistryHandler} from "./RelayerRegistryHandler.sol";
@@ -16,7 +17,12 @@ contract RelayerRegistryInvariantTest is Test {
 
     function setUp() public {
         token = new MockERC20();
-        registry = new RelayerRegistry(address(token), MIN_STAKE, 7 days);
+        registry = new RelayerRegistry(
+            address(token),
+            MIN_STAKE,
+            7 days,
+            RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
         handler = new RelayerRegistryHandler(registry, token, 4);
         targetContract(address(handler));
     }

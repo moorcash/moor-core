@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {IUniswapV3PoolOracle} from "../src/interfaces/IUniswapV3PoolOracle.sol";
 import {RelayerRegistry} from "../src/RelayerRegistry.sol";
 import {ISanctionsOracle} from "../src/interfaces/ISanctionsOracle.sol";
 import {Pool} from "../src/pool/Pool.sol";
@@ -28,7 +29,9 @@ contract NoPrivilegedPowersTest is Test {
     function setUp() public {
         token = new MockERC20();
         address depositor = makeAddr("depositor");
-        relayers = new RelayerRegistry(address(token), 1, 7 days);
+        relayers = new RelayerRegistry(
+            address(token), 1, 7 days, RelayerRegistry.BurnConfig(IUniswapV3PoolOracle(address(0)), address(0), 0, 0)
+        );
 
         address[] memory poolTokens = new address[](1);
         poolTokens[0] = address(token);
