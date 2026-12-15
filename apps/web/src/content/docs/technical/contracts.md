@@ -27,10 +27,11 @@ Each Vault holds one token, and only its Pool can move it. Keeping tokens apart 
 
 ## Private Swap
 
-A Private Swap goes through MOOR's swap adapter, set for each chain when MOOR is deployed there. The Vault hands it the input, and the adapter trades through the Uniswap pools your route names, in the same transaction, so the swap is instant:
+A Private Swap goes through MOOR's swap adapter, set for each chain when MOOR is deployed there. The Vault hands it the input, and the adapter trades through the venues your route names, in the same transaction, so the swap is instant:
 
 - **Uniswap v2, v3 and v4.** Each hop of a route can use a v2 pair, a v3 pool or a v4 pool, and one route can mix them. The adapter finds v2 and v3 pools through Uniswap's own factories and v4 pools by their key in Uniswap's pool manager.
-- **No v4 hooks.** v4 pools with hooks are never used: a hook runs its own code during the swap and could take part of it. Allowing some hooked pools would take a vote.
+- **Any other venue.** A route can also call any other contract: a launchpad's bonding curve for a token that has not graduated yet, or a v4 pool with a hook through Uniswap's own router. These calls run in a small contract the adapter creates for that one swap and never uses again. It gets exactly the swap's input, has no power over any MOOR contract, and may not call the swap's own vaults or the adapter. The app builds such routes for Pons, the largest launchpad on Robinhood Chain, and for tokens that graduated from it. Other venues need only a change in the app, not in the contracts.
+- **Plain v4 hops skip hooks.** When a route names a v4 pool directly, the adapter uses only pools with no hook. A hooked pool is reached only through a route of calls, which your minimum bounds like every other route.
 - **Your minimum holds.** The adapter checks what actually reached the output Vault against your minimum and reverts the whole swap below it. A pool that takes less than the full input also reverts the swap, so nothing is left behind in the adapter.
 - **Quotes stay on chain.** The app prices routes by asking Uniswap's quoter contracts through your RPC, never a price service, which would see what you are about to trade.
 

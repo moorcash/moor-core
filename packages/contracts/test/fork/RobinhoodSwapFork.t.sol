@@ -14,9 +14,42 @@ import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {IPoolManager, IUniswapV2Factory, IUniswapV3Factory} from "../../src/interfaces/IUniswap.sol";
 import {Pool} from "../../src/pool/Pool.sol";
+import {RouteExecutor} from "../../src/pool/RouteExecutor.sol";
 import {SwapAdapter} from "../../src/pool/SwapAdapter.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {VaultFactory} from "../../src/pool/VaultFactory.sol";
+
+/// @dev Pons V2's per-token bonding curve, as its bytecode's selectors and a simulated buy show (2026-12-16).
+interface IPonsCurve {
+    function token() external view returns (address);
+    function graduated() external view returns (bool);
+    function buy(uint256 quoteIn, uint256 minOut, address recipient) external payable returns (uint256);
+    function sell(uint256 tokenIn, uint256 minOut, address recipient) external returns (uint256);
+}
+
+struct V4PoolKey {
+    address currency0;
+    address currency1;
+    uint24 fee;
+    int24 tickSpacing;
+    address hooks;
+}
+
+struct V4ExactInputSingle {
+    V4PoolKey poolKey;
+    bool zeroForOne;
+    uint128 amountIn;
+    uint128 amountOutMinimum;
+    bytes hookData;
+}
+
+interface IUniversalRouter {
+    function execute(bytes calldata commands, bytes[] calldata inputs, uint256 deadline) external payable;
+}
+
+interface IPermit2 {
+    function approve(address token, address spender, uint160 amount, uint48 expiration) external;
+}
 
 /// @dev Accepts every proof: these tests exercise the Pool, vaults and adapter against live Uniswap pools, not the
 ///      circuit, whose proofs are covered by the fixture tests.
@@ -41,6 +74,15 @@ contract RobinhoodSwapForkTest is Test {
     uint24 internal constant V2 = 0x800000;
     uint24 internal constant V4 = 0x900000;
     uint24 internal constant V4_NATIVE = 0xA00000;
+    uint24 internal constant CALLS = 0xC00000;
+    uint256 internal constant NONE = type(uint256).max;
+    /// @dev A Pons V2 bonding curve quoted in native ETH, not graduated when checked on 2026-12-16 (3.5 of 4.2 ETH).
+    address internal constant PONS_CURVE = 0x4EE248f645077d47d14c588F806619AD91d7F96A;
+    /// @dev ANNUM, a Pons V2 token that graduated into a hooked v4 pool, and the Pons hook, Universal Router and Permit2.
+    address internal constant ANNUM = 0x5a26A63f9b33d67Dd1d0cf5D947A86222eB3ab3c;
+    address internal constant PONS_HOOK = 0xE5e702641Ea86F4ae6cC3cDaeD2B886f976Be044;
+    address internal constant UNIVERSAL_ROUTER = 0x8876789976dEcBfCbBbe364623C63652db8C0904;
+    address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     uint256 internal constant FIELD_SIZE = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     bool internal forked;
@@ -208,6 +250,112 @@ contract RobinhoodSwapForkTest is Test {
         emit log_named_uint("AAPL vault", aapl);
         emit log_named_uint("PONS vault", pons);
         emit log_named_uint("USDG vault", usdg);
+    }
+
+    // ---- Launchpad curves through a calls hop ----
+
+    /// @dev Buys a Pons V2 curve token with ETH through a calls hop, sells it back, then buys it through the Pool,
+    ///      which creates the token's vault. Skipped once the curve has graduated.
+    function test_ponsCurveBuyAndSellThroughCallsHops() public {
+        if (!forked) return;
+        IPonsCurve curve = IPonsCurve(PONS_CURVE);
+        if (curve.graduated()) {
+            emit log("the curve graduated; nothing to test");
+            return;
+        }
+        address meme = curve.token();
+        uint256 bought = _swap(_callsPath(WETH, _ponsBuy(), meme), 0.001 ether);
+        emit log_named_uint("tokens for 0.001 ETH on the Pons V2 curve", bought);
+        assertGt(bought, 0);
+        IERC20Minimal(meme).approve(address(adapter), bought);
+        uint256 back = adapter.exactInput(
+            ISwapRouter02.ExactInputParams(_callsPath(meme, _ponsSell(meme), WETH), address(this), bought, 1)
+        );
+        emit log_named_uint("WETH back from selling them", back);
+        assertGt(back, 0);
+        assertLt(back, 0.001 ether);
+        assertEq(IERC20Minimal(WETH).balanceOf(address(adapter)), 0);
+
+        _depositEth(1 ether);
+        uint256 credited = _poolSwap(address(0), meme, 0.01 ether, _callsPath(WETH, _ponsBuy(), meme));
+        assertEq(pool.vaultOf(meme).backed(), credited);
+        assertEq(IERC20Minimal(meme).balanceOf(address(pool.vaultOf(meme))), credited);
+    }
+
+    /// @dev A Pons V2 token that graduated (PoolGraduated, 2026-12-16) trades in a hooked v4 pool, which the typed v4
+    ///      hops refuse; a calls hop reaches it through Uniswap's Universal Router, buying and selling.
+    function test_graduatedPonsTokenThroughTheUniversalRouter() public {
+        if (!forked) return;
+        uint256 amount = 0.001 ether;
+        bytes memory buy = _v4Swap(true, amount);
+        RouteExecutor.Call[][] memory options = new RouteExecutor.Call[][](1);
+        options[0] = new RouteExecutor.Call[](2);
+        options[0][0] = RouteExecutor.Call(WETH, 0, abi.encodeCall(IWETH9.withdraw, (0)), 4, NONE, false);
+        options[0][1] = RouteExecutor.Call(UNIVERSAL_ROUTER, 0, buy, NONE, NONE, true);
+        uint256 got = _swap(_callsPath(WETH, options, ANNUM), amount);
+        emit log_named_uint("ANNUM for 0.001 ETH (hooked v4, Universal Router)", got);
+        assertGt(got, 0);
+
+        options[0] = new RouteExecutor.Call[](3);
+        options[0][0] = RouteExecutor.Call(
+            ANNUM, 0, abi.encodeCall(IERC20Minimal.approve, (PERMIT2, type(uint256).max)), NONE, NONE, false
+        );
+        options[0][1] = RouteExecutor.Call(
+            PERMIT2,
+            0,
+            abi.encodeCall(IPermit2.approve, (ANNUM, UNIVERSAL_ROUTER, type(uint160).max, type(uint48).max)),
+            NONE,
+            NONE,
+            false
+        );
+        options[0][2] = RouteExecutor.Call(UNIVERSAL_ROUTER, 0, _v4Swap(false, got), NONE, NONE, false);
+        IERC20Minimal(ANNUM).approve(address(adapter), got);
+        uint256 back =
+            adapter.exactInput(ISwapRouter02.ExactInputParams(_callsPath(ANNUM, options, WETH), address(this), got, 1));
+        emit log_named_uint("WETH back (hooked v4, Universal Router)", back);
+        assertGt(back, 0);
+        assertEq(IERC20Minimal(WETH).balanceOf(address(adapter)), 0);
+    }
+
+    /// @dev Universal Router V4_SWAP: exact-input single on the ETH/ANNUM pool (fee 0, tick spacing 200, Pons hook),
+    ///      then settle the input and take the output to the caller (the clone).
+    function _v4Swap(bool ethIn, uint256 amountIn) internal view returns (bytes memory) {
+        V4PoolKey memory key = V4PoolKey(address(0), ANNUM, 0, 200, PONS_HOOK);
+        bytes memory actions = abi.encodePacked(uint8(0x06), uint8(0x0c), uint8(0x0f));
+        bytes[] memory params = new bytes[](3);
+        params[0] = abi.encode(V4ExactInputSingle(key, ethIn, uint128(amountIn), 0, ""));
+        (address payIn, address takeOut) = ethIn ? (address(0), ANNUM) : (ANNUM, address(0));
+        params[1] = abi.encode(payIn, amountIn);
+        params[2] = abi.encode(takeOut, uint256(0));
+        bytes[] memory inputs = new bytes[](1);
+        inputs[0] = abi.encode(actions, params);
+        return abi.encodeCall(IUniversalRouter.execute, (abi.encodePacked(uint8(0x10)), inputs, block.timestamp + 600));
+    }
+
+    function _ponsBuy() internal pure returns (RouteExecutor.Call[][] memory options) {
+        options = new RouteExecutor.Call[][](1);
+        options[0] = new RouteExecutor.Call[](2);
+        options[0][0] = RouteExecutor.Call(WETH, 0, abi.encodeCall(IWETH9.withdraw, (0)), 4, NONE, false);
+        options[0][1] =
+            RouteExecutor.Call(PONS_CURVE, 0, abi.encodeCall(IPonsCurve.buy, (0, 1, address(0))), 4, 68, true);
+    }
+
+    function _ponsSell(address meme) internal pure returns (RouteExecutor.Call[][] memory options) {
+        options = new RouteExecutor.Call[][](1);
+        options[0] = new RouteExecutor.Call[](2);
+        options[0][0] =
+            RouteExecutor.Call(meme, 0, abi.encodeCall(IERC20Minimal.approve, (PONS_CURVE, 0)), 36, NONE, false);
+        options[0][1] =
+            RouteExecutor.Call(PONS_CURVE, 0, abi.encodeCall(IPonsCurve.sell, (0, 1, address(0))), 4, 68, false);
+    }
+
+    function _callsPath(address tokenIn, RouteExecutor.Call[][] memory options, address tokenOut)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        bytes memory route = abi.encode(options);
+        return abi.encodePacked(tokenIn, CALLS, uint24(route.length), route, tokenOut);
     }
 
     // ---- helpers ----

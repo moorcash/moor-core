@@ -81,15 +81,19 @@ export function encodeV3Path(tokens: readonly bigint[], fees: readonly number[])
 export type SwapHop =
   | { version: 2 }
   | { version: 3; fee: number }
-  | { version: 4; fee: number; tickSpacing: number; native?: boolean };
+  | { version: 4; fee: number; tickSpacing: number; native?: boolean }
+  /** Arbitrary calls run in a RouteExecutor clone: `route` is abi.encode(Call[][]), the options tried in order. */
+  | { version: 'calls'; route: Uint8Array };
 
 const V2_HOP = 0x800000;
 const V4_HOP = 0x900000;
 const V4_NATIVE_HOP = 0xa00000;
+const CALLS_HOP = 0xc00000;
 
 /**
- * A SwapAdapter path: tokens[0], then per hop a 3-byte field, for v4 a 3-byte tick spacing (two's complement), and
- * the next token. An all-v3 route encodes exactly as encodeV3Path.
+ * A SwapAdapter path: tokens[0], then per hop a 3-byte field, for v4 a 3-byte tick spacing (two's complement), for a
+ * calls hop a 3-byte length and the encoded route, and the next token. An all-v3 route encodes exactly as
+ * encodeV3Path.
  */
 export function encodeSwapPath(tokens: readonly bigint[], hops: readonly SwapHop[]): Uint8Array {
   if (tokens.length < 2 || hops.length !== tokens.length - 1) {
@@ -99,6 +103,12 @@ export function encodeSwapPath(tokens: readonly bigint[], hops: readonly SwapHop
   hops.forEach((hop, i) => {
     if (hop.version === 2) {
       parts.push(bigIntToBytesBE(BigInt(V2_HOP), 3));
+    } else if (hop.version === 'calls') {
+      if (hop.route.length === 0 || hop.route.length >= 1 << 24)
+        throw new RangeError('a calls hop route must be 1 to 2^24 - 1 bytes');
+      parts.push(bigIntToBytesBE(BigInt(CALLS_HOP), 3));
+      parts.push(bigIntToBytesBE(BigInt(hop.route.length), 3));
+      parts.push(hop.route);
     } else {
       if (!Number.isInteger(hop.fee) || hop.fee < 0 || hop.fee > 1_000_000)
         throw new RangeError('a pool fee is at most 1,000,000 (100%)');

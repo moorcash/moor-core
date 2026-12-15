@@ -1,6 +1,7 @@
 import type { ChainId, Symbol } from './market';
 import { LOCAL_CHAIN, type LocalChain } from './localChain';
 import { NETWORKS } from './onchain';
+import { ROBINHOOD_UNISWAP } from './robinhoodVenues';
 
 /**
  * Everything the private engine needs about one deployed MOOR pool. A chain is live (its Deposit, Send, Withdraw and
@@ -22,6 +23,10 @@ export type SwapVenue =
       quoter: `0x${string}`;
       v2Router: `0x${string}`;
       v4Quoter: `0x${string}`;
+      /** Launchpad routes (launchpads.ts): Pons V2, reached on its curve or, once graduated, through these two. */
+      universalRouter: `0x${string}`;
+      permit2: `0x${string}`;
+      pons: { factory: `0x${string}`; hook: `0x${string}` };
     };
 
 export type PoolChain = {
@@ -70,18 +75,6 @@ const provingBase = (() => {
 const ROBINHOOD_CONFIRMATIONS = 600n;
 /** About three hours of blocks per request; the public node answers ranges this wide when few logs match. */
 const ROBINHOOD_PAGE = 100_000n;
-
-/**
- * Uniswap's quoters on Robinhood Chain (developers.uniswap.org; checked on chain 2026-12-16: QuoterV2 and SwapRouter02
- * share the v3 factory, Router02's factory is the v2 factory SwapRouter02 names, V4Quoter's poolManager is the v4
- * PoolManager the SwapAdapter uses).
- */
-export const ROBINHOOD_UNISWAP = {
-  quoter: '0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7',
-  v2Router: '0x89e5db8b5aa49aa85ac63f691524311aeb649eba',
-  v4Quoter: '0x8dc178efb8111bb0973dd9d722ebeff267c98f94',
-  weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73',
-} as const;
 
 function robinhood(): PoolChain | null {
   const pool = address(env.VITE_MOOR_POOL_ROBINHOOD);

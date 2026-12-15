@@ -45,6 +45,9 @@ const contracts = [
   // SwapAdapter (ADR-0047) swaps only what its caller pays in and pays only the recipient the caller names. Its
   // callbacks pay only the v3 pool it is swapping with and run only for the v4 pool manager; its receive accepts the
   // native coin only from the wrapped native coin and the pool manager.
+  // RouteExecutor (ADR-0047) is cloned for one calls hop and dropped: run answers only the SwapAdapter, attempt only the
+  // clone itself, and receive takes the native coin a venue pays out, which run wraps and hands back.
+  { name: 'RouteExecutor', mutating: ['run', 'attempt'], receive: true },
   {
     name: 'SwapAdapter',
     mutating: ['exactInput', 'uniswapV3SwapCallback', 'unlockCallback', ...upgradeable],

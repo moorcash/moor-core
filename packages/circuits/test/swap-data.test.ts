@@ -59,6 +59,14 @@ describe('swap data', () => {
       encodeSwapPath(tokens.slice(0, 2), [{ version: 4, fee: 3000, tickSpacing: 0 }]),
     ).toThrow(RangeError);
     expect(() => encodeSwapPath(tokens.slice(0, 2), [])).toThrow(RangeError);
+    // A calls hop: field, 3-byte length, the route bytes, then the next token.
+    expect(
+      hex(
+        encodeSwapPath(tokens.slice(0, 2), [
+          { version: 'calls', route: new Uint8Array([0xab, 0xcd]) },
+        ]),
+      ),
+    ).toBe(`0x${'22'.repeat(20)}c00000000002abcd${'33'.repeat(20)}`);
   });
 
   // Known answer from `cast abi-encode "f((address,uint128,bytes,uint256,bytes32))"` (Foundry), the encoding

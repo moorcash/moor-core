@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PublicClient } from 'viem';
 
 import { isListed, tokenInfo, tokensFor } from '../src/lib/market';
+import { ponsCalls } from '../src/private/launchpads';
 import { bestRoute, hopLabel } from '../src/private/route';
 import {
   addCustomToken,
@@ -148,5 +149,65 @@ describe('swap routes', () => {
         10n,
       ),
     ).toBeNull();
+  });
+});
+
+describe('launchpad routes', () => {
+  const venue = {
+    weth: WETH,
+    pons: {
+      factory: '0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e',
+      hook: '0xe5e702641ea86f4ae6cc3cdaed2b886f976be044',
+    },
+    universalRouter: '0x8876789976decbfcbbbe364623c63652db8c0904',
+    permit2: '0x000000000022D473030F116dDEE9F6B43aC78BA3',
+  } as const;
+  const curve = '0x4ee248f645077d47d14c588f806619ad91d7f96a';
+  const NONE = 2n ** 256n - 1n;
+
+  it('buys on a Pons curve with the unwrapped amount, paying the clone', () => {
+    const [unwrap, buy] = ponsCalls(venue, PONS, { curve, graduated: false, quote: WETH }, true);
+    expect(unwrap).toMatchObject({
+      target: WETH,
+      amountOffset: 4n,
+      selfOffset: NONE,
+      valueIsAmount: false,
+    });
+    // buy(quoteIn, minOut, recipient): the amount at byte 4, the clone's address at byte 68, the amount as value.
+    expect(buy).toMatchObject({
+      target: curve,
+      amountOffset: 4n,
+      selfOffset: 68n,
+      valueIsAmount: true,
+    });
+    expect(buy!.data.slice(0, 10)).toBe('0x59a87bc1');
+  });
+
+  it('sells on a Pons curve after approving exactly the amount', () => {
+    const [approve, sell] = ponsCalls(venue, PONS, { curve, graduated: false, quote: WETH }, false);
+    expect(approve).toMatchObject({ target: PONS, amountOffset: 36n });
+    expect(sell).toMatchObject({
+      target: curve,
+      amountOffset: 4n,
+      selfOffset: 68n,
+      valueIsAmount: false,
+    });
+    expect(sell!.data.slice(0, 10)).toBe('0xd04c6983');
+  });
+
+  it('reaches a graduated token through the Universal Router, its amount found inside the nested call', () => {
+    const calls = ponsCalls(venue, PONS, { curve, graduated: true, quote: WETH }, true);
+    expect(calls).toHaveLength(2);
+    const router = calls[1]!;
+    expect(router.target).toBe(venue.universalRouter);
+    expect(router.valueIsAmount).toBe(true);
+    expect(router.amountOffset).not.toBe(NONE);
+    const word = router.data.slice(
+      2 + Number(router.amountOffset) * 2,
+      2 + Number(router.amountOffset) * 2 + 64,
+    );
+    expect(BigInt(`0x${word}`)).toBe(BigInt(`0x${'a1'.repeat(15)}`));
+    // Selling a graduated token goes through Permit2 first.
+    expect(ponsCalls(venue, PONS, { curve, graduated: true, quote: WETH }, false)).toHaveLength(3);
   });
 });

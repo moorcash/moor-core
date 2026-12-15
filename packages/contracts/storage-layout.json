@@ -250,6 +250,12 @@
         "slot": "3",
         "offset": 0,
         "type": "contract IWETH9"
+      },
+      {
+        "label": "routeExecutor",
+        "slot": "4",
+        "offset": 0,
+        "type": "contract RouteExecutor"
       }
     ]
   }

@@ -18,22 +18,29 @@ import {
 } from "../interfaces/IUniswap.sol";
 import {SafeTransfer} from "../libraries/SafeTransfer.sol";
 import {GovernedUpgradeable} from "../governance/GovernedUpgradeable.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+import {RouteExecutor} from "./RouteExecutor.sol";
 
-/// @title SwapAdapter: one exact-input router over Uniswap v2, v3 and v4 (ADR-0047)
+/// @title SwapAdapter: one exact-input router over Uniswap v2, v3, v4 and any other venue (ADR-0047)
 /// @notice The router every vault calls for a Private Swap. It keeps SwapRouter02's `exactInput` call, so the vaults and
-///         the Pool did not change, and routes each hop of the path to the Uniswap version the hop names, the v2 pair,
-///         v3 pool or v4 pool of the chain's official deployments. Multi-hop paths may mix versions.
+///         the Pool did not change, and routes each hop of the path to what the hop names: a v2 pair, v3 pool or
+///         hook-less v4 pool of the chain's official Uniswap deployments, or a "calls" hop that runs arbitrary calls
+///         against any other venue (a launchpad bonding curve, a hooked v4 pool through Uniswap's router, an
+///         aggregator) inside a `RouteExecutor` clone made for that hop alone. Multi-hop paths may mix them.
 ///
 ///         Path: the first token (20 bytes), then per hop a 3-byte field F, for v4 a 3-byte tick spacing, and the
 ///         hop's output token (20 bytes). A plain Uniswap v3 path is a valid path:
 ///         - F < 0x800000: a v3 hop with fee tier F;
 ///         - F == 0x800000: a v2 hop (the pair's fixed 0.30% fee);
 ///         - F == 0x900000 | fee: a v4 hop through the hook-less pool (fee, tick spacing) of the two tokens;
-///         - F == 0xA00000 | fee: the same, but the hop's wrapped native end is the native coin in the v4 pool key.
+///         - F == 0xA00000 | fee: the same, but the hop's wrapped native end is the native coin in the v4 pool key;
+///         - F == 0xC00000: a calls hop, followed by a 3-byte length L and L bytes of `abi.encode(Call[][])` (the
+///           options the executor tries in order) before the hop's output token.
 ///         The path's tokens are always ERC-20s; the wrapped native coin stands for the native coin.
 ///
-///         v4 pools with hooks are refused: a hook can run any code during the swap and take part of it. Letting some
-///         through is left to a governance vote (ADR-0047).
+///         The typed v4 hops use only pools with no hooks, since a hook can run any code during the swap. A calls hop
+///         can reach anything, hooked pools included: the user's own route, bounded by the user's minimum, which the
+///         output vault checks against what actually arrives (ADR-0047).
 ///
 ///         Safety: the caller pays in by `transferFrom` of exactly `amountIn`; every hop's output is measured as a
 ///         balance change, never trusted from a return value; the final output is measured at the recipient and must
@@ -52,11 +59,13 @@ contract SwapAdapter is GovernedUpgradeable, ISwapRouter02, IUniswapV3SwapCallba
         IUniswapV3Factory v3Factory;
         IPoolManager poolManager;
         IWETH9 wrappedNative;
+        RouteExecutor routeExecutor;
     }
 
     uint24 public constant V2_HOP = 0x800000;
     uint24 public constant V4_HOP = 0x900000;
     uint24 public constant V4_NATIVE_HOP = 0xA00000;
+    uint24 public constant CALLS_HOP = 0xC00000;
     uint24 private constant KIND_MASK = 0xF00000;
     uint24 private constant FEE_MASK = 0x0FFFFF;
     /// @dev TickMath's MIN_SQRT_RATIO + 1 and MAX_SQRT_RATIO - 1 (v3), the same bounds as v4's MIN/MAX_SQRT_PRICE.
@@ -68,6 +77,8 @@ contract SwapAdapter is GovernedUpgradeable, ISwapRouter02, IUniswapV3SwapCallba
     bool private transient _entered;
     /// @dev The v3 pool of the hop being swapped, the only address whose callback is paid; cleared once paid.
     address private transient _v3Pool;
+    /// @dev Input of the first hop a calls hop did not spend, returned to the caller at the end.
+    uint256 private transient _unspent;
 
     error Reentrancy();
     error InvalidAddress();
@@ -107,6 +118,7 @@ contract SwapAdapter is GovernedUpgradeable, ISwapRouter02, IUniswapV3SwapCallba
         $.v3Factory = v3Factory_;
         $.poolManager = poolManager_;
         $.wrappedNative = wrappedNative_;
+        $.routeExecutor = new RouteExecutor(address(this), wrappedNative_);
     }
 
     /// @notice Accepts the native coin only from the wrapped native coin (an unwrap) and the v4 pool manager (a take).
@@ -133,6 +145,11 @@ contract SwapAdapter is GovernedUpgradeable, ISwapRouter02, IUniswapV3SwapCallba
         return _storage().wrappedNative;
     }
 
+    /// @notice The implementation every calls hop clones.
+    function routeExecutor() external view returns (RouteExecutor) {
+        return _storage().routeExecutor;
+    }
+
     /// @notice Swaps exactly `amountIn` of the path's first token, pulled from the caller, along the path and pays the
     ///         last token to `recipient`. Reverts unless the recipient's balance rose by at least `amountOutMinimum`.
     /// @return amountOut What the recipient's balance of the last token rose by.
@@ -149,13 +166,25 @@ contract SwapAdapter is GovernedUpgradeable, ISwapRouter02, IUniswapV3SwapCallba
         bytes calldata path = params.path;
         if (path.length < 43) revert InvalidPath();
 
-        address token = address(bytes20(path[:20]));
+        address first = address(bytes20(path[:20]));
+        address token = first;
         uint256 amount = _measuredIn(token, msg.sender, params.amountIn);
         uint256 offset = 20;
         while (offset < path.length) {
             if (path.length < offset + 23) revert InvalidPath();
             uint24 field = uint24(bytes3(path[offset:offset + 3]));
             offset += 3;
+            if (field == CALLS_HOP) {
+                if (path.length < offset + 3) revert InvalidPath();
+                uint256 length = uint24(bytes3(path[offset:offset + 3]));
+                offset += 3;
+                if (path.length < offset + length + 20) revert InvalidPath();
+                address out = address(bytes20(path[offset + length:offset + length + 20]));
+                amount = _callsHop(token, out, amount, path[offset:offset + length], recipient, offset == 26);
+                offset += length + 20;
+                token = out;
+                continue;
+            }
             int24 tickSpacing;
             if (field & KIND_MASK == V4_HOP || field & KIND_MASK == V4_NATIVE_HOP) {
                 if (path.length < offset + 23) revert InvalidPath();
@@ -168,6 +197,11 @@ contract SwapAdapter is GovernedUpgradeable, ISwapRouter02, IUniswapV3SwapCallba
             token = next;
         }
 
+        uint256 unspent = _unspent;
+        if (unspent != 0) {
+            _unspent = 0;
+            first.safeTransfer(msg.sender, unspent);
+        }
         uint256 before = IERC20Minimal(token).balanceOf(recipient);
         token.safeTransfer(recipient, amount);
         amountOut = IERC20Minimal(token).balanceOf(recipient) - before;
@@ -215,6 +249,38 @@ contract SwapAdapter is GovernedUpgradeable, ISwapRouter02, IUniswapV3SwapCallba
         uint256 amountOut = uint256(uint128(received));
         manager.take(currencyOut, address(this), amountOut);
         return abi.encode(amountOut);
+    }
+
+    /// @dev A calls hop: a fresh executor clone gets exactly `amountIn`, runs the route's first option that succeeds and
+    ///      hands back all it holds of both tokens. Returns this adapter's measured gain of `tokenOut`. What the route
+    ///      did not spend of the path's first token goes back to the caller at the end; unspent input of a later hop
+    ///      reverts, since only the first token has somewhere to go back to.
+    function _callsHop(
+        address tokenIn,
+        address tokenOut,
+        uint256 amountIn,
+        bytes calldata route,
+        address recipient,
+        bool firstHop
+    ) private returns (uint256 amountOut) {
+        if (amountIn == 0) revert ZeroOutput();
+        if (tokenIn == tokenOut) revert InvalidPath();
+        RouteExecutor.Call[][] memory options = abi.decode(route, (RouteExecutor.Call[][]));
+        address[] memory forbidden = new address[](2);
+        forbidden[0] = msg.sender;
+        forbidden[1] = recipient;
+        uint256 inBefore = IERC20Minimal(tokenIn).balanceOf(address(this)) - amountIn;
+        uint256 outBefore = IERC20Minimal(tokenOut).balanceOf(address(this));
+        address executor = Clones.clone(address(_storage().routeExecutor));
+        tokenIn.safeTransfer(executor, amountIn);
+        RouteExecutor(payable(executor)).run(tokenIn, tokenOut, forbidden, options);
+        amountOut = IERC20Minimal(tokenOut).balanceOf(address(this)) - outBefore;
+        if (amountOut == 0) revert ZeroOutput();
+        uint256 leftover = IERC20Minimal(tokenIn).balanceOf(address(this)) - inBefore;
+        if (leftover != 0) {
+            if (!firstHop) revert PartialFill(amountIn, amountIn - leftover);
+            _unspent = leftover;
+        }
     }
 
     /// @dev Pulls `amount` and returns what actually arrived.

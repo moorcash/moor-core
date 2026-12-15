@@ -7,8 +7,8 @@ import { zeroAddress, type Address, type PublicClient } from 'viem';
  * single-hop pool of v2, v3 and hook-less v4 at the usual fee tiers is quoted, and when neither side is the wrapped
  * native coin, each two-hop route through it as well. The highest output wins.
  *
- * v4 pools are tried only at the standard fee and tick-spacing pairs and with no hooks, the only v4 pools the
- * SwapAdapter routes to; a pool at an unusual fee is not found.
+ * Typed v4 hops are tried only at the fee and tick-spacing pairs below and with no hooks; a pool at an unusual fee is
+ * not found here. Hooked pools and launchpad curves come from launchpads.ts, as calls hops.
  */
 export type UniswapVenue = {
   weth: Address;
@@ -30,11 +30,17 @@ export type Route = {
 };
 
 const V3_FEES = [100, 500, 3000, 10_000] as const;
+/**
+ * The standard v4 fee and tick-spacing pairs, plus the two Pools.trade launches its tokens into (0.25% with tick spacing
+ * 25 or 60, no hook; checked on chain 2026-12-16).
+ */
 const V4_POOLS = [
   { fee: 100, tickSpacing: 1 },
   { fee: 500, tickSpacing: 10 },
   { fee: 3000, tickSpacing: 60 },
   { fee: 10_000, tickSpacing: 200 },
+  { fee: 2500, tickSpacing: 25 },
+  { fee: 2500, tickSpacing: 60 },
 ] as const;
 
 const QUOTER_V2_ABI = [
@@ -207,6 +213,7 @@ const best = (legs: Leg[]): Leg | null =>
   legs.reduce<Leg | null>((top, leg) => (!top || leg.amountOut > top.amountOut ? leg : top), null);
 
 export function hopLabel(hop: SwapHop): string {
+  if (hop.version === 'calls') return 'a launchpad route';
   if (hop.version === 2) return 'v2';
   const percent = `${(hop.fee / 10_000)
     .toFixed(hop.fee % 100 === 0 ? 2 : 4)

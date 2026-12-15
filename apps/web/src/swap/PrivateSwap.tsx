@@ -308,8 +308,9 @@ function PrivateSwapForm() {
             </p>
           ) : (
             <p>
-              Quotes come straight from Uniswap's v2, v3 and v4 contracts on this chain, read
-              through your own RPC, so no price service learns what you are about to trade.
+              Quotes come straight from the contracts on this chain, Uniswap's pools and Pons
+              launchpad curves, read through your own RPC, so no price service learns what you are
+              about to trade.
               {quote?.route ? ` Route: ${quote.route}.` : ''}
             </p>
           )}

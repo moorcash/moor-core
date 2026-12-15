@@ -28,7 +28,8 @@ The contracts and circuits have their own test suites, which do not replace a re
 - **Fees go to one address.** MOOR fees sit in each vault apart from user funds, and the current contracts can only send them to one fixed address.
 - **Any token can come in, honest or not.** Anyone can bring any token into MOOR, and its vault is created with no review. A token's contract can be written to charge fees on transfers, shrink balances, block addresses or simply be worthless, and its name can copy a famous one. Whatever it does stays inside that token's vault: it cannot reach ETH, USDG or any other token's funds. The app labels every token MOOR does not list with part of its address and warns before you move it.
 - **A token few people hold hides you less.** Each token's holders form their own crowd. If only a handful of deposits and swaps have brought a token in, a deposit and a later withdrawal of it are easy to link. The app shows when a token's crowd is small.
-- **Swaps use Uniswap's pools as they are.** A Private Swap trades through Uniswap v2, v3 and v4 pools that MOOR does not run. A thin pool gives a bad price; your minimum stops the swap from filling below it. v4 pools with hooks are never used.
+- **Swaps use other people's markets as they are.** A Private Swap trades through Uniswap pools and launchpad curves that MOOR does not run. A thin pool or curve gives a bad price, a launchpad can tax early buyers or cap a buy, and a hooked pool runs its own code; your minimum stops the swap from filling below it, and whatever goes wrong stays with the tokens of that swap.
+- **A route is code you choose.** A swap through a launchpad or a hooked pool runs a list of calls in a throwaway contract that holds only that swap's input. It cannot reach MOOR's vaults or anyone else's funds, but a wrong or hostile route can lose that input; the app builds routes only from contracts it has checked.
 
 More detail: [Contracts](/docs/technical/contracts).
 

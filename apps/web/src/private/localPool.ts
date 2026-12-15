@@ -59,6 +59,7 @@ import {
 import { NO_ROUTE } from '../lib/market';
 import type { PoolChain, PoolToken } from '../lib/poolChains';
 import { addCustomToken, customTokenAt, customTokens, readToken } from '../lib/tokens';
+import { launchpadRoute } from './launchpads';
 import { bestRoute, type Route } from './route';
 import { markBypassing, wentThroughRouter } from '../lib/bypass';
 import { fromUnits, toUnits } from '../lib/units';
@@ -346,6 +347,14 @@ export async function openLocalPool(
   };
   const decimalsOf = (token: LocalToken) =>
     token === 'ETH' ? 18 : (poolTokens().find((t) => t.symbol === token)?.decimals ?? 18);
+  /** The pool's swap router, the SwapAdapter, read once: launchpad quotes simulate their path through it. */
+  let adapter: Promise<Address> | null = null;
+  const adapterAddress = () =>
+    (adapter ??= client.readContract({
+      address: pool.address,
+      abi: poolAbi,
+      functionName: 'swapRouter',
+    }));
   /** The route each pair and amount last quoted best at, so the swap takes the route its quote showed. */
   const bestRoutes = new Map<string, Route>();
   const routeKey = (from: LocalToken, to: LocalToken, entered: bigint) =>
@@ -850,13 +859,30 @@ export async function openLocalPool(
           args: [routerToken(from), routerToken(to), amountIn],
         });
       } else {
-        const route = await bestRoute(
-          quoteClient,
-          venue,
-          routerToken(from),
-          routerToken(to),
-          amountIn,
-        );
+        const typed = (a: Address, b: Address, amount: bigint) =>
+          bestRoute(quoteClient, venue, a, b, amount);
+        // Uniswap's plain pools, and a launchpad curve or hooked pool when either side is a Pons token; the higher
+        // output wins.
+        const [plain, launchpad] = await Promise.all([
+          typed(routerToken(from), routerToken(to), amountIn),
+          adapterAddress().then((adapter) =>
+            launchpadRoute(
+              quoteClient,
+              venue,
+              adapter,
+              routerToken(from),
+              routerToken(to),
+              amountIn,
+              typed,
+            ),
+          ),
+        ]);
+        const route =
+          plain && launchpad
+            ? launchpad.amountOut > plain.amountOut
+              ? launchpad
+              : plain
+            : (plain ?? launchpad);
         if (!route) throw new Error(NO_ROUTE);
         bestRoutes.set(routeKey(from, to, entered), route);
         amountOut = route.amountOut;

@@ -1,3 +1,4 @@
+import { ROBINHOOD_UNISWAP } from './robinhoodVenues';
 /**
  * Dev only: a local Anvil chain running a real MOOR pool on UNSAFE test keys, set up by `pnpm dev:chain`, which
  * writes these values to .env.development.local. Always null in a production build, so that network never shows.
@@ -20,17 +21,12 @@ export type LocalChain = {
    */
   swap:
     | { kind: 'test'; router: `0x${string}`; weth: `0x${string}` }
-    | {
-        kind: 'uniswap';
-        weth: `0x${string}`;
-        quoter: `0x${string}`;
-        v2Router: `0x${string}`;
-        v4Quoter: `0x${string}`;
-      }
+    | ({ kind: 'uniswap' } & typeof ROBINHOOD_UNISWAP)
     | null;
 };
 
 const env = import.meta.env;
+
 const address = (v: unknown) =>
   typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v.trim())
     ? (v.trim() as `0x${string}`)
@@ -43,7 +39,8 @@ function swapVenue(): LocalChain['swap'] {
   const v2Router = address(env.VITE_MOOR_V2_ROUTER_LOCAL);
   const v4Quoter = address(env.VITE_MOOR_V4_QUOTER_LOCAL);
   if (!weth) return null;
-  if (quoter && v2Router && v4Quoter) return { kind: 'uniswap', weth, quoter, v2Router, v4Quoter };
+  // A fork of Robinhood Chain: its own Uniswap and Pons contracts, at their Robinhood addresses.
+  if (quoter && v2Router && v4Quoter) return { kind: 'uniswap', ...ROBINHOOD_UNISWAP };
   return router ? { kind: 'test', router, weth } : null;
 }
 

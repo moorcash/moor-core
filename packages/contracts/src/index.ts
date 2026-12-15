@@ -1251,8 +1251,124 @@ export const vaultFactoryAbi = [
   },
 ] as const;
 
+export const routeExecutorAbi = [
+  {
+    type: 'constructor',
+    inputs: [
+      { name: 'adapter_', type: 'address', internalType: 'address' },
+      { name: 'wrappedNative_', type: 'address', internalType: 'contract IWETH9' },
+    ],
+    stateMutability: 'nonpayable',
+  },
+  { type: 'receive', stateMutability: 'payable' },
+  {
+    type: 'function',
+    name: 'NONE',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'adapter',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'address' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'attempt',
+    inputs: [
+      {
+        name: 'calls',
+        type: 'tuple[]',
+        internalType: 'struct RouteExecutor.Call[]',
+        components: [
+          { name: 'target', type: 'address', internalType: 'address' },
+          { name: 'value', type: 'uint256', internalType: 'uint256' },
+          { name: 'data', type: 'bytes', internalType: 'bytes' },
+          { name: 'amountOffset', type: 'uint256', internalType: 'uint256' },
+          { name: 'selfOffset', type: 'uint256', internalType: 'uint256' },
+          { name: 'valueIsAmount', type: 'bool', internalType: 'bool' },
+        ],
+      },
+      { name: 'forbidden', type: 'address[]', internalType: 'address[]' },
+      { name: 'amount', type: 'uint256', internalType: 'uint256' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'run',
+    inputs: [
+      { name: 'tokenIn', type: 'address', internalType: 'address' },
+      { name: 'tokenOut', type: 'address', internalType: 'address' },
+      { name: 'forbidden', type: 'address[]', internalType: 'address[]' },
+      {
+        name: 'options',
+        type: 'tuple[][]',
+        internalType: 'struct RouteExecutor.Call[][]',
+        components: [
+          { name: 'target', type: 'address', internalType: 'address' },
+          { name: 'value', type: 'uint256', internalType: 'uint256' },
+          { name: 'data', type: 'bytes', internalType: 'bytes' },
+          { name: 'amountOffset', type: 'uint256', internalType: 'uint256' },
+          { name: 'selfOffset', type: 'uint256', internalType: 'uint256' },
+          { name: 'valueIsAmount', type: 'bool', internalType: 'bool' },
+        ],
+      },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'wrappedNative',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract IWETH9' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'error',
+    name: 'ForbiddenTarget',
+    inputs: [{ name: 'target', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'NotAdapter',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'NotSelf',
+    inputs: [{ name: 'caller', type: 'address', internalType: 'address' }],
+  },
+  {
+    type: 'error',
+    name: 'OffsetOutOfRange',
+    inputs: [
+      { name: 'offset', type: 'uint256', internalType: 'uint256' },
+      { name: 'length', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'RouteFailed', inputs: [] },
+  {
+    type: 'error',
+    name: 'TokenCallFailed',
+    inputs: [{ name: 'token', type: 'address', internalType: 'address' }],
+  },
+] as const;
+
 export const swapAdapterAbi = [
   { type: 'receive', stateMutability: 'payable' },
+  {
+    type: 'function',
+    name: 'CALLS_HOP',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint24', internalType: 'uint24' }],
+    stateMutability: 'view',
+  },
   {
     type: 'function',
     name: 'UPGRADE_INTERFACE_VERSION',
@@ -1336,6 +1452,13 @@ export const swapAdapterAbi = [
   },
   {
     type: 'function',
+    name: 'routeExecutor',
+    inputs: [],
+    outputs: [{ name: '', type: 'address', internalType: 'contract RouteExecutor' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
     name: 'uniswapV3SwapCallback',
     inputs: [
       { name: 'amount0Delta', type: 'int256', internalType: 'int256' },
@@ -1408,6 +1531,15 @@ export const swapAdapterAbi = [
   },
   { type: 'error', name: 'ERC1967NonPayable', inputs: [] },
   { type: 'error', name: 'FailedCall', inputs: [] },
+  { type: 'error', name: 'FailedDeployment', inputs: [] },
+  {
+    type: 'error',
+    name: 'InsufficientBalance',
+    inputs: [
+      { name: 'balance', type: 'uint256', internalType: 'uint256' },
+      { name: 'needed', type: 'uint256', internalType: 'uint256' },
+    ],
+  },
   {
     type: 'error',
     name: 'InsufficientOutput',
