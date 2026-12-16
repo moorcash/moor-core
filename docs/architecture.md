@@ -291,7 +291,7 @@ avoid recording; nothing past preview may rely on it. Their shape may still chan
 `packages/contracts` contains experimental contracts; use them at your own risk. No contract has an owner, admin
 role, freeze, seize, pause or withdraw-only switch (ADR-0002), and `NoPrivilegedPowers.t.sol` probes for them. The
 Pool, every Vault, `RelayerRegistry` and `RelayRouter` are UUPS proxies that only `Governance` can upgrade, after a
-vote of MOOR holders who lock tokens to vote (1% of supply to propose, 7 days, 10% quorum) and a 14-day timelock; with
+vote of MOOR holders who lock tokens to vote (0.1% of supply to propose, 5 days, 10% quorum) and a 7-day timelock; with
 no token set, nobody can (ADR-0046). State lives in ERC-7201 namespaces checked by `scripts/check-storage-layout.mjs`.
 
 - `Pool` and `Vault`: the shielded pool of a chain and one vault per asset (ADR-0025, ADR-0030). The pool checks

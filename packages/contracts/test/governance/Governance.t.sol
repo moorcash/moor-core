@@ -7,7 +7,7 @@ import {Governance} from "../../src/governance/Governance.sol";
 import {IGovernanceToken} from "../../src/interfaces/IGovernanceToken.sol";
 import {CallRecorder, FlashVoter, MockGovernanceToken} from "../mocks/GovernanceMocks.sol";
 
-/// @notice ADR-0046 G2 to G4: votes by locking, the 1% / 7-day / 10% / 14-day rules, and no use before the token.
+/// @notice ADR-0046 G2 to G4: votes by locking, the 0.1% / 5-day / 10% / 7-day rules, and no use before the token.
 contract GovernanceTest is Test {
     uint256 internal constant SUPPLY = 1_000_000e18;
 
@@ -34,10 +34,10 @@ contract GovernanceTest is Test {
         assertEq(address(governance.token()), address(0));
         assertEq(governance.tokenSetter(), deployer);
         Governance.Parameters memory p = governance.parameters();
-        assertEq(p.proposalThresholdBps, 100);
+        assertEq(p.proposalThresholdBps, 10);
         assertEq(p.quorumBps, 1_000);
-        assertEq(p.votingPeriod, 7 days);
-        assertEq(p.timelockDelay, 14 days);
+        assertEq(p.votingPeriod, 5 days);
+        assertEq(p.timelockDelay, 7 days);
     }
 
     function test_withoutATokenNothingCanBeLockedOrProposed() public {
@@ -169,7 +169,7 @@ contract GovernanceTest is Test {
 
     function test_proposingNeedsOnePercentOfSupplyLocked() public {
         _setToken();
-        uint256 threshold = SUPPLY / 100;
+        uint256 threshold = SUPPLY / 1_000;
         _lock(alice, threshold - 1);
         (address[] memory targets, bytes[] memory calls) = _recordCall();
         vm.prank(alice);
@@ -181,8 +181,8 @@ contract GovernanceTest is Test {
         uint256 id = governance.propose(targets, calls, "record");
         Governance.Proposal memory p = governance.proposal(id);
         assertEq(p.proposer, alice);
-        assertEq(p.voteEnd, block.timestamp + 7 days);
-        assertEq(p.executableAt, block.timestamp + 21 days);
+        assertEq(p.voteEnd, block.timestamp + 5 days);
+        assertEq(p.executableAt, block.timestamp + 12 days);
         assertEq(p.quorum, SUPPLY / 10);
         assertEq(governance.unlockAt(alice), p.voteEnd);
     }

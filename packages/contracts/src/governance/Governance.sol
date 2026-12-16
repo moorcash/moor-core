@@ -16,9 +16,9 @@ import {SafeTransfer} from "../libraries/SafeTransfer.sol";
 ///         old one with the balance locked then.
 ///
 ///         A proposal is a list of calls. Its author must hold at least `proposalThresholdBps` of the token supply
-///         locked here (1% at deployment) and stays locked until its vote ends. The vote lasts `votingPeriod` (7 days).
+///         locked here (0.1% at deployment) and stays locked until its vote ends. The vote lasts `votingPeriod` (5 days).
 ///         It passes when votes for exceed votes against and all votes cast reach `quorumBps` of the supply (10%),
-///         both shares of the supply when the proposal was made. A passed proposal waits `timelockDelay` (14 days)
+///         both shares of the supply when the proposal was made. A passed proposal waits `timelockDelay` (7 days)
 ///         after the vote, so anyone who disagrees can withdraw first, and then anyone may execute it within
 ///         `EXECUTION_WINDOW`; after that it expires.
 ///
@@ -78,7 +78,7 @@ contract Governance {
 
     uint256 public constant BPS = 10_000;
     /// @notice How long a proposal stays executable once its timelock ends.
-    uint64 public constant EXECUTION_WINDOW = 14 days;
+    uint64 public constant EXECUTION_WINDOW = 7 days;
     uint256 public constant MAX_ACTIONS = 16;
     uint32 public constant MIN_VOTING_PERIOD = 1 days;
     uint32 public constant MAX_VOTING_PERIOD = 30 days;
@@ -153,7 +153,7 @@ contract Governance {
     constructor(address tokenSetter_) {
         tokenSetter = tokenSetter_;
         _setParameters(
-            Parameters({proposalThresholdBps: 100, quorumBps: 1_000, votingPeriod: 7 days, timelockDelay: 14 days})
+            Parameters({proposalThresholdBps: 10, quorumBps: 1_000, votingPeriod: 5 days, timelockDelay: 7 days})
         );
     }
 

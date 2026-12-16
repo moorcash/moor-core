@@ -234,7 +234,7 @@ contract UpgradesTest is PoolFixtureTest {
         id = governance.propose(targets, calls, "upgrade");
         governance.castVote(id, true);
         vm.stopPrank();
-        // The fixtures' deadlines are far in the future, so moving the clock 21 days leaves them valid.
+        // The fixtures' deadlines are far in the future, so moving the clock 12 days leaves them valid.
         assertEq(uint8(governance.state(id)), uint8(Governance.ProposalState.Active));
     }
 

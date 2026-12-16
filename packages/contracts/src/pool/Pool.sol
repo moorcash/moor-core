@@ -55,7 +55,7 @@ import {VaultFactory} from "./VaultFactory.sol";
 ///         surplus. A Pool on the UNSAFE test verifier must never hold value.
 /// @dev No owner, admin, pause, freeze, seizure or recovery path (master spec Part II section 5, ADR-0002). The Pool
 ///      runs behind an ERC-1967 proxy that only the MOOR Governance contract can upgrade, after a passed token-holder
-///      vote and a 14-day timelock (ADR-0046); a new implementation can change any rule here, the fee rules included.
+///      vote and a 7-day timelock (ADR-0046); a new implementation can change any rule here, the fee rules included.
 ///      This implementation sets the verifier, the vault factory, the listed tokens' deposit caps, the fee-lane caps,
 ///      the swap router, the wrapped native coin and the domain once, at initialization, and has no function that
 ///      changes them; the vault list only grows, one vault per token. The domain is computed from the proxy's address,

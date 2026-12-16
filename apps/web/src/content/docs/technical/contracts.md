@@ -50,13 +50,13 @@ The Pool, every Vault, the swap adapter, the relayer registry and the relay rout
 The governance contract acts only on a proposal that MOOR token holders voted for:
 
 - **Voting power is locked tokens.** Holders lock MOOR in the governance contract to vote. Tokens behind a vote stay locked until that vote ends, so the same tokens cannot vote twice and borrowed tokens cannot vote and be returned in one transaction.
-- **Proposing** needs 1% of the token supply locked by the proposer.
-- **Voting** lasts 7 days. A proposal passes if more tokens vote for it than against it and at least 10% of the supply votes.
-- **Waiting.** A passed proposal waits 14 days before anyone can apply it. If you disagree, withdraw during that time.
+- **Proposing** needs 0.1% of the token supply locked by the proposer.
+- **Voting** lasts 5 days. A proposal passes if more tokens vote for it than against it and at least 10% of the supply votes.
+- **Waiting.** A passed proposal waits 7 days before anyone can apply it. If you disagree, withdraw during that time.
 
 Before the MOOR token exists, the governance contract has no token and accepts no proposal, so nobody can upgrade anything. The deployer can set the token address once. After that, only a passed proposal can change the token or these voting rules.
 
-An upgrade can change anything in these contracts, including the code that holds funds. If one holder or a group gathered enough tokens to pass a proposal, they could replace that code with code that takes funds once the 14 days pass. Bugs can be fixed in place the same way, through a vote and the same wait; nobody can pause the contracts while that happens.
+An upgrade can change anything in these contracts, including the code that holds funds. If one holder or a group gathered enough tokens to pass a proposal, they could replace that code with code that takes funds once the 7 days pass. Bugs can be fixed in place the same way, through a vote and the same wait; nobody can pause the contracts while that happens.
 
 ## Where the code is
 
