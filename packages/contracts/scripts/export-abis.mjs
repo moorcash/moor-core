@@ -68,12 +68,21 @@ const contracts = [
     ],
     receive: true,
   },
-  // Governance (ADR-0046): anyone may lock and unlock their own tokens, propose with enough locked, vote and execute a
-  // passed proposal after its timelock; setToken answers the one-time token setter while no token is set and
-  // otherwise, like setParameters, only a passed proposal executed by the contract itself.
+  // Governance (ADR-0046): anyone may lock and unlock their own tokens, propose with enough locked, vote (with or
+  // without a comment) and execute a passed proposal after its timelock; setToken answers the one-time token setter
+  // while no token is set and otherwise, like setParameters, only a passed proposal executed by the contract itself.
   {
     name: 'Governance',
-    mutating: ['setToken', 'setParameters', 'lock', 'unlock', 'propose', 'castVote', 'execute'],
+    mutating: [
+      'setToken',
+      'setParameters',
+      'lock',
+      'unlock',
+      'propose',
+      'castVote',
+      'castVoteWithComment',
+      'execute',
+    ],
   },
   { name: 'IJoinSplitVerifier', interface: true },
 ];

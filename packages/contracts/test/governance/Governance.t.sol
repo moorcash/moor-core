@@ -7,7 +7,8 @@ import {Governance} from "../../src/governance/Governance.sol";
 import {IGovernanceToken} from "../../src/interfaces/IGovernanceToken.sol";
 import {CallRecorder, FlashVoter, MockGovernanceToken} from "../mocks/GovernanceMocks.sol";
 
-/// @notice ADR-0046 G2 to G4: votes by locking, the 0.1% / 5-day / 10% / 7-day rules, and no use before the token.
+/// @notice ADR-0046 G2 to G4: votes by locking, the 0.1% / 5-day / 10% / 7-day rules, no use before the token, text-only
+///         proposals and vote comments.
 contract GovernanceTest is Test {
     uint256 internal constant SUPPLY = 1_000_000e18;
 
@@ -167,7 +168,7 @@ contract GovernanceTest is Test {
 
     // ---------------------------------------------------------------- proposals (G3)
 
-    function test_proposingNeedsOnePercentOfSupplyLocked() public {
+    function test_proposingNeedsATenthOfAPercentOfSupplyLocked() public {
         _setToken();
         uint256 threshold = SUPPLY / 1_000;
         _lock(alice, threshold - 1);
@@ -187,12 +188,12 @@ contract GovernanceTest is Test {
         assertEq(governance.unlockAt(alice), p.voteEnd);
     }
 
-    function test_proposalsNeedOneToSixteenMatchingActions() public {
+    function test_proposalsNeedAtMostSixteenMatchingActions() public {
         _setToken();
         _lock(alice, SUPPLY / 100);
         vm.startPrank(alice);
         vm.expectRevert(Governance.InvalidActions.selector);
-        governance.propose(new address[](0), new bytes[](0), "");
+        governance.propose(new address[](0), new bytes[](1), "");
         vm.expectRevert(Governance.InvalidActions.selector);
         governance.propose(new address[](1), new bytes[](2), "");
         vm.expectRevert(Governance.InvalidActions.selector);
@@ -200,7 +201,7 @@ contract GovernanceTest is Test {
         vm.stopPrank();
     }
 
-    function test_aPassedProposalWaitsFourteenDaysThenAnyoneExecutesIt() public {
+    function test_aPassedProposalWaitsSevenDaysThenAnyoneExecutesIt() public {
         uint256 id = _proposeAsAlice();
         _lock(carol, SUPPLY / 10);
         vm.prank(carol);
@@ -229,6 +230,116 @@ contract GovernanceTest is Test {
             abi.encodeWithSelector(Governance.NotExecutable.selector, id, Governance.ProposalState.Executed)
         );
         governance.execute(id, targets, calls);
+    }
+
+    function test_aTextOnlyProposalIsVotedOnAndExecutedWithNoCalls() public {
+        _setToken();
+        _lock(alice, SUPPLY / 100);
+        address[] memory noTargets = new address[](0);
+        bytes[] memory noCalls = new bytes[](0);
+        string memory text = "Add BNB Chain next\n\nA title, then the reasons, as the app writes them.";
+        vm.expectEmit(address(governance));
+        emit Governance.ProposalCreated(
+            1,
+            alice,
+            noTargets,
+            noCalls,
+            text,
+            uint64(block.timestamp + 5 days),
+            uint64(block.timestamp + 12 days),
+            SUPPLY / 10
+        );
+        vm.prank(alice);
+        uint256 id = governance.propose(noTargets, noCalls, text);
+        assertEq(governance.proposal(id).actionsHash, keccak256(abi.encode(noTargets, noCalls)));
+
+        _lock(carol, SUPPLY / 10);
+        vm.prank(carol);
+        governance.castVote(id, true);
+        Governance.Proposal memory p = governance.proposal(id);
+        vm.warp(p.executableAt);
+        (address[] memory targets, bytes[] memory calls) = _recordCall();
+        vm.expectRevert(Governance.ActionsMismatch.selector);
+        governance.execute(id, targets, calls);
+
+        vm.expectEmit(address(governance));
+        emit Governance.ProposalExecuted(id);
+        vm.prank(bob);
+        governance.execute(id, noTargets, noCalls);
+        assertEq(uint8(governance.state(id)), uint8(Governance.ProposalState.Executed));
+        assertEq(recorder.lastCaller(), address(0));
+    }
+
+    function test_aTextOnlyProposalBelowQuorumIsDefeated() public {
+        _setToken();
+        _lock(alice, SUPPLY / 100);
+        vm.prank(alice);
+        uint256 id = governance.propose(new address[](0), new bytes[](0), "Signal only");
+        vm.prank(alice);
+        governance.castVote(id, true);
+        vm.warp(uint256(governance.proposal(id).voteEnd) + 1);
+        assertEq(uint8(governance.state(id)), uint8(Governance.ProposalState.Defeated));
+    }
+
+    // ---------------------------------------------------------------- comments
+
+    function test_aVoteCanCarryAComment() public {
+        uint256 id = _proposeAsAlice();
+        _lock(bob, SUPPLY / 20);
+        vm.expectEmit(address(governance));
+        emit Governance.VoteCast(id, bob, false, SUPPLY / 20);
+        vm.expectEmit(address(governance));
+        emit Governance.VoteComment(id, bob, "Too soon: wait for the review.");
+        vm.prank(bob);
+        governance.castVoteWithComment(id, false, "Too soon: wait for the review.");
+        assertEq(governance.proposal(id).againstVotes, SUPPLY / 20);
+
+        // Changing the vote with a new comment counts the votes once and logs the new comment.
+        vm.expectEmit(address(governance));
+        emit Governance.VoteComment(id, bob, "Convinced by the thread.");
+        vm.prank(bob);
+        governance.castVoteWithComment(id, true, "Convinced by the thread.");
+        Governance.Proposal memory p = governance.proposal(id);
+        assertEq(p.forVotes, SUPPLY / 20);
+        assertEq(p.againstVotes, 0);
+    }
+
+    function test_anEmptyCommentLogsOnlyTheVote() public {
+        uint256 id = _proposeAsAlice();
+        _lock(bob, SUPPLY / 20);
+        vm.recordLogs();
+        vm.prank(bob);
+        governance.castVoteWithComment(id, true, "");
+        assertEq(vm.getRecordedLogs().length, 1);
+        assertEq(governance.proposal(id).forVotes, SUPPLY / 20);
+    }
+
+    function test_aCommentIsAtMostAThousandBytes() public {
+        uint256 id = _proposeAsAlice();
+        _lock(bob, SUPPLY / 20);
+        string memory longest = string(new bytes(governance.MAX_COMMENT_LENGTH()));
+        string memory tooLong = string(new bytes(governance.MAX_COMMENT_LENGTH() + 1));
+        vm.startPrank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Governance.CommentTooLong.selector, 1_001));
+        governance.castVoteWithComment(id, true, tooLong);
+        governance.castVoteWithComment(id, true, longest);
+        vm.stopPrank();
+        assertEq(governance.proposal(id).forVotes, SUPPLY / 20);
+    }
+
+    function test_aCommentFollowsTheVotingRules() public {
+        uint256 id = _proposeAsAlice();
+        vm.prank(bob);
+        vm.expectRevert(Governance.NoVotes.selector);
+        governance.castVoteWithComment(id, true, "no tokens locked");
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Governance.UnknownProposal.selector, id + 1));
+        governance.castVoteWithComment(id + 1, true, "no such proposal");
+        _lock(bob, SUPPLY / 20);
+        vm.warp(uint256(governance.proposal(id).voteEnd) + 1);
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Governance.VotingClosed.selector, id));
+        governance.castVoteWithComment(id, true, "too late");
     }
 
     function test_belowQuorumIsDefeated() public {

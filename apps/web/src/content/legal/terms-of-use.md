@@ -175,7 +175,7 @@ Our [Privacy Policy](/privacy-policy) explains what happens to information about
 
 ### 6.2 Blockchain Transparency
 
-Blockchains are public and permanent. Deposits, withdrawals, swap amounts and the fact that a transaction used the MOOR pool are visible to anyone. The [How privacy works](/docs/how-privacy-works) page lists what is public and what is hidden.
+Blockchains are public and permanent. Deposits, withdrawals, swap amounts and the fact that a transaction used the MOOR pool are visible to anyone. The [How privacy works](/docs/how-privacy-works) page lists what is public and what is hidden. Governance proposals and vote comments are public and permanent too, together with the wallet address that sent them. We cannot edit or remove them.
 
 ## 7.0 Third-Party Services and Links
 

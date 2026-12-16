@@ -62,6 +62,7 @@ Blockchains are public records that anyone can read, forever. Neither MOOR nor a
 - **Private Swaps:** the token pair and the amounts in and out.
 - **Every pool transaction:** that it used the MOOR pool, when it happened, and the relayer's address and fee.
 - **Self-sent transactions:** if you send a private transaction from your own wallet instead of through a relayer, your wallet address as the sender.
+- **Governance:** tokens you lock, your votes, and the text of any proposal or vote comment you write, each with your wallet address.
 
 These stay hidden inside the pool: who sent to whom, the amount of a Private Send, and which deposit a withdrawal came from. How well they stay hidden depends on how many people use the pool and how you use it. The [How privacy works](/docs/how-privacy-works) page explains this in detail.
 

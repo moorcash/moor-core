@@ -1906,6 +1906,13 @@ export const governanceAbi = [
   },
   {
     type: 'function',
+    name: 'MAX_COMMENT_LENGTH',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
     name: 'MAX_TIMELOCK_DELAY',
     inputs: [],
     outputs: [{ name: '', type: 'uint32', internalType: 'uint32' }],
@@ -1938,6 +1945,17 @@ export const governanceAbi = [
     inputs: [
       { name: 'id', type: 'uint256', internalType: 'uint256' },
       { name: 'support', type: 'bool', internalType: 'bool' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
+    name: 'castVoteWithComment',
+    inputs: [
+      { name: 'id', type: 'uint256', internalType: 'uint256' },
+      { name: 'support', type: 'bool', internalType: 'bool' },
+      { name: 'comment', type: 'string', internalType: 'string' },
     ],
     outputs: [],
     stateMutability: 'nonpayable',
@@ -2190,6 +2208,16 @@ export const governanceAbi = [
     anonymous: false,
   },
   {
+    type: 'event',
+    name: 'VoteComment',
+    inputs: [
+      { name: 'id', type: 'uint256', indexed: true, internalType: 'uint256' },
+      { name: 'voter', type: 'address', indexed: true, internalType: 'address' },
+      { name: 'comment', type: 'string', indexed: false, internalType: 'string' },
+    ],
+    anonymous: false,
+  },
+  {
     type: 'error',
     name: 'ActionFailed',
     inputs: [{ name: 'index', type: 'uint256', internalType: 'uint256' }],
@@ -2202,6 +2230,11 @@ export const governanceAbi = [
       { name: 'locked', type: 'uint256', internalType: 'uint256' },
       { name: 'threshold', type: 'uint256', internalType: 'uint256' },
     ],
+  },
+  {
+    type: 'error',
+    name: 'CommentTooLong',
+    inputs: [{ name: 'length', type: 'uint256', internalType: 'uint256' }],
   },
   {
     type: 'error',

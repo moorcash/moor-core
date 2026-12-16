@@ -15,12 +15,15 @@ import {SafeTransfer} from "../libraries/SafeTransfer.sol";
 ///         be repaid in the same transaction. A voter may vote again while the vote is open; the new vote replaces the
 ///         old one with the balance locked then.
 ///
-///         A proposal is a list of calls. Its author must hold at least `proposalThresholdBps` of the token supply
-///         locked here (0.1% at deployment) and stays locked until its vote ends. The vote lasts `votingPeriod` (5 days).
+///         A proposal is a description (its title and text) and a list of up to 16 calls, which may be empty for a
+///         proposal that only asks holders' opinion. Its author must hold at least `proposalThresholdBps` of the token
+///         supply locked here (0.1% at deployment) and stays locked until its vote ends. The vote lasts `votingPeriod`
+///         (5 days).
 ///         It passes when votes for exceed votes against and all votes cast reach `quorumBps` of the supply (10%),
 ///         both shares of the supply when the proposal was made. A passed proposal waits `timelockDelay` (7 days)
 ///         after the vote, so anyone who disagrees can withdraw first, and then anyone may execute it within
-///         `EXECUTION_WINDOW`; after that it expires.
+///         `EXECUTION_WINDOW`; after that it expires. A voter may attach a comment of up to 1,000 bytes to a vote;
+///         it is only logged.
 ///
 ///         Before the token exists (G4): deployed with no token, it accepts no lock and no proposal, so nobody can
 ///         upgrade anything. `tokenSetter`, the deployer, may set the token exactly once; from then on only a passed
@@ -80,6 +83,8 @@ contract Governance {
     /// @notice How long a proposal stays executable once its timelock ends.
     uint64 public constant EXECUTION_WINDOW = 7 days;
     uint256 public constant MAX_ACTIONS = 16;
+    /// @notice Longest comment a vote can carry, in bytes, so a comment's log stays bounded.
+    uint256 public constant MAX_COMMENT_LENGTH = 1_000;
     uint32 public constant MIN_VOTING_PERIOD = 1 days;
     uint32 public constant MAX_VOTING_PERIOD = 30 days;
     uint32 public constant MIN_TIMELOCK_DELAY = 2 days;
@@ -116,6 +121,8 @@ contract Governance {
         uint256 quorum
     );
     event VoteCast(uint256 indexed id, address indexed voter, bool support, uint256 votes);
+    /// @notice Emitted right after the `VoteCast` it belongs to.
+    event VoteComment(uint256 indexed id, address indexed voter, string comment);
     event ProposalExecuted(uint256 indexed id);
 
     error Reentrancy();
@@ -136,6 +143,7 @@ contract Governance {
     error NotExecutable(uint256 id, ProposalState state);
     error ActionsMismatch();
     error ActionFailed(uint256 index);
+    error CommentTooLong(uint256 length);
 
     modifier nonReentrant() {
         if (_entered) revert Reentrancy();
@@ -200,8 +208,9 @@ contract Governance {
         address(lockedToken).safeTransfer(msg.sender, amount);
     }
 
-    /// @notice Proposes calls for this contract to make if the vote passes. The caller's locked balance of the token
-    ///         must reach the proposal threshold; it stays locked until the vote ends.
+    /// @notice Proposes calls for this contract to make if the vote passes; with no calls, the proposal only records
+    ///         holders' opinion of its description. The caller's locked balance of the token must reach the proposal
+    ///         threshold; it stays locked until the vote ends.
     /// @return id The new proposal's id, counted from 1.
     function propose(address[] calldata targets, bytes[] calldata calldatas, string calldata description)
         external
@@ -210,7 +219,7 @@ contract Governance {
         IGovernanceToken current = token;
         if (address(current) == address(0)) revert NoToken();
         uint256 count = targets.length;
-        if (count == 0 || count > MAX_ACTIONS || count != calldatas.length) revert InvalidActions();
+        if (count > MAX_ACTIONS || count != calldatas.length) revert InvalidActions();
         id = _createProposal(current, keccak256(abi.encode(targets, calldatas)));
         Proposal storage p = _proposals[id];
         emit ProposalCreated(id, msg.sender, targets, calldatas, description, p.voteEnd, p.executableAt, p.quorum);
@@ -219,28 +228,20 @@ contract Governance {
     /// @notice Votes for or against an open proposal with the caller's whole locked balance of the proposal's token,
     ///         replacing any earlier vote of the caller on it. Those tokens stay locked until the vote ends.
     function castVote(uint256 id, bool support) external {
-        Proposal storage p = _proposals[id];
-        if (p.voteEnd == 0) revert UnknownProposal(id);
-        if (block.timestamp > p.voteEnd) revert VotingClosed(id);
-        uint256 votes = _locked[p.token][msg.sender];
-        if (votes == 0) revert NoVotes();
+        _castVote(id, support);
+    }
 
-        Receipt storage r = _receipts[id][msg.sender];
-        if (r.hasVoted) {
-            if (r.support) p.forVotes -= r.votes;
-            else p.againstVotes -= r.votes;
-        }
-        if (support) p.forVotes += votes;
-        else p.againstVotes += votes;
-        r.hasVoted = true;
-        r.support = support;
-        r.votes = votes;
-        _extendLock(msg.sender, p.voteEnd);
-        emit VoteCast(id, msg.sender, support, votes);
+    /// @notice `castVote` with a comment, logged in `VoteComment`. An empty comment logs nothing. Voting again
+    ///         replaces the vote, not an earlier comment, which stays in the logs.
+    function castVoteWithComment(uint256 id, bool support, string calldata comment) external {
+        uint256 length = bytes(comment).length;
+        if (length > MAX_COMMENT_LENGTH) revert CommentTooLong(length);
+        _castVote(id, support);
+        if (length != 0) emit VoteComment(id, msg.sender, comment);
     }
 
     /// @notice Makes a passed proposal's calls once its timelock has ended. Anyone may call it. Reverts as a whole if
-    ///         any call reverts.
+    ///         any call reverts. A proposal with no calls is only marked executed.
     function execute(uint256 id, address[] calldata targets, bytes[] calldata calldatas) external nonReentrant {
         ProposalState current = state(id);
         if (current != ProposalState.Executable) revert NotExecutable(id, current);
@@ -285,6 +286,27 @@ contract Governance {
     /// @notice `account`'s locked balance of `lockedToken`.
     function lockedBalance(IGovernanceToken lockedToken, address account) external view returns (uint256) {
         return _locked[lockedToken][account];
+    }
+
+    function _castVote(uint256 id, bool support) private {
+        Proposal storage p = _proposals[id];
+        if (p.voteEnd == 0) revert UnknownProposal(id);
+        if (block.timestamp > p.voteEnd) revert VotingClosed(id);
+        uint256 votes = _locked[p.token][msg.sender];
+        if (votes == 0) revert NoVotes();
+
+        Receipt storage r = _receipts[id][msg.sender];
+        if (r.hasVoted) {
+            if (r.support) p.forVotes -= r.votes;
+            else p.againstVotes -= r.votes;
+        }
+        if (support) p.forVotes += votes;
+        else p.againstVotes += votes;
+        r.hasVoted = true;
+        r.support = support;
+        r.votes = votes;
+        _extendLock(msg.sender, p.voteEnd);
+        emit VoteCast(id, msg.sender, support, votes);
     }
 
     /// @dev Checks the caller's locked balance against the threshold, stores the proposal and locks the caller until
