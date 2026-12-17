@@ -7,9 +7,10 @@ without publishing their whole financial history. This repository, `moorcash/moo
 production code: the backend, the smart contracts, the SDK, the wallet integrations, the cryptography interfaces
 and the web app.
 
-> **Status: Phase A preview.** The app runs end to end on test data, but the cryptography behind it is a mock.
-> Nothing in this repository provides real privacy yet, and its contracts are experimental. Use them at your own risk.
-> See [What is real and what is not](#what-is-real-and-what-is-not).
+> **Status: experimental, not reviewed.** The contracts, the `JoinSplit(32, 24)` circuit and the wallet library are
+> real, and the circuit's keys come from the completed public [trusted setup](https://github.com/moorcash/moor-ceremony).
+> Nothing has had an independent security review and no MOOR contract is deployed on a main network yet. Use it at
+> your own risk. See [What is real and what is not](#what-is-real-and-what-is-not).
 
 ## Contents
 
@@ -29,15 +30,15 @@ and the web app.
 
 ## Products
 
-MOOR is organised around four product groups. The first MVP targets EVM chains, starting with Robinhood Chain;
-Solana follows in a later phase.
+The app offers four actions on a private balance, all through one shielded pool per chain and one circuit. EVM
+chains come first, starting with Robinhood Chain.
 
-| Product          | What it does                                                                | Phase A state                                                      |
-| ---------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Private Wallet   | Private balances, deposit into and withdraw from the shielded pool, receive | Domain types and mock adapters; UI pending design approval         |
-| Private Payments | Private send and payment requests                                           | Fee computed; collection not available; UI pending design approval |
-| Private Exchange | Swaps executed in batches through existing Uniswap liquidity                | Domain types only; UI pending design approval                      |
-| Private Trading  | Positions and strategies such as limit and scheduled swaps                  | Not part of the MVP                                                |
+| Action       | What it does                                                         | State                                   |
+| ------------ | -------------------------------------------------------------------- | --------------------------------------- |
+| Deposit      | Moves tokens from a wallet into the private balance                  | Works on the local test chain           |
+| Private Send | Sends to a MOOR address without showing sender, recipient or amount  | Works on the local test chain           |
+| Withdraw     | Moves tokens out to any 0x address                                   | Works on the local test chain           |
+| Private Swap | Swaps one token for another inside the private balance, at any venue | Works on the local test chain and forks |
 
 ## Repository layout
 
@@ -46,16 +47,16 @@ which use Solidity and Foundry.
 
 ```
 apps/
-  web/          Web app (Vite, React, TypeScript): the private balance, Private only (ADR-0031)
+  web/          Web app (Vite, React, TypeScript): the private balance, private only
   api/          Backend API (Node, Fastify, zod, pino)
 packages/
   shared/       Domain types and zod schemas shared by web, api and sdk
-  crypto/       Replaceable cryptography interfaces and the mock suite
+  crypto/       Cryptography interfaces and their mock suite, not used by the app
   circuits/     Circom circuits (Groth16, BLS12-381) and the TypeScript Poseidon2 hash and Merkle tree
-  shielded/     Shielded-pool client: keys, MOOR addresses, note encryption, scanning, transactions (UNSAFE test keys)
+  shielded/     Shielded-pool client: keys, MOOR addresses, note encryption, scanning, transactions
   wallet/       Wallet adapters (EIP-1193 and mock) and client-side key management interfaces
   sdk/          Typed client for the API
-  contracts/    Foundry project: prototype contracts, tests and local deployment scripts
+  contracts/    Foundry project: Pool, vaults, swap adapter, relayer registry, governance, verifiers and tests
   config/       Shared TypeScript and lint presets
 docs/
   architecture.md   Module boundaries and dependency rules
@@ -65,9 +66,9 @@ Dependency direction: apps depend on packages; `shared` depends on nothing inter
 depend on `shared`; the API never imports `crypto` or `wallet`. ESLint enforces these rules. Details are in
 [docs/architecture.md](docs/architecture.md).
 
-`apps/web` is the MOOR app, moved here from the design prototype once its design was approved. It is Private
-only (ADR-0031): deposit, Private Send to MOOR addresses, withdraw to a 0x wallet, Private Swap with an optional split
-of the output to MOOR addresses (ADR-0030), History, wallet balances and Settings, on Base, Robinhood Chain, Ethereum,
+`apps/web` is the MOOR app, moved here from the design prototype once its design was approved. It is private
+only: deposit, Private Send to MOOR addresses, withdraw to a 0x wallet, Private Swap with an optional split
+of the output to MOOR addresses, History, wallet balances and Settings, on Base, Robinhood Chain, Ethereum,
 Arbitrum, Optimism and BNB Chain. No real chain has a MOOR pool yet, so on each one every screen stays visible and its
 primary button reads "Coming soon". The app shows no sample balances, relayers or flows; the only working pool is the local test chain below.
 
@@ -100,7 +101,7 @@ git clone https://github.com/moorcash/moor-core.git
 cd moor-core
 pnpm install
 pnpm contracts:deps      # fetches forge-std for the contracts package
-cp .env.example .env     # placeholders only; no real keys are needed for Phase A
+cp .env.example .env     # placeholders only; no real keys are needed to run locally
 ```
 
 ## Running locally
@@ -214,45 +215,34 @@ pnpm contracts:build     # compiles the contracts
 
 ## What is real and what is not
 
-Phase A builds the software around the protocol so that product, backend and infrastructure work can move while
-the cryptographic decisions are still open. Those decisions are tracked in the documentation repository and are
-not made here.
+**Real:** the Pool and per-asset vaults, the swap adapter, the relayer registry and governance contracts with their
+unit, fuzz and invariant tests; the `JoinSplit(32, 24)` circuit with its Poseidon2 hash, Merkle tree and Jubjub
+spend authority; `JoinSplitVerifierV1`, generated from the final key of the public ceremony; the wallet library
+(keys from a wallet signature, MOOR addresses, note encryption, scanning, transaction building, browser proving);
+and the web app, whose private balance works end to end on the local test chain.
 
-**Real in Phase A:** the API with validation, logging, request ids and structured errors, the domain types and
-schemas, the typed SDK, the wallet adapter architecture, the cryptography interfaces, the CI pipeline, and the
-prototype contracts with their tests, and the web app's screens. The web app's private balance works only on the
-local test chain, on UNSAFE test keys.
+**Not live yet:** no Pool, registry or governance contract is deployed on a main network, so every real chain in the
+app shows "Coming soon". Nothing has had an independent security review.
 
-**Mock in Phase A:** every cryptographic operation (proving, verifying, hashing, notes, commitments, owner
-derivation, nullifiers, spend authorization), the shielded pool, chain data, balances, transaction history and
-API storage. Mock code is labelled `MOCK_NOT_PRIVATE` and refuses to run in a production build unless
+**Still a mock:** the `apps/api` backend and the `crypto` package. The API's records are marked `mock: true`, the
+web app does not call it, and mock code labelled `MOCK_NOT_PRIVATE` refuses to run in a production build unless
 `MOOR_ALLOW_MOCKS=true` is set on purpose.
 
-**Not built yet, by decision:**
-
-- the production shielded pool, note format, commitment, owner, nullifier and spend authorization
-  (they wait on the curve, the hash instance and an independent cryptographic review);
-- private on-chain queries, which need their own data-access design;
-- Private Send fee collection: no mechanism that meets the privacy requirements has been found yet, and this is
-  recorded as an unresolved limit;
-- Private Swap end to end and production batch execution;
-- production verifiers and the trusted setup ceremony.
-
-No privacy property is claimed until it has an implementation and tests that show it.
+What MOOR protects, what stays public and what you have to trust are written up in
+[moor-docs](https://github.com/moorcash/moor-docs/blob/main/security.md).
 
 ## Fees
 
-Fee rates are fixed by the protocol:
+The Pool charges these fees on the amount entered, rounded to the nearest base unit:
 
-| Action                  | MOOR protocol fee |
-| ----------------------- | ----------------- |
-| Private Swap            | 0.20%             |
-| Private Send / Transfer | 0.10%             |
-| Private Receive         | 0%                |
-| Deposit                 | 0%                |
-| Withdraw                | 0%                |
+| Action       | MOOR fee |
+| ------------ | -------- |
+| Deposit      | None     |
+| Private Send | None     |
+| Withdraw     | 0.10%    |
+| Private Swap | 0.20%    |
 
-Every fee quote carries three separate charges, which are never merged:
+A transaction can carry three separate charges, which are never merged:
 
 1. **Network gas**, charged by the blockchain and paid by the user. MOOR never pays, advances, sponsors or refunds
    gas.
@@ -266,24 +256,14 @@ Every fee quote carries three separate charges, which are never merged:
   withdraw-only switch or backdoor.
 - **Keys stay with the user.** The backend never receives, stores or requests private keys, viewing keys or any
   secret that can detect a user's notes. The API rejects request bodies that look like they carry one.
-- **Replaceable cryptography.** Every cryptographic component sits behind an interface keyed by `crypto_version`
-  and circuit id, so the mock suite can be swapped for the production suite without touching the apps.
-- **Honest claims.** Code and docs state what is a preview and what is not available, and never claim privacy that
-  does not exist yet.
+- **Honest claims.** Code and docs state what is not live or not reviewed, and never claim privacy that the code
+  and its tests do not show.
 
 ## Where the decisions live
 
-Specifications, architecture decision records (ADRs), the threat model and research are kept in a separate design
-repository. It is the source of truth for design decisions, and code in this repository follows it. The records most relevant to this code:
-
-- ADR-0002: per-asset, per-chain backing invariant; no freeze or withdraw-only switch
-- ADR-0004: MVP is EVM only; Solana comes next
-- ADR-0005: curve and proof stack (Groth16 on BLS12-381 is the preferred candidate, not final)
-- ADR-0006: users pay network gas; relayers are independent
-- ADR-0007: wallet privacy requirements
-- ADR-0009: private address and owner model
-- ADR-0010: detection keys, key control and private on-chain queries
-- ADR-0011: Private Send fee collection limits
+How the protocol works and why it was built this way is written up in
+[moor-docs](https://github.com/moorcash/moor-docs): the protocol pages, the main design decisions and the security
+model. The code here is the source of truth; where the two disagree, the code wins.
 
 ## Contributing
 
