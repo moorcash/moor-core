@@ -1,13 +1,13 @@
 # Architecture
 
 This document describes how `moor-core` is split into modules, which way dependencies may point, where the
-cryptography boundary sits, and what is still a mock. Design decisions themselves live in the documentation
+cryptography boundary sits, and what is still a mock. Design decisions themselves live in a separate design
 repository; this file only explains how the code follows them.
 
 ## Scope of this phase
 
 Phase A builds the repository, infrastructure, backend foundation and the code that does not depend on the user
-experience. The team approved the app's design and its move into this repository, so `apps/web` now holds the
+experience. The app's design and its move into this repository were approved, so `apps/web` now holds the
 product screens, styled in its own stylesheet. The public website and the design system are still designed
 separately; do not create a `packages/ui` package until they are approved.
 

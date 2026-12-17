@@ -70,7 +70,7 @@ export class Grain {
 }
 
 /**
- * Poseidon2 round constants in the referencelayout: one row of t per round, with partial rounds holding a single
+ * Poseidon2 round constants in the reference layout: one row of t per round, with partial rounds holding a single
  * Grain constant in cell 0 and t - 1 zeros (R_F * t + R_P draws in round order).
  */
 export function poseidon2RoundConstants(

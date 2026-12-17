@@ -206,7 +206,7 @@ export const ESK_EXPAND_DOMAIN = 4;
 
 /**
  * rcm = BLAKE2b-512("MOOR_v1_ExpandSd", rseed || 0x05 || rho (32 B LE)) read little-endian, mod r: a
- * PRF^expand form with rho in the input (the standard), so the recipient can re-derive rcm and reject a note whose
+ * PRF^expand form with rho in the input, so the recipient can re-derive rcm and reject a note whose
  * commitment does not open.
  */
 export function noteRcm(rseed: Uint8Array, rho: bigint): bigint {

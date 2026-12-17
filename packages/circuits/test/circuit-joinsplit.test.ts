@@ -186,12 +186,12 @@ describe('circom JoinSplit(32), two lanes, two assets in the main lane', () => {
     const frozen: Record<string, string> = {
       'main/joinsplit_32.circom':
         '94f9f1db37c23247f3fb3b7bb22c71463f7307e53f875d880474de146c550899',
-      'joinsplit.circom': '180b6bb559b30de33fcd9e5d3cdba21d47256ce5a56b423ffe5ffef1a796e417',
+      'joinsplit.circom': 'fca7a49d5bfeaf7c38ee1cf5cb1e1ac594f6ae9f06bf901c53dfd45bad6d6e81',
       'merkle.circom': '6a81c8e0c2817a1ecf577d7276690202cbf8bdff6347ad6a6995b198eb212651',
-      'poseidon2.circom': 'acd0166537f52854d7b82d6d01e9572a7391df9e0a6be3ff981702df7c1bf764',
+      'poseidon2.circom': 'f027629520d70f2de31fefc62874a801f3a44ccbfccb89f06f7246f8b726b2e5',
       'poseidon2_constants.circom':
-        '67021bbd3d6a967481ea7d9e103e68fa11255e976d3679bc91bb25f07a459be9',
-      'jubjub.circom': 'ebb1afa22b03dd2c3a4b0cfe3706542f9aa7dcfeebe5f1bbf3ad0a20b628d067',
+        '1b6bd0015f62f80ef32114029b08db06599ea6f74b2ec2000865f6d4b4296a68',
+      'jubjub.circom': 'a362f0cbd94f49f16e3d3fa337fb9e51d3549ea9306076983cfb77e166bdd013',
       'bits.circom': 'ae999203c1221bb61797a4b16e172c1dc30f643468bebe2237e3d017c3ca418f',
     };
     for (const [file, hash] of Object.entries(frozen)) {

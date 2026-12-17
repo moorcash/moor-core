@@ -194,7 +194,7 @@ function vectors(zeros: readonly bigint[]) {
 
   return {
     description:
-      'Poseidon2 (reference BLS12-381 t = 3) and depth-32 tree vectors from packages/circuits, written by scripts/contracts/generate-poseidon-sol.ts. Test data only.',
+      'Poseidon2 (reference BLS12-381 t = 3 instance) and depth-32 tree vectors from packages/circuits, written by scripts/contracts/generate-poseidon-sol.ts. Test data only.',
     permutation,
     compress: compressions,
     zeros: zeros.map(hex32),

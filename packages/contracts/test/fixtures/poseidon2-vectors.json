@@ -1,5 +1,5 @@
 {
-  "description": "Poseidon2 (reference BLS12-381 t = 3) and depth-32 tree vectors from packages/circuits, written by scripts/contracts/generate-poseidon-sol.ts. Test data only.",
+  "description": "Poseidon2 (reference BLS12-381 t = 3 instance) and depth-32 tree vectors from packages/circuits, written by scripts/contracts/generate-poseidon-sol.ts. Test data only.",
   "permutation": [
     {
       "input": [

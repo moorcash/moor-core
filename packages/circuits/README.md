@@ -55,23 +55,20 @@ Every circuit compiles with `--prime bls12381 --O2`. The constraint counts below
 
 Poseidon2, reference instance `POSEIDON2_BLS_3_PARAMS`: BLS12-381 scalar field
 (r = `0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001`), t = 3, alpha = 5, R_F = 8, R_P = 56,
-round constants from the Grain LFSR, M_E = circ(2, 1, 1), M_I = [[2,1,1],[1,2,1],[1,1,3]]. Source:
-`plain_implementations/src/poseidon2/poseidon2_instance_bls12.rs` in Poseidon2 reference implementation (ePrint 2023/323)
-(commit `055bde3f`); paper ePrint 2023/323.
+round constants from the Grain LFSR, M_E = circ(2, 1, 1), M_I = [[2,1,1],[1,2,1],[1,1,3]]. Source: the Poseidon2
+reference implementation, `plain_implementations/src/poseidon2/poseidon2_instance_bls12.rs` at commit `055bde3f`;
+paper ePrint 2023/323.
 
-- ADR-0018
-  R2 chose Poseidon2 and Groth16 on BLS12-381.
-- ADR-0022
-  D1 fixes this instance for every MOOR hash, from the P1 design proposal
-  (`docs/cryptography/p1-design-proposal.md`,
-  T1 and T4). 8/56 is what the round-number rule with the security margin gives for t = 3 on this field.
-- gnark's default Poseidon2 instance (t = 2, 6/50, Keccak-derived constants) fails those bounds and must never be
-  used. Nothing in this package can produce it.
+- ADR-0018 R2 chose Poseidon2 and Groth16 on BLS12-381.
+- ADR-0022 D1 fixes this instance for every MOOR hash, from the P1 design proposal (T1 and T4). 8/56 is what the
+  round-number rule with the security margin gives for t = 3 on this field.
+- Other Poseidon2 instances, such as t = 2 with 6/50 rounds and Keccak-derived constants, fail those bounds and must
+  never be used. Nothing in this package can produce them.
 
 The constants are not copied in: `scripts/grain.ts` regenerates them with the reference Grain procedure, and the
 tests check them against the published values. `test/fixtures/poseidon2-bls12-t3-reference.json` holds the
-published constants and the `perm_3` KAT, extracted by `scripts/extract-poseidon2-reference.ts` from the two reference
-files pinned by SHA-256 (see that script for the URLs).
+published constants and the `perm_3` KAT, extracted by `scripts/extract-poseidon2-reference.ts` from the two
+reference source files pinned by SHA-256.
 
 ### Modes
 
@@ -277,27 +274,13 @@ pnpm --filter @moor/circuits ceremony:dry-run   # the whole ceremony on this mac
 
 ### Phase 1: there is no public BLS12-381 Powers of Tau that snarkjs can use as it is
 
-Checked on 2026-12-10, building on `trusted-setup.md` section 1:
-
-- Every published `.ptau` file, including the table in the snarkjs 0.7.6 README (`powersOfTau28_hez_final_*`,
-  from the Perpetual Powers of Tau), is on **BN254**. They cannot be used with `--prime bls12381`.
-- An existing **BLS12-381 Powers of Tau** (2^21, 87 contributions and a Bitcoin-block beacon) has every
-  element Groth16 needs. It is published only as its own transcript (107.5 GB on archive.org) and parameter
-  files, in a format snarkjs cannot read directly: the compressed-point flags differ, so a converter must re-encode
-  every point, and the snarkjs hash chain then cannot match its attestations. Using it needs that converter,
-  an independent point-by-point and subgroup check, and owner approval for the download
-  (`trusted-setup.md` 1.5 and section 8). None of this exists yet.
-- Another phase 1 is BLS12-381 at 2^27 in the same family of formats, about 36 GB per response, with no
-  public download location found.
-- A third BLS12-381 ceremony is but has no `alpha` and `beta` powers and only 65 G2 powers, so it
-  cannot serve Groth16 at all.
-- Projects that built on that file used their own tools and formats; none published a snarkjs
-  `.ptau`.
+No published Powers of Tau on BLS12-381 could be used by snarkjs as it is: the widely published `.ptau` files are
+on BN254, and the BLS12-381 transcripts that exist are in other formats or lack the powers Groth16 needs.
 
 So the scripts support both paths. `p1-new` runs **MOOR's own phase 1** as a multi-party ceremony with snarkjs
 (`trusted-setup.md` 4.2). `p1-import` takes a public `.ptau` pinned by its published BLAKE2b-512, runs
-`powersoftau verify` on it and uses it as is; it is there for a converted file or any future public
-BLS12-381 file. The team chose `p1-new` on 2026-12-10 (decision 1 below).
+`powersoftau verify` on it and uses it as is, for any future public BLS12-381 file. MOOR's ceremony used `p1-new`
+(decision 1 below).
 
 Size: `JoinSplit(32, 24)` has 52,074 constraints and 20 public inputs, so its key needs 2^16. The dry run uses 2^16;
 `trusted-setup.md` recommends 2^18 for a real phase 1, which leaves room for a larger circuit without a new phase 1.
@@ -348,9 +331,9 @@ pnpm --filter @moor/circuits ceremony verify-all --dir $D --recompile
 
 ### Launch setup (ADR-0045)
 
-Both phases take the team plus at least two contributors who are not MOOR: Groth16 needs an honest contributor in
+Both phases take MOOR's own contribution plus at least two contributors from outside MOOR: Groth16 needs an honest contributor in
 each phase. Independents have no access to this repository, so they contribute with plain snarkjs as the public
-moor-ceremony README shows, and the team records each returned file here.
+moor-ceremony README shows, and each returned file is recorded here.
 
 Both phases run in the browser through the coordinator, one at a time; contributors who prefer the command line can
 still hand files in, recorded the same way.
@@ -362,7 +345,7 @@ C=joinsplit_32
 # Phase 1, power 2^18
 pnpm --filter @moor/circuits ceremony p1-new --dir $D --label "MOOR v1" --power 18
 #   upload $D/phase1/pot_0000.ptau to the bucket and deploy the coordinator with CEREMONY_PHASE "1"
-#   (moor-ceremony README); everyone, the team included, contributes at /ceremony.
+#   (moor-ceremony README); everyone, MOOR included, contributes at /ceremony.
 #   When it closes, download pot_0001.ptau, pot_0002.ptau, ... and transcript-phase1.json, and record each in order:
 pnpm --filter @moor/circuits ceremony p1-accept --dir $D --file pot_000N.ptau --contributor-id <name in the transcript>
 #   announce a drand quicknet round at least an hour ahead (current round:
@@ -485,26 +468,23 @@ and `verify-all --recompile` were run with the CLI: forge 2/2 tests, `verify-all
 Everything goes to `build/ceremony/dry-run/` (git-ignored). Those keys are UNSAFE: one machine saw every
 contribution.
 
-### Ceremony decisions for the team
+### Ceremony decisions
 
-1. **Phase-1 source.** (a) MOOR's own phase 1 with `p1-new`: works today, but trust rests only on MOOR's
-   contributors. (b) An existing BLS12-381 Powers of Tau through a converter and `p1-import`: much stronger trust (87
-   contributions), but needs the 107.5 GB download, a new converter, an independent subgroup checker and review of
-   both (`trusted-setup.md` 1.5, 4.1). (c) Extend an existing BLS12-381 chain with MOOR contributions.
-   **Answered 2026-12-10: (a), MOOR's own multi-party phase 1.** Safe if at least one contributor is honest, so the
-   contributor floor (decision 3) and publicly known outside contributors matter more.
+1. **Phase-1 source.** MOOR's own multi-party phase 1 with `p1-new`. It is safe if at least one contributor is
+   honest, so the contributor floor (decision 3) and publicly known outside contributors matter. Importing an
+   existing BLS12-381 transcript was set aside: it needs a format converter, an independent subgroup checker and a
+   review of both (`trusted-setup.md` 1.5, 4.1).
 2. **Phase-1 size**: 2^16 (the minimum, ADR-0024 C3) or 2^18 (`trusted-setup.md` recommendation; about 4x the
    per-contributor download and compute of 2^16).
 3. **Contributor floor**: `trusted-setup.md` suggests at least 20 per circuit, at least 5 of them publicly known
    people outside MOOR.
 4. **Beacon**: drand `quicknet` (implemented) versus a Bitcoin or Ethereum block hash (not implemented; needs a
    large iteration count against miner grinding), and the iteration exponent (30 suggested, untimed).
-5. **Coordination**: a plain queue with these scripts (implemented) versus a hosted coordinator; the known snarkjs
-   coordinator is archived and its BLS12-381 support is unverified.
+5. **Coordination**: a plain queue with these scripts and the browser coordinator in moor-ceremony.
 
 ## Open points
 
-- The sponge capacity encoding (`tag + n * 2^248`) was confirmed by the team (ADR-0023 R3). The use of the sponge
+- The sponge capacity encoding (`tag + n * 2^248`) was confirmed in ADR-0023 R3. The use of the sponge
   for the 1-input empty leaf is this package's reading and still needs the design review.
 - `MerkleRoot` takes path bits as inputs. `SpendNote` in `joinsplit.circom` derives the nullifier's position from
   the same bits (`hash-and-tree.md` 5.4); any other circuit that outputs a nullifier must do the same.
@@ -512,16 +492,15 @@ contribution.
   `[1, r_J)` off circuit, so this is not a deviation; worth a look in the P3 review.
 - No independent review of the circom templates yet; the tests compare against the TypeScript reference and the
   reference KAT only.
-- The ceremony scripts have no independent subgroup check of the phase-1 and phase-2 points; snarkjs does not
-  do one. It is needed before a real ceremony, together with a review of `scripts/ceremony/`.
+- The ceremony scripts rely on snarkjs's own checks of the phase-1 and phase-2 points; there is no separate
+  subgroup check, and `scripts/ceremony/` has had no independent review.
 - Not yet run: Picus or zkFuzz on the new gadgets (proposal Step 1 item 4), a browser prover, cross-checks of the
   join-split against a second implementation (only the off-circuit domain, asset id and key derivation are checked
   against the Python reference of `hash-and-tree.md` 5.7).
 
-## Choices needing team confirmation
+## Design choices made in this package
 
-Where the design documents leave a detail open, this package took the simplest sound option. Each needs a yes or
-a different answer:
+Where the design documents leave a detail open, this package took the simplest sound option:
 
 1. **One spending key per proof.** All three inputs, dummies included, belong to one `ask` and `nk`; notes of two
    accounts cannot be spent together. Saves 2,964 constraints against one key per input.

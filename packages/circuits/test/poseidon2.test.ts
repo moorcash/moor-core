@@ -33,7 +33,9 @@ describe('Poseidon2 constants (reference POSEIDON2_BLS_3_PARAMS)', () => {
 
 describe('Poseidon2 permutation', () => {
   it('reproduces the reference perm_3 KAT', () => {
-    expect(poseidon2Permutation(poseidon2Reference.kat.input)).toEqual(poseidon2Reference.kat.output);
+    expect(poseidon2Permutation(poseidon2Reference.kat.input)).toEqual(
+      poseidon2Reference.kat.output,
+    );
   });
 
   it('rejects inputs outside the field instead of reducing them', () => {

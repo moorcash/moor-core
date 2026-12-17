@@ -1,10 +1,7 @@
 /**
  * Extracts the published POSEIDON2_BLS_3_PARAMS constants and the perm_3 KAT from the Poseidon2 reference source files into
  * test/fixtures/poseidon2-bls12-t3-reference.json, so tests compare against the published values without
- * network access. The source files are read as data and pinned by SHA-256; fetch them yourself:
- *
- *   https://raw.githubusercontent.com/reference/poseidon2/055bde3f4782731ba5f5ce5888a440a94327eaf3/plain_implementations/src/poseidon2/poseidon2_instance_bls12.rs
- *   https://raw.githubusercontent.com/reference/poseidon2/055bde3f4782731ba5f5ce5888a440a94327eaf3/plain_implementations/src/poseidon2/poseidon2.rs
+ * network access. The source files (paths and commit below) are read as data and pinned by SHA-256.
  *
  * Usage: pnpm --filter @moor/circuits run extract-poseidon2-reference <poseidon2_instance_bls12.rs> <poseidon2.rs>
  */
@@ -62,7 +59,9 @@ function perm3Kat(source: string): string[] {
 async function main(): Promise<void> {
   const [instancePath, katsPath] = process.argv.slice(2);
   if (!instancePath || !katsPath) {
-    throw new Error('usage: extract-poseidon2-reference <poseidon2_instance_bls12.rs> <poseidon2.rs>');
+    throw new Error(
+      'usage: extract-poseidon2-reference <poseidon2_instance_bls12.rs> <poseidon2.rs>',
+    );
   }
   const instance = readPinned(instancePath, POSEIDON2_REFERENCE_SOURCES.instance.sha256);
   const kats = readPinned(katsPath, POSEIDON2_REFERENCE_SOURCES.kats.sha256);

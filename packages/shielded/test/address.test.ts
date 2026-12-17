@@ -33,10 +33,13 @@ function payloadOf(text: string): Uint8Array {
 }
 
 describe('F4Jumble', () => {
-  it.each(f4jumbleVectors.vectors)('matches the standard vectors for $normal.length hex chars', ({ normal, jumbled }) => {
-    expect(toHex(f4jumble(fromHex(normal)))).toBe(`0x${jumbled}`);
-    expect(toHex(f4jumbleInverse(fromHex(jumbled)))).toBe(`0x${normal}`);
-  });
+  it.each(f4jumbleVectors.vectors)(
+    'matches the standard vectors for $normal.length hex chars',
+    ({ normal, jumbled }) => {
+      expect(toHex(f4jumble(fromHex(normal)))).toBe(`0x${jumbled}`);
+      expect(toHex(f4jumbleInverse(fromHex(jumbled)))).toBe(`0x${normal}`);
+    },
+  );
 
   it('refuses inputs shorter than 48 bytes', () => {
     expect(() => f4jumble(new Uint8Array(47))).toThrow(RangeError);

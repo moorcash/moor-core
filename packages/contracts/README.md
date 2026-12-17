@@ -9,10 +9,10 @@ Solidity contracts for MOOR, built with Foundry.
 > anything a pool built on it holds. It exists for tests, Anvil and Base Sepolia. No production key exists until the
 > multi-party ceremony, and no real funds go in before the P3 review (ADR-0021 R1).
 
-> **Parked (ADR-0031, 2026-12-14).** Public mode is parked by the team. `src/MoorSwap.sol`, `src/MoorLimit.sol`,
+> **Parked (ADR-0031, 2026-12-14).** Public mode is parked. `src/MoorSwap.sol`, `src/MoorLimit.sol`,
 > their deploy scripts (`script/DeploySwap.s.sol`, `script/DeployLimit.s.sol`) and `scripts/limit-keeper.mjs` stay
 > here with their tests, but they are not deployed on any chain, not reviewed and not used by the app. Bringing them
-> back needs a new team decision. ADR-0031 is in the protocol documentation repository.
+> back needs a new decision recorded in an ADR.
 
 ## What is here
 
@@ -30,7 +30,7 @@ Solidity contracts for MOOR, built with Foundry.
 | `src/governance/Governance.sol` | The only address that can upgrade the Pool, the vaults, the registry and the router (ADR-0046). Voting power is MOOR locked in it; tokens behind a vote stay locked until that vote ends. A proposal (a title and text, and up to 16 calls or none for a text-only proposal) needs its author to have 0.1% of the supply locked; the vote lasts 5 days and passes when votes for exceed votes against and all votes reach 10% of the supply; a passed proposal waits 7 days, then anyone can execute it for 7 more days. A vote may carry a comment of up to 1,000 bytes, only logged. Deployed with no token: until its one-time token setter sets the token, nothing can be locked or proposed, so nobody can upgrade anything. After that only a passed proposal changes the token or these numbers. Not upgradeable itself. |
 | `src/governance/GovernedUpgradeable.sol` | The UUPS base of the Pool, the SwapAdapter, the RelayerRegistry and the RelayRouter (vaults upgrade through their beacon instead): `upgradeToAndCall` answers only `governance()`, and implementations disable their initializers. |
 | `storage-layout.json`, `scripts/check-storage-layout.mjs`, `test/layout/StorageLayoutProbe.sol` | The recorded field layout of every ERC-7201 namespace. CI fails if a field already in use moves, changes type or disappears; a new field may only be appended (`node scripts/check-storage-layout.mjs --write` records it). |
-| `src/libraries/Poseidon2T3.sol`, `src/libraries/MerkleZeros.sol` | Generated from `@moor/circuits`: the Poseidon2 permutation (BLS12-381,t = 3, 8/56) unrolled in Yul with its 2-to-1 compression, and the zero hashes and node tags of the tree. Do not edit by hand. |
+| `src/libraries/Poseidon2T3.sol`, `src/libraries/MerkleZeros.sol` | Generated from `@moor/circuits`: the Poseidon2 permutation (BLS12-381, t = 3, 8/56) unrolled in Yul with its 2-to-1 compression, and the zero hashes and node tags of the tree. Do not edit by hand. |
 | `src/libraries/IncrementalMerkleTree.sol` | Append-only depth-32 tree, the on-chain twin of the TypeScript tree; inserts a transaction's notes as one batch (five, or six with a swap's surplus note). |
 | `src/interfaces/ISwapRouter02.sol`, `src/interfaces/IWETH9.sol` | The `exactInput` call of Uniswap's SwapRouter02 (`IV3SwapRouter`: no deadline field; the Pool checks the deadline), which the `SwapAdapter` implements, and WETH9's `deposit` and `withdraw`. |
 | `src/pool/RouteExecutor.sol` | Cloned (EIP-1167) by the adapter for each calls hop and never reused, so an allowance or state a route leaves cannot reach another swap. `run` (adapter only) tries the route's options in order, each all or nothing through a self-call, writes the hop's input amount and the clone's own address into call data at the offsets a call names, refuses calls to the swap's two vaults, the adapter, itself and address zero, then wraps any native coin it holds and returns its whole balance of both tokens. It holds no right over any MOOR contract. |
@@ -76,7 +76,7 @@ factory, `exactInput` and the two pool callbacks on the adapter, `run` and `atte
 
 Pool choices where the design documents are silent (each needs a yes or a different answer):
 
-- **MOOR fee on every coin that leaves (team ruling F1, 2026-12-10).** 0.10% of the amount entered E, the fee
+- **MOOR fee on every coin that leaves (ruling F1, 2026-12-10).** 0.10% of the amount entered E, the fee
   included, to the nearest base unit with an exact half rounded up: `fee(E) = (E * 10 + 5,000) / 10,000` (ADR-0019
   R1, ADR-0025). The contract does not take E as input; it reads E from ExtData and requires each fee f to satisfy
   `f == fee(E)`:
@@ -86,7 +86,7 @@ Pool choices where the design documents are silent (each needs a yes or a differ
   MOOR address and a deposit pay nothing, relayed or not. For a few amounts two adjacent fees
   are both consistent (two different E); the proof binds whichever the wallet chose (`moorFeeOnTop` in
   `@moor/circuits` gives the smaller).
-- **Fee lane caps (team ruling F2, 2026-12-10).** Refunds are on in P1. Each Pool fixes `maxRelayerFee`
+- **Fee lane caps (ruling F2, 2026-12-10).** Refunds are on in P1. Each Pool fixes `maxRelayerFee`
   (nonzero) and `maxRefund` at deployment and rejects anything above them before the proof. Neither pays a MOOR fee
   (ADR-0033), and the caps are sanity bounds: the relayer fee and refund are meant for gas, and under binding ANY the
   submitter can be the user's own fresh address. `maxRefund = 0` turns refunds off as an explicit choice; the deploy
@@ -111,7 +111,7 @@ Pool choices where the design documents are silent (each needs a yes or a differ
   transaction because of a set.
 - **Ciphertext hashes** in ExtData are `keccak256` of each ciphertext; the Pool checks them and logs the ciphertexts
   in `NoteCommitted`.
-- **Fee accrual and sweep (team ruling F3, 2026-12-10).** MOOR fees stay in the vault of their asset, in
+- **Fee accrual and sweep (ruling F3, 2026-12-10).** MOOR fees stay in the vault of their asset, in
   `accruedFees`, outside `backed`. `Vault.sweepFees()`, callable by anyone and with no argument, sends all of
   `accruedFees` to the constant `MOOR_FEE_RECIPIENT` (`0xAC5555B2d2A5774DE73595Aefac02DB2F0A0d74d`). If an issuer
   froze that address, only that token's sweep reverts; withdrawals send the fee recipient nothing, so they keep

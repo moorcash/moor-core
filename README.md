@@ -65,7 +65,7 @@ Dependency direction: apps depend on packages; `shared` depends on nothing inter
 depend on `shared`; the API never imports `crypto` or `wallet`. ESLint enforces these rules. Details are in
 [docs/architecture.md](docs/architecture.md).
 
-`apps/web` is the MOOR app, moved here from the design prototype once the team approved its design. It is Private
+`apps/web` is the MOOR app, moved here from the design prototype once its design was approved. It is Private
 only (ADR-0031): deposit, Private Send to MOOR addresses, withdraw to a 0x wallet, Private Swap with an optional split
 of the output to MOOR addresses (ADR-0030), History, wallet balances and Settings, on Base, Robinhood Chain, Ethereum,
 Arbitrum, Optimism and BNB Chain. No real chain has a MOOR pool yet, so on each one every screen stays visible and its
@@ -273,9 +273,8 @@ Every fee quote carries three separate charges, which are never merged:
 
 ## Where the decisions live
 
-Specifications, architecture decision records (ADRs), the threat model and research live in the documentation
-repository. It is the source of truth for design decisions, and
-code in this repository follows it. The records most relevant to this code:
+Specifications, architecture decision records (ADRs), the threat model and research are kept in a separate design
+repository. It is the source of truth for design decisions, and code in this repository follows it. The records most relevant to this code:
 
 - ADR-0002: per-asset, per-chain backing invariant; no freeze or withdraw-only switch
 - ADR-0004: MVP is EVM only; Solana comes next

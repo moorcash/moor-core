@@ -25,7 +25,7 @@ Experimental. Nothing here has had the independent cryptographic review that mus
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/keys.ts`           | EIP-712 key-root message, signature checks, `m`, the account's spending and viewing keys, fresh diversified addresses                |
 | `src/address.ts`        | MOOR address encoding: bech32m, `moor` / `moort`, F4Jumble, strict decoding                                                          |
-| `src/f4jumble.ts`       | F4Jumble, checked against the standard test vectors                                                                           |
+| `src/f4jumble.ts`       | F4Jumble, checked against the standard test vectors                                                                                 |
 | `src/group.ts`          | ristretto255 helpers: hash-to-group `g_d`, scalar reduction, canonical decoding                                                      |
 | `src/encryption.ts`     | Note plaintext and ciphertext layout, ECDH + KDF + ChaCha20-Poly1305, trial decryption with the commitment re-checks, outgoing recovery |
 | `src/scanner.ts`        | Follows a pool: tree mirror, trial decryption of every output, spent tracking, balances                                              |
@@ -302,9 +302,9 @@ is a full `groth16.fullProve`: witness generation, zkey load (57 MB, fetched fro
   `confirmations` needs a rescan from a fresh store.
 - The held-back notes of pending transactions live in the builder's memory only; a reload forgets them.
 
-## Choices needing team confirmation
+## Design choices made in this package
 
-Where the documents fix a detail, it is followed; these are the open points this package had to settle.
+Where the documents fix a detail, it is followed; these are the open points this package settled.
 
 1. **Key-root message.** Type `MoorAccountKey { purpose, notice }`, domain name `MOOR`, version `1`, no
    `verifyingContract`; the notice text in `KEY_ROOT_NOTICE`.
@@ -314,7 +314,7 @@ Where the documents fix a detail, it is followed; these are the open points this
    `d` to `j`, and the wallet can label addresses by `d` itself.
 4. **Address bytes.** `chain_tag` = the chain id as 4 bytes big-endian (so only chain ids below 2^32);
    `owner_d` little-endian; F4Jumble with its standard personalisations (an unkeyed permutation, so the standard
-   vectors apply); Anvil (31337) uses `moort`; lowercase only.
+   test vectors apply); Anvil (31337) uses `moort`; lowercase only.
 5. **KDF personalisations.** `MOOR_v1_NoteKDF_` (the proposal's 15-byte `MOOR_v1_NoteKDF` padded to 16, as ADR-0024
    C4 did for `MOOR_v1_SigSeed_`) and `MOOR_v1_OutKey__` for the outgoing key.
 6. **esk.** `PRF^expand(rseed, 0x04 || rho)` with MOOR's `MOOR_v1_ExpandSd` PRF, the same function as `rcm` with

@@ -418,7 +418,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               setBalanceStatus('live');
             })
           : gasPrice(c, settings.rpc || undefined).then(() => undefined);
-        // The loading screen stays at least 3 s (team's choice), longer if the RPC is slow.
+        // The loading screen stays at least 3 s by design, longer if the RPC is slow.
         const settle = new Promise((resolve) => window.setTimeout(resolve, 3000));
         return Promise.all([load, settle])
           .then(() => setChain(c))

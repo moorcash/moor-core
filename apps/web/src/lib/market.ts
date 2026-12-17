@@ -100,8 +100,8 @@ export const poolAction = (live: boolean, label: string, disabled = false) =>
 export const startChain = (local = LOCAL_CHAIN): ChainId => (local ? 'local' : CHAINS[0]!.id);
 
 /**
- * Pool assets per chain: native USDC only (no USDC.e), no cDAI (team, 2026-12-09: new cDAI is paused). Robinhood Chain: ETH and Paxos USDG, the only
- * stablecoin Robinhood's docs list (team, 2026-12-09).
+ * Pool assets per chain: native USDC only (no USDC.e), no cDAI (new cDAI is paused, 2026-12-09). Robinhood Chain: ETH and Paxos USDG, the only
+ * stablecoin Robinhood's docs list (2026-12-09).
  */
 const POOL_ASSETS: Record<ChainId, ListedSymbol[]> = {
   ethereum: ['ETH', 'USDC', 'USDT', 'DAI', 'WBTC'],
@@ -151,7 +151,7 @@ export const ZERO_BALANCES: Balances = {
 };
 
 /**
- * MOOR fees, set by the team (2026-12-09): swap 0.20%; leaving private for any 0x wallet, the user's own included,
+ * MOOR fees, set on 2026-12-09: swap 0.20%; leaving private for any 0x wallet, the user's own included,
  * 0.10%; moving in and sending to a MOOR address are free.
  */
 export const FEE = { privateSwap: 0.002, withdraw: 0.001 };
