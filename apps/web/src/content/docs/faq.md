@@ -27,7 +27,7 @@ No tool can promise that. MOOR hides who sent to whom inside the pool, how much 
 
 ## What does it cost?
 
-Deposits and Private Sends to a MOOR address have no MOOR fee. Withdrawals cost 0.10% and Private Swaps 0.20%. A relayer, if you use one, charges its own fee in the native coin, and MOOR takes no share of it. See [Fees](/docs/fees).
+Private Sends to a MOOR address have no MOOR fee. Deposits and withdrawals cost 0.15%, and Private Swaps 0.20%. A relayer, if you use one, charges its own fee in the native coin, and MOOR takes no share of it. See [Fees](/docs/fees).
 
 ## Why do I have to sign a message?
 

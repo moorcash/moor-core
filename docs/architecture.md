@@ -100,8 +100,8 @@ production verifiers and the trusted setup ceremony.
 
 ## Fees
 
-`packages/shared` holds the fixed protocol fee rates (Private Swap 0.20%, Private Send / Transfer 0.10%, Receive,
-Deposit and Withdraw 0%) and models a quote as three separate charges: network gas, relayer service fee and MOOR
+`packages/shared` holds the fixed protocol fee rates (Deposit 0.15%, Withdraw 0.15%, Private Swap 0.20%, Private
+Send / Transfer and Receive 0%) and models a quote as three separate charges: network gas, relayer service fee and MOOR
 protocol fee (ADR-0006). MOOR never pays, sponsors or refunds gas and runs no relayer.
 
 Fee calculation and fee collection are separate decisions (ADR-0011). The protocol fee is computed and shown, but

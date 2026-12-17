@@ -651,6 +651,13 @@ export const relayRouterAbi = [
 export const poolAbi = [
   {
     type: 'function',
+    name: 'DEPOSIT_FEE_BPS',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'view',
+  },
+  {
+    type: 'function',
     name: 'FIELD_SIZE',
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
@@ -704,6 +711,13 @@ export const poolAbi = [
     inputs: [],
     outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
     stateMutability: 'view',
+  },
+  {
+    type: 'function',
+    name: 'depositFee',
+    inputs: [{ name: 'amountEntered', type: 'uint256', internalType: 'uint256' }],
+    outputs: [{ name: '', type: 'uint256', internalType: 'uint256' }],
+    stateMutability: 'pure',
   },
   {
     type: 'function',

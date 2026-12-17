@@ -20,11 +20,11 @@ On a public blockchain, everyone can see what your wallet holds and everyone you
 
 ## What you can do
 
-- **Deposit** tokens from your wallet into your private balance. No MOOR fee.
+- **Deposit** tokens from your wallet into your private balance. 0.15% MOOR fee.
 - **Receive** to a fresh MOOR address whenever you ask for one.
 - **Private Send** to another MOOR address. No MOOR fee. Recipient and amount stay hidden; so does the sender when a relayer sends it.
 - **Private Swap** one token for another inside your private balance, through Uniswap. 0.20% MOOR fee.
-- **Withdraw** to any wallet, your own included. 0.10% MOOR fee.
+- **Withdraw** to any wallet, your own included. 0.15% MOOR fee.
 
 The app offers private features only. There is no public trading mode.
 

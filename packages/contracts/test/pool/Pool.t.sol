@@ -158,28 +158,30 @@ contract PoolTest is PoolFixtureTest {
         }
         assertEq(pool.nextLeafIndex(), 30);
 
-        // USDC: 1,000 in; 99.900499 to the recipient; the 0.100001 MOOR fee (E = 100.0005, fee 100,000.5 -> 100,001)
-        // stays in the vault as accrued fees, outside `backed`.
-        assertEq(usdc.balanceOf(address(usdcVault)), 1_000e6 - 99_900_499);
-        assertEq(usdcVault.backed(), 1_000e6 - 100_000_500);
-        assertEq(usdcVault.accruedFees(), 100_001);
-        assertEq(usdc.balanceOf(recipient), 99_900_499);
+        // USDC: 1,001.502253 sent, of which the 1.502253 deposit fee accrues and 1,000 reaches the notes; 99.850998 to
+        // the recipient; the 0.150002 withdrawal fee (E = 100.001, fee 150,001.5 -> 150,002) accrues too. Fees stay in
+        // the vault, outside `backed`.
+        assertEq(usdc.balanceOf(address(usdcVault)), USDC_DEPOSIT - 99_850_998);
+        assertEq(usdcVault.backed(), 1_000e6 - 100_001_000);
+        assertEq(usdcVault.accruedFees(), USDC_DEPOSIT_FEE + 150_002);
+        assertEq(usdc.balanceOf(recipient), 99_850_998);
         assertEq(usdc.balanceOf(FEE_RECIPIENT), 0);
-        assertEq(usdc.balanceOf(alice), 5_000e6 - 1_000e6);
+        assertEq(usdc.balanceOf(alice), 5_000e6 - USDC_DEPOSIT);
 
-        // ETH: 1 in. Relayer fees: 0.002 (send), 0.001 (USDC withdrawal), 0.001 (ETH withdrawal). Alice's withdrawal
-        // 0.4995; the recipient's refunds 0.0005 + 0.0005 and ETH withdrawal 0.1998.
+        // ETH: 1.001502253380070105 sent, 1 to the notes. Relayer fees: 0.002 (send), 0.001 (USDC withdrawal), 0.001
+        // (ETH withdrawal). Alice's withdrawal 0.49925; the recipient's refunds 0.0005 + 0.0005 and ETH withdrawal
+        // 0.1997.
         uint256 relayerFees = 0.002 ether + 0.001 ether + 0.001 ether;
-        uint256 recipientEth = 0.0005 ether + 0.0005 ether + 0.1998 ether;
-        // MOOR fees in ETH: only the main lane of the two ETH withdrawals (0.0005 on E = 0.5, 0.0002 on E = 0.2); the
-        // fee lane pays none (ADR-0033 F1).
-        uint256 nativeFees = 0.0005 ether + 0.0002 ether;
+        uint256 recipientEth = 0.0005 ether + 0.0005 ether + 0.1997 ether;
+        // MOOR fees in ETH: the deposit fee and the main lane of the two ETH withdrawals (0.00075 on E = 0.5, 0.0003
+        // on E = 0.2); the fee lane pays none (ADR-0033 F1).
+        uint256 withdrawalFees = 0.00075 ether + 0.0003 ether;
         assertEq(relayer.balance - relayerBefore, relayerFees);
         assertEq(recipient.balance, recipientEth);
-        assertEq(alice.balance, 5 ether - 1 ether + 0.4995 ether);
-        assertEq(nativeVault.accruedFees(), nativeFees);
-        assertEq(nativeVault.backed(), 1 ether - relayerFees - recipientEth - 0.4995 ether - nativeFees);
-        assertEq(address(nativeVault).balance, 1 ether - relayerFees - recipientEth - 0.4995 ether);
+        assertEq(alice.balance, 5 ether - ETH_DEPOSIT + 0.49925 ether);
+        assertEq(nativeVault.accruedFees(), ETH_DEPOSIT_FEE + withdrawalFees);
+        assertEq(nativeVault.backed(), 1 ether - relayerFees - recipientEth - 0.49925 ether - withdrawalFees);
+        assertEq(address(nativeVault).balance, ETH_DEPOSIT - relayerFees - recipientEth - 0.49925 ether);
         assertEq(FEE_RECIPIENT.balance, 0);
         assertEq(address(pool).balance, 0);
         assertEq(usdc.balanceOf(address(pool)), 0);
@@ -302,17 +304,17 @@ contract PoolTest is PoolFixtureTest {
         _expectRevert(f, abi.encodeWithSelector(Pool.UnknownToken.selector, f.ext.token));
     }
 
-    function test_rejectsDepositWithFeeOrRecipientOrWrongValue() public {
+    function test_rejectsDepositWithRecipientOrWrongValue() public {
         _submit(DEPOSIT_USDC);
         Fixture memory f = _load(DEPOSIT_ETH);
-        f.value = 1 ether - 1;
-        _expectRevert(f, abi.encodeWithSelector(Pool.NativeValueMismatch.selector, 1 ether, 1 ether - 1));
+        f.value = ETH_DEPOSIT - 1;
+        _expectRevert(f, abi.encodeWithSelector(Pool.NativeValueMismatch.selector, ETH_DEPOSIT, ETH_DEPOSIT - 1));
+        // The notes' share is not what the depositor sends.
+        f.value = 1 ether;
+        _expectRevert(f, abi.encodeWithSelector(Pool.NativeValueMismatch.selector, ETH_DEPOSIT, 1 ether));
         f = _load(DEPOSIT_ETH);
         f.ext.token = usdcAddress;
-        _expectRevert(f, abi.encodeWithSelector(Pool.NativeValueMismatch.selector, 0, 1 ether));
-        f = _load(DEPOSIT_USDC);
-        f.ext.moorFee = 1_000_000;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, 0, 1_000_000));
+        _expectRevert(f, abi.encodeWithSelector(Pool.NativeValueMismatch.selector, 0, ETH_DEPOSIT));
         f = _load(DEPOSIT_USDC);
         f.ext.recipient = alice;
         _expectRevert(f, abi.encodeWithSelector(Pool.UnexpectedRecipient.selector));
@@ -385,25 +387,25 @@ contract PoolTest is PoolFixtureTest {
 
     // ---------------------------------------------------------------- MOOR fee
 
-    /// @dev The USDC withdrawal sits on a half (E = 100,000,500 gives 100,000.5): half up gives 100,001.
+    /// @dev The USDC withdrawal sits on a half (E = 100,001,000 gives 150,001.5): half up gives 150,002.
     function test_rejectsMoorFeeOffByOneOnTheHalfUpBoundary() public {
         _submitUpTo(4);
         Fixture memory f = _load(RELAYED_USDC_WITHDRAWAL);
-        assertEq(f.ext.moorFee, 100_001);
-        // Rounding the half down with the recipient amount unchanged reads as E = 100,000,499, whose fee is indeed
-        // 100,000: consistent on its own, but the public amount moves by one unit and the proof rejects it.
-        f.ext.moorFee = 100_000;
+        assertEq(f.ext.moorFee, 150_002);
+        // Rounding the half down with the recipient amount unchanged reads as E = 100,000,999, whose fee is indeed
+        // 150,001: consistent on its own, but the public amount moves by one unit and the proof rejects it.
+        f.ext.moorFee = 150_001;
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
-        // A fee that matches no E: 99,000 gives E = 99,999,499 and a fee of 99,999.
-        f.ext.moorFee = 99_000;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, 99_999, 99_000));
-        // Without any fee: E = |extAmount| = 99,900,499, whose fee is 99,900.499 -> 99,900.
+        // A fee that matches no E: 149,000 gives E = 99,999,998 and a fee of 150,000.
+        f.ext.moorFee = 149_000;
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, 150_000, 149_000));
+        // Without any fee: E = |extAmount| = 99,850,998, whose fee is 149,776.497 -> 149,776.
         f.ext.moorFee = 0;
-        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, 99_900, 0));
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, 149_776, 0));
         // Fee consistent with E but the recipient amount moved: the proof's public amount no longer matches.
         f = _load(RELAYED_USDC_WITHDRAWAL);
         f.ext.extAmount -= 1000;
-        f.ext.moorFee = 100_002;
+        f.ext.moorFee = 150_003;
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
@@ -416,24 +418,32 @@ contract PoolTest is PoolFixtureTest {
         _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
     }
 
-    function test_moorFeeRoundsToNearestHalfUp() public view {
-        assertEq(pool.moorFee(0), 0);
-        assertEq(pool.moorFee(499), 0);
-        assertEq(pool.moorFee(500), 1);
-        assertEq(pool.moorFee(1_000), 1);
-        assertEq(pool.moorFee(1_499), 1);
-        assertEq(pool.moorFee(1_500), 2);
-        assertEq(pool.moorFee(100_000_500), 100_001);
-        assertEq(pool.moorFee(100_000_499), 100_000);
-        assertEq(pool.moorFee(1 ether), 0.001 ether);
+    function test_feeConstants() public view {
+        assertEq(pool.DEPOSIT_FEE_BPS(), 15);
+        assertEq(pool.MOOR_FEE_BPS(), 15);
+        assertEq(pool.SWAP_FEE_BPS(), 20);
     }
 
-    function testFuzz_moorFeeIsNearestTenthOfAPercent(uint256 entered) public view {
+    /// @dev 15 bps of E is an exact half whenever E = 1,000 mod 2,000.
+    function test_moorFeeRoundsToNearestHalfUp() public view {
+        assertEq(pool.moorFee(0), 0);
+        assertEq(pool.moorFee(333), 0);
+        assertEq(pool.moorFee(334), 1);
+        assertEq(pool.moorFee(999), 1);
+        assertEq(pool.moorFee(1_000), 2);
+        assertEq(pool.moorFee(2_999), 4);
+        assertEq(pool.moorFee(3_000), 5);
+        assertEq(pool.moorFee(100_001_000), 150_002);
+        assertEq(pool.moorFee(100_000_999), 150_001);
+        assertEq(pool.moorFee(1 ether), 0.0015 ether);
+    }
+
+    function testFuzz_moorFeeIsNearestFifteenBasisPoints(uint256 entered) public view {
         entered = bound(entered, 0, uint256(type(uint128).max) * 4);
         uint256 fee = pool.moorFee(entered);
-        // |1000 fee - E| <= 500, with an exact half going up.
-        assertLe(fee * 1000, entered + 500);
-        assertGt(fee * 1000 + 500, entered);
+        // |10,000 fee - 15 E| <= 5,000, with an exact half going up.
+        assertLe(fee * 10_000, entered * 15 + 5_000);
+        assertGt(fee * 10_000 + 5_000, entered * 15);
     }
 
     // ---------------------------------------------------------------- fee lane, no MOOR fee (ADR-0033)
@@ -445,20 +455,24 @@ contract PoolTest is PoolFixtureTest {
         Fixture memory f = _load(RELAYED_SEND);
         assertEq(f.ext.relayerFee, 0.002 ether);
         uint256 usdcBefore = usdc.balanceOf(address(usdcVault));
+        uint256 usdcBacked = usdcVault.backed();
         uint256 nativeBacked = nativeVault.backed();
+        // Only the two deposits' fees so far.
+        assertEq(usdcVault.accruedFees(), USDC_DEPOSIT_FEE);
+        assertEq(nativeVault.accruedFees(), ETH_DEPOSIT_FEE);
         uint256 relayerBefore = relayer.balance;
 
         _submit(f);
 
-        assertEq(nativeVault.accruedFees(), 0);
+        assertEq(nativeVault.accruedFees(), ETH_DEPOSIT_FEE);
         assertEq(nativeVault.backed(), nativeBacked - f.ext.relayerFee);
         assertEq(relayer.balance - relayerBefore, f.ext.relayerFee);
-        assertEq(usdcVault.accruedFees(), 0);
+        assertEq(usdcVault.accruedFees(), USDC_DEPOSIT_FEE);
         assertEq(usdc.balanceOf(address(usdcVault)), usdcBefore);
-        assertEq(usdcVault.backed(), usdcBefore);
+        assertEq(usdcVault.backed(), usdcBacked);
     }
 
-    /// @dev A native-coin withdrawal pays 0.10% on E = |extAmount| + moorFee only (0.2 ETH here, fee 0.0002 ETH); the
+    /// @dev A native-coin withdrawal pays 0.15% on E = |extAmount| + moorFee only (0.2 ETH here, fee 0.0003 ETH); the
     ///      relayer fee and refund come from the fee lane with no MOOR fee (ADR-0033, the native-coin reading).
     function test_nativeWithdrawalChargesOnlyTheAmountEntered() public {
         _submitUpTo(5);
@@ -483,9 +497,9 @@ contract PoolTest is PoolFixtureTest {
         uint256 relayerBefore = relayer.balance;
         uint256 recipientBefore = recipient.balance;
         _submit(RELAYED_ETH_WITHDRAWAL);
-        assertEq(nativeVault.accruedFees() - feesBefore, 0.0002 ether);
+        assertEq(nativeVault.accruedFees() - feesBefore, 0.0003 ether);
         assertEq(relayer.balance - relayerBefore, 0.001 ether);
-        assertEq(recipient.balance - recipientBefore, 0.1998 ether + 0.0005 ether);
+        assertEq(recipient.balance - recipientBefore, 0.1997 ether + 0.0005 ether);
     }
 
     /// @dev A relayed deposit pays its relayer fee from the fee lane with no MOOR fee; the fixture's proof bound a
@@ -500,6 +514,132 @@ contract PoolTest is PoolFixtureTest {
         Fixture memory f = _load(DEPOSIT_USDC);
         f.ext.moorFee = type(uint256).max;
         _expectRevert(f, abi.encodeWithSelector(Pool.AmountOutOfRange.selector));
+    }
+
+    // ---------------------------------------------------------------- deposit fee
+
+    /// @dev An ERC-20 deposit: the vault pulls all of E, accrues the fee and backs the rest, which is the public
+    ///      amount the proof bound for the notes.
+    function test_tokenDepositTakesItsFeeOutOfTheAmountSent() public {
+        Fixture memory f = _load(DEPOSIT_USDC);
+        assertEq(uint256(f.ext.extAmount), USDC_DEPOSIT);
+        assertEq(f.ext.moorFee, USDC_DEPOSIT_FEE);
+        assertEq(pool.depositFee(USDC_DEPOSIT), USDC_DEPOSIT_FEE);
+        assertEq(f.publicSignals[9], USDC_DEPOSIT - USDC_DEPOSIT_FEE);
+        assertEq(f.publicSignals[9], 1_000e6);
+
+        vm.expectEmit(address(usdcVault));
+        emit Vault.Deposited(alice, USDC_DEPOSIT);
+        vm.expectEmit(address(usdcVault));
+        emit Vault.FeeAccrued(USDC_DEPOSIT_FEE);
+        _submit(f);
+
+        assertEq(usdc.balanceOf(alice), 5_000e6 - USDC_DEPOSIT);
+        assertEq(usdc.balanceOf(address(usdcVault)), USDC_DEPOSIT);
+        assertEq(usdcVault.backed(), 1_000e6);
+        assertEq(usdcVault.accruedFees(), USDC_DEPOSIT_FEE);
+        _assertBackingHolds();
+    }
+
+    /// @dev A native deposit: `msg.value` is E, fee included.
+    function test_nativeDepositTakesItsFeeOutOfTheAmountSent() public {
+        _submit(DEPOSIT_USDC);
+        Fixture memory f = _load(DEPOSIT_ETH);
+        assertEq(f.value, ETH_DEPOSIT);
+        assertEq(uint256(f.ext.extAmount), ETH_DEPOSIT);
+        assertEq(f.ext.moorFee, pool.depositFee(ETH_DEPOSIT));
+        assertEq(f.ext.moorFee, ETH_DEPOSIT_FEE);
+        assertEq(f.publicSignals[9], 1 ether);
+
+        vm.expectEmit(address(nativeVault));
+        emit Vault.Deposited(alice, ETH_DEPOSIT);
+        vm.expectEmit(address(nativeVault));
+        emit Vault.FeeAccrued(ETH_DEPOSIT_FEE);
+        _submit(f);
+
+        assertEq(alice.balance, 5 ether - ETH_DEPOSIT);
+        assertEq(address(nativeVault).balance, ETH_DEPOSIT);
+        assertEq(nativeVault.backed(), 1 ether);
+        assertEq(nativeVault.accruedFees(), ETH_DEPOSIT_FEE);
+        _assertBackingHolds();
+    }
+
+    /// @dev Only the exact fee on E passes: one unit either way, or none, is refused before the proof.
+    function test_rejectsDepositWithTheWrongFee() public {
+        _assertAccepted(DEPOSIT_USDC, 0);
+        uint256[3] memory wrong = [USDC_DEPOSIT_FEE + 1, USDC_DEPOSIT_FEE - 1, 0];
+        for (uint256 i; i < wrong.length; ++i) {
+            Fixture memory f = _load(DEPOSIT_USDC);
+            f.ext.moorFee = wrong[i];
+            _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, USDC_DEPOSIT_FEE, wrong[i]));
+        }
+        _submit(DEPOSIT_USDC);
+        wrong = [ETH_DEPOSIT_FEE + 1, ETH_DEPOSIT_FEE - 1, 0];
+        for (uint256 i; i < wrong.length; ++i) {
+            Fixture memory f = _load(DEPOSIT_ETH);
+            f.ext.moorFee = wrong[i];
+            _expectRevert(f, abi.encodeWithSelector(Pool.InvalidMoorFee.selector, ETH_DEPOSIT_FEE, wrong[i]));
+        }
+    }
+
+    /// @dev A larger E with its own exact fee passes the fee check, but the notes' public amount moves and the proof
+    ///      rejects it: the depositor cannot send more or less than the proof credits.
+    function test_depositProofBindsTheAmountAfterTheFee() public {
+        Fixture memory f = _load(DEPOSIT_USDC);
+        f.ext.extAmount += 1_000;
+        f.ext.moorFee = pool.depositFee(uint256(f.ext.extAmount));
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
+        _submit(DEPOSIT_USDC);
+        f = _load(DEPOSIT_ETH);
+        f.ext.extAmount += 1_000;
+        f.ext.moorFee = pool.depositFee(uint256(f.ext.extAmount));
+        f.value = uint256(f.ext.extAmount);
+        _expectRevert(f, abi.encodeWithSelector(Pool.InvalidProof.selector));
+    }
+
+    function test_depositFeeRoundsToNearestHalfUp() public view {
+        assertEq(pool.depositFee(0), 0);
+        assertEq(pool.depositFee(1), 0);
+        assertEq(pool.depositFee(333), 0);
+        assertEq(pool.depositFee(334), 1);
+        assertEq(pool.depositFee(999), 1);
+        assertEq(pool.depositFee(1_000), 2);
+        assertEq(pool.depositFee(2_999), 4);
+        assertEq(pool.depositFee(3_000), 5);
+        assertEq(pool.depositFee(100_001_000), 150_002);
+        assertEq(pool.depositFee(100_000_999), 150_001);
+        assertEq(pool.depositFee(1 ether), 0.0015 ether);
+        assertEq(pool.depositFee(USDC_DEPOSIT), USDC_DEPOSIT_FEE);
+        assertEq(USDC_DEPOSIT - pool.depositFee(USDC_DEPOSIT), 1_000e6);
+        assertEq(ETH_DEPOSIT - pool.depositFee(ETH_DEPOSIT), 1 ether);
+    }
+
+    function testFuzz_depositFeeIsNearestFifteenBasisPoints(uint256 entered) public view {
+        entered = bound(entered, 0, type(uint128).max);
+        uint256 fee = pool.depositFee(entered);
+        assertLe(fee * 10_000, entered * 15 + 5_000);
+        assertGt(fee * 10_000 + 5_000, entered * 15);
+        assertLe(fee, entered);
+    }
+
+    /// @dev Deposit fees accrue like withdrawal fees and leave only by a sweep, to the fee recipient.
+    function test_depositFeesAccrueAndSweep() public {
+        _submitUpTo(2);
+        assertEq(usdcVault.accruedFees(), USDC_DEPOSIT_FEE);
+        assertEq(nativeVault.accruedFees(), ETH_DEPOSIT_FEE);
+        assertEq(usdcVault.sweepFees(), USDC_DEPOSIT_FEE);
+        assertEq(nativeVault.sweepFees(), ETH_DEPOSIT_FEE);
+        assertEq(usdc.balanceOf(FEE_RECIPIENT), USDC_DEPOSIT_FEE);
+        assertEq(FEE_RECIPIENT.balance, ETH_DEPOSIT_FEE);
+        assertEq(usdcVault.backed(), 1_000e6);
+        assertEq(nativeVault.backed(), 1 ether);
+        _assertBackingHolds();
+        // The swept deposits are still fully backed: the rest of the flow withdraws from them as before.
+        _submit(RELAYED_SEND);
+        _submit(SELF_ETH_WITHDRAWAL);
+        _submit(RELAYED_USDC_WITHDRAWAL);
+        _submit(RELAYED_ETH_WITHDRAWAL);
+        _assertBackingHolds();
     }
 
     // ---------------------------------------------------------------- sanctions oracle on deposits (ADR-0037)
@@ -632,7 +772,7 @@ contract PoolTest is PoolFixtureTest {
         vm.prank(anyone);
         assertEq(nativeVault.sweepFees(), nativeFees);
 
-        assertEq(usdc.balanceOf(FEE_RECIPIENT), 100_001);
+        assertEq(usdc.balanceOf(FEE_RECIPIENT), USDC_DEPOSIT_FEE + 150_002);
         assertEq(FEE_RECIPIENT.balance, nativeFees);
         assertEq(usdc.balanceOf(anyone), 0);
         assertEq(anyone.balance, 0);
@@ -644,7 +784,7 @@ contract PoolTest is PoolFixtureTest {
 
         // Nothing left: a second sweep sends nothing.
         assertEq(usdcVault.sweepFees(), 0);
-        assertEq(usdc.balanceOf(FEE_RECIPIENT), 100_001);
+        assertEq(usdc.balanceOf(FEE_RECIPIENT), USDC_DEPOSIT_FEE + 150_002);
     }
 
     /// @dev An issuer freeze of the fee recipient stops only the sweep of that token: withdrawals pay no fee out, so
@@ -653,18 +793,18 @@ contract PoolTest is PoolFixtureTest {
         _redeploy("MockTokens.sol:BlocklistToken", USDC_CAP, NATIVE_CAP);
         BlocklistToken(usdcAddress).setBlocked(FEE_RECIPIENT, true);
         _submitUpTo(FIXTURE_COUNT);
-        assertEq(usdc.balanceOf(recipient), 99_900_499);
-        assertEq(usdcVault.accruedFees(), 100_001);
+        assertEq(usdc.balanceOf(recipient), 99_850_998);
+        assertEq(usdcVault.accruedFees(), USDC_DEPOSIT_FEE + 150_002);
 
         vm.expectRevert(abi.encodeWithSelector(BlocklistToken.Blocked.selector, FEE_RECIPIENT));
         usdcVault.sweepFees();
-        assertEq(usdcVault.accruedFees(), 100_001);
+        assertEq(usdcVault.accruedFees(), USDC_DEPOSIT_FEE + 150_002);
         nativeVault.sweepFees();
         _assertBackingHolds();
 
         BlocklistToken(usdcAddress).setBlocked(FEE_RECIPIENT, false);
         usdcVault.sweepFees();
-        assertEq(usdc.balanceOf(FEE_RECIPIENT), 100_001);
+        assertEq(usdc.balanceOf(FEE_RECIPIENT), USDC_DEPOSIT_FEE + 150_002);
     }
 
     /// @dev Accrued fees are not user funds: a payout can take all of `backed` and not one unit of the fees.
@@ -678,8 +818,8 @@ contract PoolTest is PoolFixtureTest {
         usdcVault.pay(alice, backed);
         vm.stopPrank();
         assertEq(usdcVault.backed(), 0);
-        assertEq(usdc.balanceOf(address(usdcVault)), 100_001);
-        assertEq(usdcVault.sweepFees(), 100_001);
+        assertEq(usdc.balanceOf(address(usdcVault)), USDC_DEPOSIT_FEE + 150_002);
+        assertEq(usdcVault.sweepFees(), USDC_DEPOSIT_FEE + 150_002);
         assertEq(usdc.balanceOf(address(usdcVault)), 0);
     }
 
@@ -750,7 +890,7 @@ contract PoolTest is PoolFixtureTest {
         for (uint256 j; j < OUTPUTS; ++j) {
             assertEq(f.publicSignals[4 + j], f.txn.commitments[j]);
         }
-        assertEq(f.publicSignals[9], pool.FIELD_SIZE() - 100_000_500);
+        assertEq(f.publicSignals[9], pool.FIELD_SIZE() - 100_001_000);
         assertEq(f.publicSignals[10], pool.assetId(usdcAddress));
         // Outside a swap publicAmountOut and publicAssetOut are zero.
         assertEq(f.publicSignals[11], 0);
@@ -802,12 +942,20 @@ contract PoolTest is PoolFixtureTest {
     // ---------------------------------------------------------------- vaults, caps, freezes, re-entry
 
     /// @dev Pools at the fixture address with lower caps: the real proof verifies and the vault's cap rejects.
+    ///      The cap applies to what the depositor sends, the deposit fee included.
     function test_rejectsDepositAboveCap() public {
-        _redeploy("MockTokens.sol:MockERC20", 999e6, NATIVE_CAP);
-        _expectRevert(_load(DEPOSIT_USDC), abi.encodeWithSelector(Vault.DepositAboveCap.selector, 1_000e6, 999e6));
-        _redeploy("MockTokens.sol:MockERC20", USDC_CAP, 1 ether - 1);
+        _redeploy("MockTokens.sol:MockERC20", USDC_DEPOSIT - 1, NATIVE_CAP);
+        _expectRevert(
+            _load(DEPOSIT_USDC), abi.encodeWithSelector(Vault.DepositAboveCap.selector, USDC_DEPOSIT, USDC_DEPOSIT - 1)
+        );
+        _redeploy("MockTokens.sol:MockERC20", USDC_CAP, ETH_DEPOSIT - 1);
         _submit(DEPOSIT_USDC);
-        _expectRevert(_load(DEPOSIT_ETH), abi.encodeWithSelector(Vault.DepositAboveCap.selector, 1 ether, 1 ether - 1));
+        _expectRevert(
+            _load(DEPOSIT_ETH), abi.encodeWithSelector(Vault.DepositAboveCap.selector, ETH_DEPOSIT, ETH_DEPOSIT - 1)
+        );
+        _redeploy("MockTokens.sol:MockERC20", USDC_DEPOSIT, ETH_DEPOSIT);
+        _submit(DEPOSIT_USDC);
+        _submit(DEPOSIT_ETH);
     }
 
     function test_vaultsOnlyObeyTheirPool() public {
@@ -833,7 +981,7 @@ contract PoolTest is PoolFixtureTest {
         uint256 relayerBefore = relayer.balance;
         _submit(RELAYED_SEND);
         assertEq(relayer.balance - relayerBefore, 0.002 ether);
-        assertEq(nativeVault.accruedFees(), 0);
+        assertEq(nativeVault.accruedFees(), ETH_DEPOSIT_FEE);
         _submit(SELF_ETH_WITHDRAWAL);
         _expectRevert(
             _load(RELAYED_USDC_WITHDRAWAL), abi.encodeWithSelector(BlocklistToken.Blocked.selector, address(usdcVault))

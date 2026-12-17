@@ -7,6 +7,7 @@ import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/Upgradeabl
 import {ISwapRouter02} from "../../src/interfaces/ISwapRouter02.sol";
 import {IWETH9} from "../../src/interfaces/IWETH9.sol";
 import {Governance} from "../../src/governance/Governance.sol";
+import {Pool} from "../../src/pool/Pool.sol";
 import {Vault} from "../../src/pool/Vault.sol";
 import {Deploy} from "../helpers/Deploy.sol";
 import {MockERC20} from "../mocks/MockTokens.sol";
@@ -19,6 +20,8 @@ contract VaultHandler is Test {
     uint256 internal constant CAP = 1e30;
 
     MockERC20 public immutable token;
+    /// @dev An uninitialized Pool implementation, only for its `depositFee`.
+    Pool internal immutable fees;
     Vault public immutable tokenVault;
     Vault public immutable nativeVault;
 
@@ -33,6 +36,7 @@ contract VaultHandler is Test {
 
     constructor(MockERC20 token_) {
         token = token_;
+        fees = new Pool();
         // No swaps here: the swap path is covered with real proofs in PoolSwap.t.sol.
         address governance = address(new Governance(address(this)));
         address beacon = address(new UpgradeableBeacon(address(new Vault()), governance));
@@ -40,6 +44,7 @@ contract VaultHandler is Test {
         nativeVault = Deploy.vault(beacon, address(0), CAP, ISwapRouter02(address(0)), IWETH9(address(0)));
     }
 
+    /// @dev A deposit as the Pool settles it: all of E in, then the deposit fee moved from `backed` to `accruedFees`.
     function depositToken(uint256 amount, uint256 fromSeed) external {
         amount = bound(amount, 1, 1e27);
         address from = _account(fromSeed);
@@ -48,6 +53,11 @@ contract VaultHandler is Test {
         token.approve(address(tokenVault), amount);
         tokenVault.depositToken(from, amount);
         tokenIn += amount;
+        uint256 fee = fees.depositFee(amount);
+        if (fee != 0) {
+            tokenVault.accrueFee(fee);
+            tokenFeesAccrued += fee;
+        }
     }
 
     function depositNative(uint256 amount, uint256 fromSeed) external {
@@ -55,6 +65,11 @@ contract VaultHandler is Test {
         vm.deal(address(this), amount);
         nativeVault.depositNative{value: amount}(_account(fromSeed));
         nativeIn += amount;
+        uint256 fee = fees.depositFee(amount);
+        if (fee != 0) {
+            nativeVault.accrueFee(fee);
+            nativeFeesAccrued += fee;
+        }
     }
 
     /// @dev One withdrawal-shaped settlement, as the Pool does it: the recipient's amount paid and the MOOR fee

@@ -47,13 +47,14 @@ describe('quotes', () => {
         paidBy: 'user',
         sponsoredByMoor: false,
       });
-      // 0.10% of 1 234 567, rounded down.
+      // Private Send is free.
       expect(quote.protocolFee).toMatchObject({
         assetId: MUSD,
-        amount: '1234',
-        bps: 10,
-        collection: 'not-available',
-        collectionBlockedBy: 'ADR-0011',
+        amount: '0',
+        bps: 0,
+        rounding: 'half-up',
+        collection: 'not-applicable',
+        collectionBlockedBy: null,
       });
       expect(quote).not.toHaveProperty('total');
     });
@@ -76,7 +77,7 @@ describe('quotes', () => {
         moorRevenue: false,
         payment: 'not-available',
       });
-      expect(quote.protocolFee.amount).toBe('1234');
+      expect(quote.protocolFee.amount).toBe('0');
     });
 
     it.each([
@@ -115,15 +116,17 @@ describe('quotes', () => {
         chainId: ANVIL,
         fromAssetId: MUSD,
         toAssetId: MBTC,
-        amount: '1234567',
+        amount: '1234825',
       });
       expect(response.statusCode).toBe(200);
       const { quote } = quoteResponseSchema.parse(response.json());
       expect(quote).toMatchObject({ kind: 'swap', assetId: MUSD, toAssetId: MBTC });
       expect(quote.networkGas.amount).toBe('750000000000000');
+      // 0.20% of 1 234 825 is 2 469.65, rounded to the nearest unit as the pool does.
       expect(quote.protocolFee).toMatchObject({
-        amount: '2469',
+        amount: '2470',
         bps: 20,
+        rounding: 'half-up',
         collection: 'not-available',
         collectionBlockedBy: 'F-15',
       });

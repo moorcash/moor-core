@@ -79,11 +79,11 @@ const quote = {
   protocolFee: {
     kind: 'protocolFee',
     assetId: USDC,
-    amount: '1000',
-    bps: 10,
-    rounding: 'provisional-floor',
-    collection: 'not-available',
-    collectionBlockedBy: 'ADR-0011',
+    amount: '0',
+    bps: 0,
+    rounding: 'half-up',
+    collection: 'not-applicable',
+    collectionBlockedBy: null,
   },
   expiresAt: NOW,
   mock: true,
@@ -121,7 +121,7 @@ describe('MoorApiClient routes', () => {
       body: { chainId: 'eip155:31337', assetId: USDC, amount: '1000000', relayerId: null },
       headers: { 'content-type': 'application/json' },
     });
-    expect(result.quote.protocolFee.collection).toBe('not-available');
+    expect(result.quote.protocolFee.collection).toBe('not-applicable');
     expect(result.quote.networkGas.sponsoredByMoor).toBe(false);
   });
 
@@ -131,7 +131,13 @@ describe('MoorApiClient routes', () => {
       ...quote,
       kind: 'swap',
       toAssetId: other,
-      protocolFee: { ...quote.protocolFee, amount: '2000', bps: 20, collectionBlockedBy: 'F-15' },
+      protocolFee: {
+        ...quote.protocolFee,
+        amount: '2000',
+        bps: 20,
+        collection: 'not-available',
+        collectionBlockedBy: 'F-15',
+      },
     };
     const { fetch, requests } = fakeFetch(200, { quote: swapQuote });
     const result = await client(fetch).quoteSwap({

@@ -186,10 +186,10 @@ describe('SDK end to end on Postgres with wallet sign-in', () => {
       payment: 'not-available',
     });
     expect(quote.protocolFee).toMatchObject({
-      amount: '1000',
-      bps: 10,
-      collection: 'not-available',
-      collectionBlockedBy: 'ADR-0011',
+      amount: '0',
+      bps: 0,
+      collection: 'not-applicable',
+      collectionBlockedBy: null,
     });
     expect(Object.keys(quote)).not.toContain('total');
   });

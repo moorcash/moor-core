@@ -26,12 +26,13 @@ import {VaultFactory} from "./VaultFactory.sol";
 ///         the relayer fee to whoever submits the transaction (binding ANY, ADR-0017) and the refund to the recipient,
 ///         both from the native-coin vault (ADR-0022 D8).
 ///
-///         The 0.10% MOOR fee `moorFee` is due on what a withdrawal takes out of the main lane, on the amount entered
-///         E = |extAmount| + moorFee (the fee included, ADR-0019 R1), rounded to the nearest base unit with halves up
-///         (ADR-0025). The relayer fee and the refund leave through the fee lane with no MOOR fee (ADR-0033 F1), also
-///         when the main lane is the native coin. A deposit or a send to a MOOR address pays nothing, relayed or not.
-///         Fees are not sent out here: each vault keeps them in `accruedFees` until anyone calls its `sweepFees`, so a
-///         frozen fee recipient cannot block a withdrawal.
+///         The MOOR fee `moorFee` is taken in the main lane's asset on the amount entered E, the fee included,
+///         rounded to the nearest base unit with an exact half rounded up: 0.15% on a deposit, where E = extAmount is
+///         what the depositor sends and the notes receive E - moorFee; 0.15% on a withdrawal, where
+///         E = |extAmount| + moorFee is what leaves the notes. The relayer fee and the refund leave through the fee
+///         lane with no MOOR fee (ADR-0033 F1), also when the main lane is the native coin. A send to a MOOR address
+///         pays nothing, relayed or not. Fees are not sent out here: each vault keeps them in `accruedFees` until
+///         anyone calls its `sweepFees`, so a frozen fee recipient cannot block a withdrawal.
 ///
 ///         Private Swap (`swap`, ADR-0030 P5 to P9): one transaction in which the proof spends E of the input asset,
 ///         the input vault accrues the 0.20% swap fee and sends the rest through the one router fixed at deployment
@@ -119,14 +120,15 @@ contract Pool is GovernedUpgradeable {
         address recipient;
         /// Always zero: whoever submits the transaction receives the relayer fee (ADR-0017).
         address relayer;
-        /// Positive: deposit. Negative: amount the recipient receives, or a swap's amountIn. Zero: private send.
+        /// Positive: deposit, the amount the depositor sends, fee included. Negative: amount the recipient receives, or
+        /// a swap's amountIn. Zero: private send.
         int256 extAmount;
         /// Native coin, from the fee lane, to `msg.sender`.
         uint256 relayerFee;
         /// Native coin, from the fee lane, to `recipient`; withdrawals only.
         uint256 refund;
-        /// MOOR fee in the main lane's asset, from the main lane: the 0.10% on a withdrawal, the 0.20% swap fee on a
-        /// swap, zero otherwise.
+        /// MOOR fee in the main lane's asset: the 0.15% deposit fee out of the amount sent, the 0.15% withdrawal fee
+        /// from the main lane, the 0.20% swap fee on a swap, zero on a private send.
         uint256 moorFee;
         /// Last block timestamp at which the transaction is accepted.
         uint256 deadline;
@@ -169,8 +171,10 @@ contract Pool is GovernedUpgradeable {
     uint256 public constant FIELD_SIZE = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
     /// @notice Note values and public amounts are u128 (ADR-0022 D5).
     uint256 public constant MAX_AMOUNT = type(uint128).max;
-    /// @notice 0.10% of the amount entered (ADR-0017, ADR-0019 R1).
-    uint256 public constant MOOR_FEE_BPS = 10;
+    /// @notice The withdrawal fee: 0.15% of the amount entered.
+    uint256 public constant MOOR_FEE_BPS = 15;
+    /// @notice The deposit fee: 0.15% of the amount sent.
+    uint256 public constant DEPOSIT_FEE_BPS = 15;
     /// @notice 0.20% of the amount entered, on a Private Swap's input (ADR-0018 R7, ADR-0030 P6).
     uint256 public constant SWAP_FEE_BPS = 20;
     uint256 private constant BPS = 10_000;
@@ -292,7 +296,8 @@ contract Pool is GovernedUpgradeable {
 
     /// @notice Deposit, private send or withdrawal, by one join-split proof. Anyone may submit it; the submitter gets
     ///         `extData.relayerFee`. A deposit pulls `extData.extAmount` from `msg.sender` (who approved the token's
-    ///         vault) or takes it as `msg.value` for the native coin.
+    ///         vault) or takes it as `msg.value` for the native coin; its notes receive that amount less the deposit
+    ///         fee `extData.moorFee`.
     /// @param ciphertexts The five output ciphertexts, logged for the recipients; their hashes are in `extData`.
     function transact(Transaction calldata txn, ExtData calldata extData, bytes[5] calldata ciphertexts)
         external
@@ -373,10 +378,16 @@ contract Pool is GovernedUpgradeable {
         }
     }
 
-    /// @notice The MOOR fee on an amount entered E: 0.10% of E rounded to the nearest base unit, halves rounded up.
-    ///         E includes the fee itself, so a valid fee f satisfies f == moorFee(paid out + f).
+    /// @notice The withdrawal fee on an amount entered E: 0.15% of E rounded to the nearest base unit, halves rounded
+    ///         up. E includes the fee itself, so a valid fee f satisfies f == moorFee(paid out + f).
     function moorFee(uint256 amountEntered) public pure returns (uint256) {
         return (amountEntered * MOOR_FEE_BPS + BPS / 2) / BPS;
+    }
+
+    /// @notice The deposit fee on an amount entered E, what the depositor sends: 0.15% of E rounded to the nearest
+    ///         base unit, halves rounded up. The deposit's notes receive E - depositFee(E).
+    function depositFee(uint256 amountEntered) public pure returns (uint256) {
+        return (amountEntered * DEPOSIT_FEE_BPS + BPS / 2) / BPS;
     }
 
     /// @notice The 0.20% swap fee on an amount entered E, rounded to the nearest base unit, halves rounded up. E includes
@@ -589,11 +600,14 @@ contract Pool is GovernedUpgradeable {
 
         if (extAmount > 0) {
             if (extData.recipient != address(0)) revert UnexpectedRecipient();
-            if (extData.moorFee != 0) revert InvalidMoorFee(0, extData.moorFee);
             if (extData.refund != 0) revert RefundWithoutWithdrawal();
-            uint256 expectedValue = token == address(0) ? uint256(extAmount) : 0;
+            // The depositor sends E = extAmount; the fee comes out of it and the notes receive the rest.
+            uint256 sent = uint256(extAmount);
+            uint256 expectedDepositFee = depositFee(sent);
+            if (extData.moorFee != expectedDepositFee) revert InvalidMoorFee(expectedDepositFee, extData.moorFee);
+            uint256 expectedValue = token == address(0) ? sent : 0;
             if (msg.value != expectedValue) revert NativeValueMismatch(expectedValue, msg.value);
-            return (uint256(extAmount), publicAsset, vault);
+            return (sent - expectedDepositFee, publicAsset, vault);
         }
 
         if (extData.recipient == address(0)) revert MissingRecipient();
@@ -689,9 +703,10 @@ contract Pool is GovernedUpgradeable {
         return s1;
     }
 
-    /// @dev Moves the funds once every check and state change is done. A deposit goes into the main lane's vault; a
-    ///      withdrawal pays the recipient from it and accrues its MOOR fee there. The relayer fee and the refund always
-    ///      come from the native-coin vault, which is the only vault a relayed private send touches. No fee is sent to the fee recipient here (see `Vault.sweepFees`).
+    /// @dev Moves the funds once every check and state change is done. A deposit goes into the main lane's vault in
+    ///      full and accrues its deposit fee there; a withdrawal pays the recipient from it and accrues its MOOR fee
+    ///      there. The relayer fee and the refund always come from the native-coin vault, which is the only vault a
+    ///      relayed private send touches. No fee is sent to the fee recipient here (see `Vault.sweepFees`).
     function _settle(ExtData calldata extData, Vault vault) private {
         int256 extAmount = extData.extAmount;
         if (extAmount > 0) {
@@ -700,6 +715,7 @@ contract Pool is GovernedUpgradeable {
             } else {
                 vault.depositToken(msg.sender, uint256(extAmount));
             }
+            if (extData.moorFee != 0) vault.accrueFee(extData.moorFee);
         } else if (extAmount < 0) {
             vault.pay(extData.recipient, uint256(-extAmount));
             if (extData.moorFee != 0) vault.accrueFee(extData.moorFee);

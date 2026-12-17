@@ -100,10 +100,10 @@ describe.each(['memory', 'postgres'] as const)(
       expect(quote.networkGas).toMatchObject({ paidBy: 'user', sponsoredByMoor: false });
       expect(quote.relayerServiceFee).toMatchObject({ moorRevenue: false });
       expect(quote.protocolFee).toMatchObject({
-        amount: '1000',
-        bps: 10,
-        collection: 'not-available',
-        collectionBlockedBy: 'ADR-0011',
+        amount: '0',
+        bps: 0,
+        collection: 'not-applicable',
+        collectionBlockedBy: null,
       });
       expect(quote).not.toHaveProperty('total');
     });

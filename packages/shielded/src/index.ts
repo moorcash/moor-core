@@ -21,6 +21,7 @@ export {
 } from './encryption';
 export type { DecryptedNote, DecryptedOutgoing, EncryptNoteParams } from './encryption';
 export { f4jumble, f4jumbleInverse } from './f4jumble';
+export { DEPOSIT_FEE_BPS, WITHDRAW_FEE_BPS, depositFeeOf, moorFeeOf } from './fees';
 export { FollowUpError, payFollowUps } from './follow-up';
 export type { FollowUpOptions, SubmitPrepared } from './follow-up';
 export { FOLLOW_UP_MEMO_TAG, followUpMemo, parseFollowUpMemo } from './follow-up-memo';

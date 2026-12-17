@@ -233,13 +233,14 @@ What MOOR protects, what stays public and what you have to trust are written up 
 
 ## Fees
 
-The Pool charges these fees on the amount entered, rounded to the nearest base unit:
+The Pool charges these fees on the amount entered, fee included, rounded to the nearest base unit with an exact half
+rounded up. For a deposit, the amount entered is what the depositor sends:
 
 | Action       | MOOR fee |
 | ------------ | -------- |
-| Deposit      | None     |
+| Deposit      | 0.15%    |
 | Private Send | None     |
-| Withdraw     | 0.10%    |
+| Withdraw     | 0.15%    |
 | Private Swap | 0.20%    |
 
 A transaction can carry three separate charges, which are never merged:

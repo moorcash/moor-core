@@ -375,6 +375,19 @@ function keccakInt(data: Uint8Array): bigint {
   return BigInt(hexBytes(keccak_256(data)));
 }
 
+/**
+ * A deposit whose notes receive `credited`: the smallest amount sent E with E - fee(E) = credited. The deposit fee
+ * has the withdrawal fee's rate and rounding (Pool.depositFee).
+ */
+function depositFor(credited: bigint): { extAmount: bigint; moorFee: bigint } {
+  let fee = 0n;
+  for (;;) {
+    const next = moorFeeOf(credited + fee);
+    if (next === fee) return { extAmount: credited + fee, moorFee: fee };
+    fee = next;
+  }
+}
+
 function scenarios(): Built[] {
   const none = (label: string, key = alice.key) => ({
     feeInput: dummy(`${label}/fee`, NATIVE, key),
@@ -390,10 +403,9 @@ function scenarios(): Built[] {
     ...none('t0'),
     ext: {
       recipient: 0n,
-      extAmount: 1_000_000_000n,
+      ...depositFor(1_000_000_000n),
       relayerFee: 0n,
       refund: 0n,
-      moorFee: 0n,
       token: addressInt(USDC),
     },
   });
@@ -401,17 +413,16 @@ function scenarios(): Built[] {
   const depositEth = build({
     name: 'deposit ETH',
     sender: ALICE_ADDRESS,
-    value: ETHER,
+    value: depositFor(ETHER).extAmount,
     assetId: NATIVE,
     mainInputs: [dummy('t1/a', NATIVE, alice.key), dummy('t1/b', NATIVE, alice.key)],
     mainOutputs: [output('t1/0', ETHER, alice, 2n), output('t1/1', 0n, alice, 7n)],
     ...none('t1'),
     ext: {
       recipient: 0n,
-      extAmount: ETHER,
+      ...depositFor(ETHER),
       relayerFee: 0n,
       refund: 0n,
-      moorFee: 0n,
       token: 0n,
     },
   });
@@ -463,12 +474,12 @@ function scenarios(): Built[] {
     },
   });
 
-  // A token main lane: E = |extAmount| + moorFee. E = 100.0005 USDC puts the fee on a half: 100,000.5 -> 100,001.
+  // A token main lane: E = |extAmount| + moorFee. E = 100.001 USDC puts the fee on a half: 150,001.5 -> 150,002.
   // The relayer fee and the refund leave through the fee lane with no MOOR fee (ADR-0033 F1). It proves both lanes'
   // labels against an association set that holds them (ADR-0034), so the contract tests see a non-zero assocRoot.
-  const usdcEntered = 100_000_500n;
+  const usdcEntered = 100_001_000n;
   const usdcFee = moorFeeOf(usdcEntered);
-  if (usdcFee !== 100_001n) throw new Error('the half-up case moved');
+  if (usdcFee !== 150_002n) throw new Error('the half-up case moved');
   const refund = 5n * 10n ** 14n;
   const relayerFee = 10n ** 15n;
   const usdcNote = relayedSend.spendable[1]!;
@@ -540,27 +551,25 @@ function scenarios(): Built[] {
     ...none('t6'),
     ext: {
       recipient: 0n,
-      extAmount: 1_000_000_000n,
+      ...depositFor(1_000_000_000n),
       relayerFee: 0n,
       refund: 0n,
-      moorFee: 0n,
       token: addressInt(USDC),
     },
   });
   const depositEthSplit = build({
     name: 'deposit ETH into four notes',
     sender: ALICE_ADDRESS,
-    value: ETHER,
+    value: depositFor(ETHER).extAmount,
     assetId: NATIVE,
     mainInputs: [dummy('t7/a', NATIVE, alice.key), dummy('t7/b', NATIVE, alice.key)],
     mainOutputs: [0, 1, 2, 3].map((j) => output(`t7/${j}`, ETHER / 4n, alice, 30n + BigInt(j))),
     ...none('t7'),
     ext: {
       recipient: 0n,
-      extAmount: ETHER,
+      ...depositFor(ETHER),
       relayerFee: 0n,
       refund: 0n,
-      moorFee: 0n,
       token: 0n,
     },
   });

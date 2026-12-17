@@ -32,7 +32,7 @@ More detail: [Wallet keys](/docs/technical/wallet-keys).
 
 ## 2. Deposit
 
-Pick a token and an amount and confirm in your wallet. Deposits have no MOOR fee; you pay gas. Each token has a maximum per deposit, fixed when its vault was deployed.
+Pick a token and an amount and confirm in your wallet. The MOOR fee is 0.15% of the amount, so the rest lands in your private balance; you also pay gas. Each token has a maximum per deposit, fixed when its vault was deployed.
 
 A deposit is public: anyone can see your wallet address, the token and the amount.
 
@@ -52,7 +52,7 @@ Private Swap comes after Deposit, Private Send and Withdraw in the delivery plan
 
 ## 6. Withdraw
 
-Send funds from your private balance to any wallet, your own included. The MOOR fee is 0.10% of the amount you enter, and the recipient gets the rest. The receiving address, the token and the amount are public.
+Send funds from your private balance to any wallet, your own included. The MOOR fee is 0.15% of the amount you enter, and the recipient gets the rest. The receiving address, the token and the amount are public.
 
 ## Who sends your transaction
 

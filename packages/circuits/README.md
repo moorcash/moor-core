@@ -203,12 +203,14 @@ Pool checks.
 
 ### MOOR fees
 
-A withdrawal pays `moorFee`, 0.10% of the amount entered E = `abs(extAmount) + moorFee`, the fee included (ADR-0019
-R1), rounded to the nearest base unit with an exact half rounded up: `fee = (E * 10 + 5,000) / 10,000` (ADR-0025).
+A withdrawal pays `moorFee`, 0.15% of the amount entered E = `abs(extAmount) + moorFee`, the fee included (ADR-0019
+R1), rounded to the nearest base unit with an exact half rounded up: `fee = (E * 15 + 5,000) / 10,000` (ADR-0025).
 Since E contains the fee, a valid fee f satisfies `f = fee(paid out + f)`; `moorFeeOnTop` in `src/ext-data.ts`
 gives the smallest such f, and for a few amounts f + 1 is consistent too (the proof binds the one chosen). The
 relayer fee and the refund leave through the fee lane with no MOOR fee and are not in E, also when the main lane is
-the native coin (ADR-0033). A Private Send to a MOOR address pays nothing, relayed or not; deposits pay nothing.
+the native coin (ADR-0033). A Private Send to a MOOR address pays nothing, relayed or not. A deposit pays 0.15% of
+the amount sent E = `extAmount`, by the same rounding: `moorFee = fee(E)`, and the public amount is E - fee, what its
+notes receive.
 
 `token` is the vault the public amount moves. It must be zero when the public amount is 0 (a send inside the
 pool), so a relayed send never names its asset in calldata (ADR-0022 D8, ADR-0023 R1); when the public amount is

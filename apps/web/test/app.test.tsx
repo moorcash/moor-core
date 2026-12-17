@@ -32,7 +32,7 @@ describe('app without a deployed pool', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Withdraw amount' }), {
       target: { value: '5' },
     });
-    expect(screen.getByText(/MOOR fee: 0\.10% of the amount entered/)).toBeInTheDocument();
+    expect(screen.getByText(/MOOR fee: 0\.15% of the amount entered/)).toBeInTheDocument();
     expect(
       screen.getByText(/Relayer fee: quoted once this chain has a MOOR pool/),
     ).toBeInTheDocument();

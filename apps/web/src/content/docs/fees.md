@@ -15,17 +15,17 @@ There are three kinds of cost in MOOR: the MOOR fee, the relayer fee and network
 
 | Action | MOOR fee |
 |---|---|
-| Deposit | None |
+| Deposit | 0.15% |
 | Receive | None |
 | Private Send to a MOOR address | None |
-| Withdraw to any wallet, your own included | 0.10% |
+| Withdraw to any wallet, your own included | 0.15% |
 | Private Swap | 0.20% |
 
-- The fee is worked out on the amount you enter. For a withdrawal of 100 USDC, the fee is 0.10 USDC and the recipient gets 99.90.
+- The fee is worked out on the amount you enter. For a deposit of 100 USDC, the fee is 0.15 USDC and 99.85 lands in your private balance. For a withdrawal of 100 USDC, the fee is 0.15 USDC and the recipient gets 99.85.
 - It is rounded to the nearest smallest unit of the token, with an exact half rounded up.
 - There is no maximum. A larger amount pays a proportionally larger fee.
 - The rates are written into the contracts. Changing them takes a contract upgrade, which only a vote of MOOR token holders can approve, and it then waits 7 days before it takes effect.
-- A Private Swap pays the 0.20% only. There is no extra 0.10% on the swap input.
+- A Private Swap pays the 0.20% only. There is no extra 0.15% on the swap input.
 - Fees stay in each token's vault, counted apart from user funds. Anyone can call a sweep that sends them to one fixed address. The current contracts cannot send them anywhere else; only an upgrade approved by a token-holder vote could.
 
 ## Relayer fee

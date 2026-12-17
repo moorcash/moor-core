@@ -313,11 +313,11 @@ describe('ExtData', () => {
 
   it('rounds the MOOR fee to the nearest base unit, an exact half up', () => {
     expect(moorFeeOf(0n)).toBe(0n);
-    expect(moorFeeOf(499n)).toBe(0n);
-    expect(moorFeeOf(500n)).toBe(1n);
-    expect(moorFeeOf(1_499n)).toBe(1n);
-    expect(moorFeeOf(1_500n)).toBe(2n);
-    expect(moorFeeOf(100_000_500n)).toBe(100_001n);
+    expect(moorFeeOf(333n)).toBe(0n);
+    expect(moorFeeOf(334n)).toBe(1n);
+    expect(moorFeeOf(999n)).toBe(1n);
+    expect(moorFeeOf(1_000n)).toBe(2n);
+    expect(moorFeeOf(100_001_000n)).toBe(150_002n);
   });
 
   it('puts the fee inside the amount entered: f = moorFeeOf(paidOut + f), the smallest such f', () => {
@@ -326,6 +326,6 @@ describe('ExtData', () => {
       expect(moorFeeOf(paidOut + fee)).toBe(fee);
       if (fee > 0n) expect(moorFeeOf(paidOut + fee - 1n)).not.toBe(fee - 1n);
     }
-    expect(moorFeeOnTop(2n * 10n ** 15n)).toBe(2_002_002_002_002n);
+    expect(moorFeeOnTop(2n * 10n ** 15n)).toBe(3_004_506_760_140n);
   });
 });

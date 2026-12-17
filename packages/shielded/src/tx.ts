@@ -17,7 +17,6 @@ import {
   isFieldElement,
   mainOutputLabel,
   MAX_VALUE,
-  moorFeeOf,
   noteOwnerCommitment,
   noteRcm,
   outputRho,
@@ -45,6 +44,7 @@ import { decodeAddress } from './address';
 import { toHex } from './bytes';
 import type { ChainRef } from './chain';
 import { ciphertextHash, encryptNote, encryptSurplusNote } from './encryption';
+import { depositFeeOf, moorFeeOf } from './fees';
 import { followUpMemo } from './follow-up-memo';
 import { newPaymentAddress } from './keys';
 import type { PaymentAddress, ShieldedKeys } from './keys';
@@ -121,7 +121,7 @@ export interface SwapParams {
    * by private sends right after it (ADR-0030 P4).
    */
   recipients?: readonly Payment[];
-  /** Through a relayer: its fee, from the fee lane in the native coin, with the fee lane's 0.10% (ADR-0030 P6). */
+  /** Through a relayer: its fee, from the fee lane in the native coin, which pays no MOOR fee. */
   relay?: Omit<FeeLaneTerms, 'refund'>;
 }
 
@@ -173,7 +173,7 @@ export interface PreparedTransaction {
   /** The notes this transaction spends; they show as spent once the scanner sees the nullifiers. */
   spends: readonly OwnedNote[];
   /**
-   * MOOR fee in the main lane's asset (the 0.10% on a withdrawal, the 0.20% on a swap); the relayer fee and refund
+   * MOOR fee in the main lane's asset (0.15% on a deposit or withdrawal, 0.20% on a swap); the relayer fee and refund
    * the fee lane pays in native coin carry none (ADR-0033 F1).
    */
   fees: { moorFee: bigint; relayerFee: bigint; refund: bigint };
@@ -297,7 +297,11 @@ export class TransactionBuilder {
     }
   }
 
-  /** Moves `amount` of `token` (zero address: native coin) from the sender's 0x address into a note of this account. */
+  /**
+   * Moves `amount` of `token` (zero address: native coin) from the sender's 0x address into the pool. `amount` is the
+   * amount entered E: the sender pays all of it, the pool keeps the 0.15% MOOR fee depositFeeOf(E), and the new note
+   * of this account holds E - fee.
+   */
   async deposit(params: {
     token: Address;
     amount: bigint;
@@ -305,17 +309,18 @@ export class TransactionBuilder {
   }): Promise<PreparedTransaction> {
     const token = getAddress(params.token);
     assertAmount(params.amount);
+    const moorFee = depositFeeOf(params.amount);
     return this.build({
       kind: 'deposit',
       assetId: this.assetOf(token),
       mainInputs: [],
-      mainOutputs: [this.toSelf(params.amount, params.memo), this.toSelf(0n)],
+      mainOutputs: [this.toSelf(params.amount - moorFee, params.memo), this.toSelf(0n)],
       ext: {
         recipient: 0n,
         extAmount: params.amount,
         relayerFee: 0n,
         refund: 0n,
-        moorFee: 0n,
+        moorFee,
         token: addressInt(token),
       },
     });
@@ -524,7 +529,7 @@ export class TransactionBuilder {
   }
 
   /**
-   * Withdraws to a 0x address. `amount` is the amount entered E: it leaves the notes, the MOOR fee is 0.10% of it
+   * Withdraws to a 0x address. `amount` is the amount entered E: it leaves the notes, the MOOR fee is 0.15% of it
    * (ADR-0019 R1, rounded as ADR-0025) and the recipient receives the rest. Through a relayer, the fee lane pays the
    * relayer fee and refund from a separate native-coin note, outside E and with no MOOR fee (ADR-0033). With
    * `associationSet`, it spends only notes, the fee note included, whose label the set holds, and the proof shows it

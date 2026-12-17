@@ -26,11 +26,13 @@ import {
   MemoryStore,
   Scanner,
   TransactionBuilder,
+  depositFeeOf,
   deriveShieldedKeys,
   encodeAddress,
   evmChain,
   keyRootFromSignature,
   keyRootTypedData,
+  moorFeeOf,
   newPaymentAddress,
   payFollowUps,
   readPoolContext,
@@ -60,6 +62,14 @@ type Wallet = WalletClient<Transport, Chain, Account>;
 const timings: string[] = [];
 const gas: string[] = [];
 const ONE_HOP = { fees: [3000] };
+
+/** What a deposit of the amount entered puts in the new note: the pool keeps the 0.15% deposit fee. */
+const deposited = (entered: bigint) => entered - depositFeeOf(entered);
+const ALICE_ETH = deposited(parseEther('2'));
+const ALICE_USDC = deposited(1_000n * USDC_UNIT);
+/** After sending 250 and 50 USDC and depositing 20 and 30 more. */
+const ALICE_USDC_AFTER_MERGE =
+  ALICE_USDC - 300n * USDC_UNIT + deposited(20n * USDC_UNIT) + deposited(30n * USDC_UNIT);
 
 let anvil: Anvil;
 let client: PublicClient;
@@ -256,8 +266,8 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
       ),
     );
     await aliceScanner.sync();
-    expect(aliceScanner.balance(pool.feeAsset)).toBe(parseEther('2'));
-    expect(aliceScanner.balance(usdcAsset)).toBe(1_000n * USDC_UNIT);
+    expect(aliceScanner.balance(pool.feeAsset)).toBe(ALICE_ETH);
+    expect(aliceScanner.balance(usdcAsset)).toBe(ALICE_USDC);
 
     // 2. Alice sends 250 USDC to a fresh address of Bob's, submitting it herself (dummy fee lane).
     const bobAddress = encodeAddress(newPaymentAddress(bob));
@@ -269,7 +279,7 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
     expect(send.fees).toEqual({ moorFee: 0n, relayerFee: 0n, refund: 0n });
     await submit(aliceWallet, 'private send', send);
     await aliceScanner.sync();
-    expect(aliceScanner.balance(usdcAsset)).toBe(750n * USDC_UNIT);
+    expect(aliceScanner.balance(usdcAsset)).toBe(ALICE_USDC - 250n * USDC_UNIT);
 
     // 3. Bob scans and finds the note.
     const bobScanner = await scannerFor(bob);
@@ -277,17 +287,20 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
     expect(found.found.map((n) => n.note.value)).toEqual([250n * USDC_UNIT]);
     expect(bobScanner.tree.root).toBe(await read<bigint>(pool.address, 'currentRoot'));
 
-    // 4. Bob withdraws 100 USDC (the amount entered) to a 0x address: it receives 100 minus 0.10%.
+    // 4. Bob withdraws 100 USDC (the amount entered) to a 0x address: it receives 100 minus 0.15%.
     const bobPool = builderFor(bob, bobScanner);
     const withdrawal = await timed('withdraw USDC', () =>
       bobPool.withdraw({ recipient, token: usdc, amount: 100n * USDC_UNIT }),
     );
-    expect(withdrawal.fees.moorFee).toBe(100_000n);
+    expect(withdrawal.fees.moorFee).toBe(150_000n);
+    expect(withdrawal.fees.moorFee).toBe(moorFeeOf(100n * USDC_UNIT));
     const before = await tokenBalance(usdc, recipient);
-    await submit(wallets[1]!, 'withdraw USDC', withdrawal);
-    expect((await tokenBalance(usdc, recipient)) - before).toBe(100n * USDC_UNIT - 100_000n);
     const vault = await read<Address>(pool.address, 'vaultOf', [usdc]);
-    expect(await read<bigint>(vault, 'accruedFees')).toBe(100_000n);
+    const feesBefore = await read<bigint>(vault, 'accruedFees');
+    expect(feesBefore).toBe(depositFeeOf(1_000n * USDC_UNIT));
+    await submit(wallets[1]!, 'withdraw USDC', withdrawal);
+    expect((await tokenBalance(usdc, recipient)) - before).toBe(100n * USDC_UNIT - 150_000n);
+    expect((await read<bigint>(vault, 'accruedFees')) - feesBefore).toBe(150_000n);
     await bobScanner.sync();
     expect(bobScanner.balance(usdcAsset)).toBe(150n * USDC_UNIT);
 
@@ -327,14 +340,14 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
       relayerFee - spentOnGas,
     );
     await aliceScanner.sync();
-    expect(aliceScanner.balance(pool.feeAsset)).toBe(parseEther('2') - relayerFee);
+    expect(aliceScanner.balance(pool.feeAsset)).toBe(ALICE_ETH - relayerFee);
     const carolScanner = await scannerFor(carol);
     await carolScanner.sync();
     expect(carolScanner.balance(usdcAsset)).toBe(50n * USDC_UNIT);
   });
 
   it('merges three notes so a payment fits in one transaction', async () => {
-    // Alice holds 700 USDC in one note; two small deposits make three notes.
+    // Alice holds about 700 USDC in one note; two small deposits make three notes.
     for (const amount of [20n, 30n]) {
       await submit(
         aliceWallet,
@@ -356,13 +369,13 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
       await timed('merge', () => alicePool.merge({ token: usdc, amount })),
     );
     await aliceScanner.sync();
-    // The 700 USDC note and the merged note still come from different deposits.
+    // The large note and the merged note still come from different deposits.
     expect(alicePool.planSend({ token: usdc, amount })).toEqual({
       notes: 2,
       merges: 0,
       mixesLabels: true,
     });
-    expect(aliceScanner.balance(usdcAsset)).toBe(750n * USDC_UNIT);
+    expect(aliceScanner.balance(usdcAsset)).toBe(ALICE_USDC_AFTER_MERGE);
   });
 
   it('swaps USDC for DAI: fee accrued in the USDC vault, output and surplus credited as notes', async () => {
@@ -384,7 +397,7 @@ describe('shielded pool on a local chain (UNSAFE test keys)', () => {
     expect(await tokenBalance(venue.dai, daiVault)).toBe(amountOut);
     await aliceScanner.sync();
     expect(aliceScanner.balance(daiAsset)).toBe(amountOut);
-    expect(aliceScanner.balance(usdcAsset)).toBe(650n * USDC_UNIT);
+    expect(aliceScanner.balance(usdcAsset)).toBe(ALICE_USDC_AFTER_MERGE - amount);
     const record = aliceScanner.swaps().at(-1)!;
     expect(record).toMatchObject({
       tokenIn: usdc,

@@ -154,7 +154,7 @@ export const ZERO_BALANCES: Balances = {
  * MOOR fees, set on 2026-12-09: swap 0.20%; leaving private for any 0x wallet, the user's own included,
  * 0.10%; moving in and sending to a MOOR address are free.
  */
-export const FEE = { privateSwap: 0.002, withdraw: 0.001 };
+export const FEE = { deposit: 0.0015, privateSwap: 0.002, withdraw: 0.0015 };
 
 /** A swap quote's error when no Uniswap pool connects the pair, directly or through WETH (route.ts). */
 export const NO_ROUTE = 'No Uniswap pool trades this pair';

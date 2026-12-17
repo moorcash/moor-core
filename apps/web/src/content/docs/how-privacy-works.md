@@ -16,7 +16,7 @@ MOOR keeps a shared pool of funds on each chain. Inside the pool, balances are n
 Anyone reading the chain can see:
 
 - **Deposits:** the wallet that deposited, the token and the amount.
-- **Withdrawals:** the receiving address, the token, the amount and the 0.10% fee.
+- **Withdrawals:** the receiving address, the token, the amount and the 0.15% fee.
 - **Private Swaps:** the token pair, the amounts in and out, and the Uniswap pools the swap went through.
 - **Every pool transaction:** that it used the MOOR pool, when, and the relayer's address and fee.
 - **Self-sent transactions:** if you send from your own wallet instead of through a relayer, your wallet address.

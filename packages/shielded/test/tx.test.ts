@@ -6,11 +6,11 @@ import {
   IncrementalMerkleTree,
   domainValue,
   extDataHash,
-  moorFeeOf,
   nativeAssetId,
   noteCommitment,
   outputRho,
   publicSignalsOf,
+  signedPublicAmount,
 } from '@moor/circuits';
 import { poolAbi } from '@moor/contracts';
 
@@ -21,10 +21,12 @@ import {
   TransactionBuilder,
   ciphertextHash,
   decryptNote,
+  depositFeeOf,
   deriveShieldedKeys,
   encodeAddress,
   encryptNote,
   evmChain,
+  moorFeeOf,
   newPaymentAddress,
   tokenAssetId,
 } from '../src/index';
@@ -157,6 +159,33 @@ describe('transaction builder', () => {
     expect(tx.spends).toHaveLength(0);
   });
 
+  it('takes the 0.15% deposit fee from the amount entered: the sender pays E, the note holds E - fee', async () => {
+    const tx = await (await builder()).deposit({ token: USDC, amount: 25_000_000n });
+    expect(tx.fees.moorFee).toBe(37_500n);
+    expect(tx.extData).toMatchObject({ extAmount: 25_000_000n, moorFee: 37_500n, relayerFee: 0n });
+    expect(signedPublicAmount(tx.extData)).toBe(25_000_000n - 37_500n);
+    expect(tx.approval?.amount).toBe(25_000_000n);
+    const [, ext, ciphertexts] = decode(tx.data);
+    expect(ext.moorFee).toBe(37_500n);
+    const note = decryptNote(Buffer.from(ciphertexts[0]!.slice(2), 'hex'), alice, {
+      domain,
+      rho: outputRho(tx.nullifiers, 0),
+      commitment: tx.commitments[0],
+    });
+    expect(note?.note.value).toBe(25_000_000n - 37_500n);
+  });
+
+  it('rounds the deposit and withdrawal fees to the nearest base unit, an exact half up', () => {
+    expect(depositFeeOf(1_000_000n)).toBe(1_500n);
+    expect(depositFeeOf(333n)).toBe(0n); // 0.4995
+    expect(depositFeeOf(334n)).toBe(1n); // 0.501
+    expect(depositFeeOf(1_000n)).toBe(2n); // 1.5, half up
+    expect(depositFeeOf(3_000n)).toBe(5n); // 4.5, half up
+    expect(moorFeeOf(1_000n)).toBe(2n);
+    expect(moorFeeOf(10n ** 30n)).toBe(15n * 10n ** 26n);
+    expect(() => depositFeeOf(-1n)).toThrow(RangeError);
+  });
+
   it('builds a native deposit with msg.value', async () => {
     const tx = await (await builder()).deposit({ token: zeroAddress, amount: 10n ** 17n });
     expect(tx.value).toBe(10n ** 17n);
@@ -198,12 +227,12 @@ describe('transaction builder', () => {
     expect(tx.spends.map((n) => n.note.value)).toEqual([600_000_000n]);
   });
 
-  it('withdraws the amount entered minus 0.10%, with the fee bound in ExtData', async () => {
+  it('withdraws the amount entered minus 0.15%, with the fee bound in ExtData', async () => {
     const recipient = getAddress('0x00000000000000000000000000000000000000ee');
     const tx = await (await builder()).withdraw({ recipient, token: USDC, amount: 100_000_500n });
     expect(tx.fees.moorFee).toBe(moorFeeOf(100_000_500n));
-    expect(tx.fees.moorFee).toBe(100_001n);
-    expect(tx.extData.extAmount).toBe(-(100_000_500n - 100_001n));
+    expect(tx.fees.moorFee).toBe(150_001n);
+    expect(tx.extData.extAmount).toBe(-(100_000_500n - 150_001n));
     expect(tx.extData.recipient).toBe(BigInt(recipient));
     const [, ext] = decode(tx.data);
     expect(ext.recipient).toBe(recipient);

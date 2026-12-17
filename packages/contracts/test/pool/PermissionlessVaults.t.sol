@@ -41,8 +41,9 @@ contract PermissionlessVaultsTest is PoolFixtureTest {
         assertEq(vault.token(), usdcAddress);
         assertEq(vault.depositCap(), NO_CAP);
         assertEq(address(vault.swapRouter()), address(router));
-        assertEq(vault.backed(), usdc.balanceOf(predicted));
-        assertGt(vault.backed(), 0);
+        assertEq(vault.backed() + vault.accruedFees(), usdc.balanceOf(predicted));
+        assertEq(vault.backed(), 1_000e6);
+        assertEq(vault.accruedFees(), USDC_DEPOSIT_FEE);
         assertEq(pool.tokens().length, 1);
     }
 

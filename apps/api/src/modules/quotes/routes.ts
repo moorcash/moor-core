@@ -13,8 +13,8 @@ export function quoteRoutes(service: QuoteService): FastifyPluginAsyncZod {
         schema: {
           summary: 'Preview the charges of a Private Send (mock)',
           description:
-            'Returns network gas (an estimate the user pays), an optional relayer service fee and the 0.10% ' +
-            'protocol fee as separate charges. The protocol fee cannot be collected yet (ADR-0011).',
+            'Returns network gas (an estimate the user pays), an optional relayer service fee and the protocol ' +
+            'fee as separate charges. A Private Send pays no protocol fee, so that charge is zero.',
           tags: ['quotes'],
           body: quoteSend.body,
           response: { 200: quoteSend.response, 400: apiErrorEnvelopeSchema },

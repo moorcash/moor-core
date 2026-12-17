@@ -63,6 +63,12 @@ abstract contract PoolFixtureTest is Test, Proxies {
     uint256 internal constant OUTPUTS = 5;
     uint256 internal constant PUBLIC_INPUTS = 20;
 
+    /// @dev Each fixture deposit sends E and credits its notes E - depositFee(E): exactly 1,000 USDC or 1 ETH.
+    uint256 internal constant USDC_DEPOSIT = 1_001_502_253;
+    uint256 internal constant USDC_DEPOSIT_FEE = 1_502_253;
+    uint256 internal constant ETH_DEPOSIT = 1_001_502_253_380_070_105;
+    uint256 internal constant ETH_DEPOSIT_FEE = 1_502_253_380_070_105;
+
     uint256 internal constant USDC_CAP = 10_000e6;
     uint256 internal constant NATIVE_CAP = 10 ether;
     /// @dev Far below the swaps' DAI output: a swap's output is not a deposit and is not capped (ADR-0030 P7).

@@ -11,29 +11,29 @@ import { transactionKindSchema } from './transactions';
 /**
  * MOOR protocol fee rates in basis points (master spec, "Confirmed fee schedule"). These are fixed product
  * decisions and change only through a new recorded ruling in the documentation repository.
- * "send" is Private Send / Transfer.
+ * "send" is Private Send / Transfer, which is free. Deposit and withdraw match the pool contract's rates.
  */
 export const FEE_RATES = {
-  send: 10,
+  send: 0,
   swap: 20,
   receive: 0,
-  deposit: 0,
-  withdraw: 0,
+  deposit: 15,
+  withdraw: 15,
 } as const satisfies Record<TransactionKind, number>;
 
 export const BPS_DENOMINATOR = 10_000n;
 
 /**
- * PROVISIONAL. Rounding, precision and timing of the protocol fee are open decisions (F-05, F04x EX-4). Floor
- * keeps previews from overstating the fee. Settlement code must not rely on this until the decision is recorded.
+ * The pool contract's rule: the fee is taken on the amount entered (fee included) and rounded to the nearest base
+ * unit, an exact half up, i.e. (amount * bps + 5 000) / 10 000. Quotes must use it so they match what settles.
  */
-export const PROVISIONAL_FEE_ROUNDING = 'floor' as const satisfies Rounding;
+export const FEE_ROUNDING = 'half-up' as const satisfies Rounding;
 
 /** Exact integer fee: amount * bps / 10 000, rounded as given. No floating point anywhere. */
 export function computeProtocolFee(
   kind: TransactionKind,
   amount: bigint,
-  rounding: Rounding = PROVISIONAL_FEE_ROUNDING,
+  rounding: Rounding = FEE_ROUNDING,
 ): bigint {
   if (amount < 0n) {
     throw new RangeError('Amounts cannot be negative');
@@ -47,14 +47,13 @@ export function formatBps(bps: number): string {
 
 /**
  * Whether MOOR can collect the protocol fee it computes. Calculation and collection are separate (ADR-0011).
- * Private Send has no collection mechanism that meets the privacy requirements, so its fee is computed and shown
- * but marked "not-available" (blocked by ADR-0011, CB-1). Swap collection waits on its own decision (F-15), so
- * nothing is collectable yet. Zero-rate kinds have nothing to collect.
+ * Deposit and withdraw fees are taken by the pool contract in the same transaction ("pool"). Swap collection waits
+ * on its own decision (F-15). Zero-rate kinds, Private Send among them, have nothing to collect.
  */
-export const feeCollectionSchema = z.enum(['not-applicable', 'not-available']);
+export const feeCollectionSchema = z.enum(['not-applicable', 'not-available', 'pool']);
 export type FeeCollection = z.infer<typeof feeCollectionSchema>;
 
-export const feeCollectionBlockerSchema = z.enum(['ADR-0011', 'F-15']);
+export const feeCollectionBlockerSchema = z.enum(['F-15']);
 export type FeeCollectionBlocker = z.infer<typeof feeCollectionBlockerSchema>;
 
 export function protocolFeeCollection(kind: TransactionKind): {
@@ -64,10 +63,10 @@ export function protocolFeeCollection(kind: TransactionKind): {
   if (FEE_RATES[kind] === 0) {
     return { collection: 'not-applicable', collectionBlockedBy: null };
   }
-  return {
-    collection: 'not-available',
-    collectionBlockedBy: kind === 'send' ? 'ADR-0011' : 'F-15',
-  };
+  if (kind === 'swap') {
+    return { collection: 'not-available', collectionBlockedBy: 'F-15' };
+  }
+  return { collection: 'pool', collectionBlockedBy: null };
 }
 
 /**
@@ -112,7 +111,7 @@ export const protocolFeeChargeSchema = z.strictObject({
   assetId: assetIdSchema,
   amount: amountSchema,
   bps: z.number().int().min(0).max(10_000),
-  rounding: z.literal(`provisional-${PROVISIONAL_FEE_ROUNDING}`),
+  rounding: z.literal(FEE_ROUNDING),
   collection: feeCollectionSchema,
   collectionBlockedBy: feeCollectionBlockerSchema.nullable(),
 });
@@ -128,7 +127,7 @@ export function protocolFeeCharge(
     assetId,
     amount: toAmount(computeProtocolFee(kind, amount)),
     bps: FEE_RATES[kind],
-    rounding: `provisional-${PROVISIONAL_FEE_ROUNDING}`,
+    rounding: FEE_ROUNDING,
     ...protocolFeeCollection(kind),
   };
 }

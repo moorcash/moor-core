@@ -27,7 +27,7 @@ export interface SwapQuoteInput {
 /**
  * Builds preview quotes. Network gas, the relayer service fee and the MOOR protocol fee are returned as three
  * separate charges and never summed (ADR-0006). Nothing here settles or collects anything: the protocol fee carries
- * its collection status from @moor/shared (ADR-0011 for Private Send).
+ * its rate, rounding and collection status from @moor/shared.
  */
 export class QuoteService {
   constructor(

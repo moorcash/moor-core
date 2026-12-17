@@ -18,7 +18,7 @@ export interface ExtData {
   relayerFee: bigint;
   /** Native coin forwarded to a withdrawal recipient for gas, paid from the fee lane (ADR-0016 decision 4, D8). */
   refund: bigint;
-  /** The 0.10% MOOR fee, in the main lane's asset (ADR-0017, ADR-0019 R1); zero unless withdrawing. */
+  /** The MOOR fee in the main lane's asset: 0.15% of the amount entered on a deposit or withdrawal, zero on a send. */
   moorFee: bigint;
   deadline: bigint;
   /**
@@ -78,7 +78,7 @@ export function extDataHash(ext: ExtData): bigint {
 }
 
 /**
- * The main lane's signed public amount: extAmount - moorFee. A deposit gives +amount; a withdrawal gives
+ * The main lane's signed public amount: extAmount - moorFee. A deposit gives +(amount sent - fee); a withdrawal gives
  * -(amount to the recipient + MOOR fee), both taken from the notes. The relayer fee and the refund are not in it: they
  * leave through the fee lane in native coin with no MOOR fee on them (ADR-0022 D8, ADR-0033 F1).
  */
@@ -95,10 +95,10 @@ export function publicAmountField(amount: bigint): bigint {
   return mod(amount);
 }
 
-const MOOR_FEE_BPS = 10n;
+const MOOR_FEE_BPS = 15n;
 const BPS = 10_000n;
 
-/** The MOOR fee on an amount entered E: 0.10% of E to the nearest base unit, an exact half rounded up (ADR-0025). */
+/** The MOOR fee on an amount entered E: 0.15% of E to the nearest base unit, an exact half rounded up. */
 export function moorFeeOf(entered: bigint): bigint {
   if (entered < 0n) throw new RangeError('the amount entered cannot be negative');
   return (entered * MOOR_FEE_BPS + BPS / 2n) / BPS;

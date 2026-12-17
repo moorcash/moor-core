@@ -213,10 +213,11 @@ Zero-value outputs are ignored. A note is spent when its nullifier `H(nf; D, nk,
   prepared transaction are held back until the scanner sees them spent or its `deadline` passes, so two transactions
   built before the next sync do not collide; `release(tx)` frees them if the transaction is never sent.
 - A recipient address (text or object) must be for the pool's chain.
-- Deposit: `extAmount = +amount`, no fee; token deposits need an allowance on the token's vault.
+- Deposit: `amount` is the amount entered E and `extAmount = +E`; `moorFee = depositFeeOf(E)` (0.15%, nearest unit,
+  halves up) and the new note holds `E - moorFee`. Token deposits need an allowance of E on the token's vault.
 - Private send: `extAmount = 0`, `token = 0` in ExtData so the asset is not shown, no MOOR fee; the recipient gets the
   whole amount, change goes to a fresh address of the sender.
-- Withdrawal: `amount` is the amount entered E; `moorFee = moorFeeOf(E)` (0.10%, nearest unit, halves up); the
+- Withdrawal: `amount` is the amount entered E; `moorFee = moorFeeOf(E)` (0.15%, nearest unit, halves up); the
   recipient receives `E - moorFee`. The relayer fee and refund come from the fee lane, outside E and with no MOOR
   fee (ADR-0033), also for the native coin. `association` proves the notes' label against a set (ADR-0034 C8); the
   default is root 0, no proof.
@@ -236,8 +237,8 @@ Zero-value outputs are ignored. A note is spent when its nullifier `H(nf; D, nk,
   chain from this account's `P_s` (rho of output index 5, a fresh rseed) bound in `SwapData` with its ciphertext's
   hash. The surplus ciphertext is made before the value is known, so its plaintext carries value 0 and the scanner
   takes the value from `SurplusNoteCommitted`. The path is `encodeV3Path` from `tokenIn` through `route.via` to
-  `tokenOut`, with the pool's wrapped native coin for the native coin at either end. The relayer fee and the fee
-  lane's 0.10% always come from a native fee-lane note, also when the input is the native coin (ADR-0030 P6).
+  `tokenOut`, with the pool's wrapped native coin for the native coin at either end. The relayer fee always
+  comes from a native fee-lane note, with no MOOR fee on it, also when the input is the native coin.
 - Option A slots: the input-asset change, if any, takes one of the four main outputs; this account keeps one own
   output-asset note holding `minOut` minus the in-proof recipients, unless that is zero with two or more recipients,
   so no single in-proof note's value equals `minOut`. A single recipient may not take all of `minOut` (refused).
